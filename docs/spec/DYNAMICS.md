@@ -1,0 +1,274 @@
+# rei — dynamic semantics (by translation to Go)
+
+> **Status: normative.** This document is part of the rei language specification and
+> defines the **dynamic semantics** of the language, given by translation to Go. It
+> specifies **rei v1**. Together with `GRAMMAR.md` (lexical and syntactic structure) and
+> `STATICS.md` (static semantics) it is the authoritative definition of the language.
+>
+> Passages marked **Note** are non-normative. Companion design and rationale documents
+> are non-normative; where such a document disagrees with this specification, this
+> specification governs.
+
+rei has **no standalone operational semantics.** The meaning of a rei program `P` is the
+behavior of the Go program `⟦P⟧` under Go's own semantics. This document defines
+**elaboration** (surface → core) and **code generation** (core → Go); where a code-
+generation implementation disagrees with these rules, these rules govern.
+
+Pipeline:
+
+```
+surface AST ──elaborate(⇝)──▶ core (typed) ──translate(⟦·⟧)──▶ Go source ──go build──▶ binary
+```
+
+`elaborate` removes sugar and inserts auto-ref using the types from `STATICS.md`; `⟦·⟧`
+is a total function on well-typed core. The meaning principle is:
+
+> For well-typed `P`, the observable behavior of `P` **is** the behavior of
+> `⟦elaborate(P)⟧`.
+
+Consequently rei's guarantees beyond Go (totality of `match`, absence of nil-deref) are
+**theorems about the translation** (the obligations in §8 / `STATICS.md` §13), not
+separate axioms.
+
+Notation: `e ⇝ e'` is an elaboration step; `⟦e⟧` is the Go translation of `e`; `⟦τ⟧` of a
+type; `x̂` is the Go identifier chosen for rei binding `x` (after shadow-renaming, §5).
+
+---
+
+## 1. Elaboration (surface → core)  `e ⇝ e'`
+
+Elaboration is type-directed (it consults `STATICS.md`). It eliminates the following
+surface forms so that code generation never sees them.
+
+**Pipes.** `x |> f(a, …) ⇝ f(x, a, …)` and `x |> f ⇝ f(x)`. Left-associative, so
+`x |> f |> g ⇝ g(f(x))`.
+
+**Contextual constructors.** With expected/known owning type `D`: `.C(ē) ⇝ D.C(ē)`
+(`C-DotCon` resolved the `D`).
+
+**`if let`.** `if let p = e { a } else { b } ⇝ match e { p -> a, _ -> b }`.
+
+**Compound assignment.** `lv op= e ⇝ lv = lv op e` (the place of `lv` is evaluated once).
+
+**Auto-ref / auto-deref.** A method call `e.m(…)` whose receiver kind differs from `e`'s
+type is wrapped: insert `&e` / `&mut e` or `*e` to match (`STATICS.md` §10).
+
+**`use` — the monadic flattener.** `use p₁,…,pₙ <- f(ā)` followed by the rest of the block
+`k` elaborates to a call passing `k` as a trailing closure:
+
+```
+use p̄ <- f(ā)
+k                 ⇝     f(ā, |p̄| { k })
+```
+
+This is the general meaning. When `f` is a **recognized** Result/Option combinator
+(`result.try`, `option.then`, …), code generation specializes it to the early-return form
+(§5) instead of emitting the closure — the same meaning, idiomatic Go.
+
+A `use` may not be a block's final statement (it has no continuation); this is a static
+error (`GRAMMAR.md` §10), so elaboration always has a continuation `k`.
+
+> **Note.** v1 has no implicit error-type widening. On the error path of a recognized
+> `use` the error type must already match the enclosing `Result`'s error type; convert
+> with `result.map_err` where it differs.
+
+---
+
+## 2. Type translation  `⟦τ⟧` (core rei type → Go type)
+
+| rei `τ` | `⟦τ⟧` |
+|---|---|
+| `Int Float String Bool Byte Unit` | `int float64 string bool byte struct{}` |
+| `List<τ>` | `[]⟦τ⟧` |
+| `Map<κ,τ>` | `map[⟦κ⟧]⟦τ⟧` |
+| `(τ₁,…,τₙ)` | `TupleN[⟦τ₁⟧,…,⟦τₙ⟧]` (generated, §3) |
+| `fn(τ̄)->τ` | `func(⟦τ̄⟧) ⟦τ⟧` |
+| `&τ`, `&mut τ` | `*⟦τ⟧` (the read/write distinction is erased — it was checked statically) |
+| record `D<τ̄>` | `D[⟦τ̄⟧]` (a struct) |
+| ADT `D<τ̄>` | interface `D[⟦τ̄⟧]` (§3) |
+| interface `I` | Go interface `I` |
+| type var `a` | Go type parameter `A` |
+
+A bound context `Q` becomes Go type-parameter constraints: `a:Comparable ↦ A comparable`,
+`a:Ord ↦ A cmp.Ordered`, `a:I ↦ A I`, and a conjunction maps to an embedding interface
+`interface{ comparable; I }`.
+
+---
+
+## 3. Declaration translation
+
+**Record** `type D<ā> = { f: τ, … }`:
+```go
+type D[Ā any] struct { F ⟦τ⟧; … }     // field names exported (leading capital)
+```
+
+**ADT** `type D<ā> = C₁(f:τ…) | C₂ | …` — a sealed interface plus one **namespaced** struct
+per constructor:
+```go
+type D[Ā any] interface { isD() }
+type DC1[Ā any] struct { F ⟦τ⟧; … }
+type DC2[Ā any] struct {}
+func (DC1[Ā]) isD() {}
+func (DC2[Ā]) isD() {}
+```
+Constructor `D.C₁` translates to `DC1[…]{ … }`. The sealed marker `isD()` makes the
+variant set closed, which is what the totality theorem (§8) relies on. The ADT's Go
+interface additionally **embeds every interface implemented for it**, so an ADT value is
+usable wherever those interfaces are expected.
+
+**Function** `fn f(x̄:τ̄)->τ_r where Q`:
+```go
+func F[constraints(Q)](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }
+```
+`pub` ⇒ an exported (capitalized) Go name; private ⇒ a lowercase name.
+
+**Tuples.** `TupleN[A1,…,An] struct { F0 A1; …; F{N-1} An }` is generated on demand;
+`(e₁,…,eₙ)` translates to `TupleN[…]{⟦e₁⟧,…}`; a tuple pattern projects the fields.
+
+---
+
+## 4. Expression translation  `⟦e⟧` (representative rules)
+
+```
+⟦ℓ⟧              = the Go literal
+⟦x⟧              = x̂                              (the renamed Go identifier, §5)
+⟦f(ē)⟧           = ⟦f⟧(⟦ē⟧)
+⟦|x̄| e⟧          = func(x̂̄ ⟦τ̄⟧) ⟦τ_r⟧ { return ⟦e⟧ }
+⟦e.f⟧            = ⟦e⟧.F                          (or auto-deref'd; field exported)
+⟦e.m(ē)⟧         = ⟦e⟧.M(⟦ē⟧)                     (auto-&/&mut/* already inserted)
+⟦&e⟧ / ⟦&mut e⟧  = &⟦e⟧                           ;   ⟦*e⟧ = *⟦e⟧
+⟦(e:τ)⟧          = ⟦e⟧
+⟦D.C(ē)⟧         = DC[…]{ ⟦ē⟧ }
+⟦{ s̄; e }⟧       = a Go block: ⟦s̄⟧ … ; result via the enclosing return/assign
+```
+
+**`match`** `match e { pᵢ -> eᵢ }` on an ADT scrutinee → a Go type-switch; a wildcard
+becomes `default`; an exhaustive match (no wildcard) still receives a
+`default: panic("unreachable")` (unreachable by `STATICS.md` §9):
+```go
+switch s := ⟦e⟧.(type) {
+case DCi[…]:  /* bind pᵢ's fields from s */  ⟦eᵢ⟧
+…
+default: panic("unreachable: non-exhaustive match")
+}
+```
+A literal or `Bool` scrutinee → an `if`/`switch` on values. A guard (`p if g`) becomes an
+inner `if`.
+
+**`if`** → a Go `if`/`else` (both branches are expressions; their value flows to the
+enclosing position).
+
+**Blocks as values.** Because Go statements are not expressions, a rei block used as a
+value is lowered by **result-placement**: its final expression is emitted into the
+position that consumes the block (a `return`, an assignment to the binding, or a fresh
+temporary). For example, `let y = { …; r }` lowers to `…; ŷ := ⟦r⟧`.
+
+---
+
+## 5. `use` code generation and shadowing
+
+**General form** (any callback): the elaborated `f(ā, |p̄| { k })` translates by the
+closure rule of §4 — correct for every combinator.
+
+**Recognized form** (Result/Option propagation) is specialized to an early return:
+```
+use p <- result.try(e)      ⟦·⟧      r := ⟦e⟧
+k                                     if !r.IsOk() { return Err[…](r.Err()) }
+                                      p̂ := r.Value()
+                                      ⟦k⟧
+```
+The propagated error type is unchanged: `Err(r.Err())` re-wraps the same `E`.
+
+**Shadowing** (`STATICS.md` §8, `Γ ⊕`): each shadowing `let` of a name already in scope
+gets a **fresh** Go identifier (`x`, `x__2`, …); `x̂` resolves a reference to the binding
+in scope at that point. `_` lowers to Go `_` (or to a discard temporary when a value must
+be evaluated for effect).
+
+---
+
+## 6. FFI translation (Go interop)
+
+`import "pkg"` causes the binder to load `pkg` via `go/packages` and `go/types` and to
+present each export as a core rei signature using the mapping below; no annotations are
+required, and the mapping is deterministic. A Go construct that does not map cleanly
+becomes **opaque** (it can be held and passed, but not inspected); the import still
+succeeds.
+
+**Type mapping (Go → rei).**
+
+| Go | rei | notes |
+|---|---|---|
+| `int` `int64` `uint32` … `float32/64` | `Int` `Int64` `Uint32` … `Float32`/`Float` | full width set; `Int` = `int`, `Float` = `float64` |
+| `string` `bool` `byte` `rune` | `String` `Bool` `Byte` `Rune` | |
+| `[]T` / `[N]T` | `List<T>` | slice: zero-copy, Go aliasing/mutable semantics; `nil → []`. array: copied |
+| `map[K]V` | `Map<K, V>` | `nil → empty` |
+| `*T` | `Option<&T>` (`Option<&mut T>` if mutated) | `nil → None`; else a reference, no copy |
+| `(T, error)` | `Result<T, Error>` | `err != nil → Err`; else `Ok` |
+| `(*T, error)` | `Result<&T, Error>` | `(nil, nil)` becomes `Err`, never a leaked nil |
+| `(T, bool)` (comma-ok) | `(T, Bool)` | tuple |
+| `(A, B, …)` | `(A, B, …)` | tuple |
+| `error` | `Error` | prelude open interface; `nil → None` |
+| `interface { M() … }` | `interface { m() … }` | rei interface (open); a nil interface → `None` |
+| `any` / `interface{}` | `Dynamic` | opaque; concrete use via the checked downcast `as<T>` |
+| `chan T` (`<-chan` / `chan<-`) | `Chan<T>` (recv / send variants) | |
+| `func(A) (B, error)` | `fn(A) -> Result<B, Error>` | |
+| `struct { X int }` (exported fields) | record `pkg.S { x: Int }` | literal-constructible |
+| `struct` with unexported fields | opaque `pkg.S` | constructed via the package's functions |
+| `type Celsius float64` (defined) | nominal `pkg.Celsius` | distinct from `Float`; methods surface |
+| `const ( A = iota; … )` | values of a nominal type | open ⇒ a `match` requires a wildcard |
+| `func F[T any](…)` (Go generic) | generic `fn f(…)` | Go constraints → rei `where` bounds |
+| method `func (r T)` / `func (r *T)` | `fn m(self)` / `fn m(&mut self)` | value vs. pointer receiver |
+
+A Go export's leading capital is lowercased on import (`Read` → `read`); code generation
+maps the name back on emission.
+
+**Marshaling.** The nilable Go forms are wrapped at the boundary, so that no nil enters
+rei-typed code:
+
+```
+Go (T, error)   ↦   Result<T, Error>     err != nil ↦ Err(err) ; else Ok(v)
+Go *T           ↦   Option<&T>           nil ↦ None ; else Some(&*p)
+Go (*T, error)  ↦   Result<&T, Error>    err != nil ↦ Err ; p == nil ↦ Err(<nil>) ; else Ok(&*p)
+```
+
+**Exporting rei to Go** inverts the mapping. An exported `pub fn … -> Result<T, E>`:
+- with `E : Error` (an error type) ⇒ idiomatic `func F(…) (T, error)`; the boundary
+  converts `Ok(v) → (v, nil)` and `Err(e) → (zero, e)`.
+- with `E` not a Go error ⇒ the `Result[T, E]` struct (Go callers use
+  `.IsOk()` / `.Value()` / `.Err()`).
+
+A rei type whose method set covers a Go interface satisfies that interface structurally,
+in both directions.
+
+> **Note.** The `unsafe { … }` block (with `assume_some`) is the sanctioned escape from
+> boundary wrapping: it skips the `Option`/`Result` marshaling when the programmer asserts
+> that a Go value is non-nil. It is explicit and greppable.
+
+---
+
+## 7. `//line` directives and readability
+
+Every emitted construct is preceded by `//line file.rei:NN:CC`, so that Go compiler errors
+and runtime panics report rei source positions. Output is run through
+`go/format.Source`, so it is `gofmt`-clean.
+
+---
+
+## 8. Translation soundness obligations
+
+The translation must satisfy the following (these are `STATICS.md` §13, restated as
+code-generation duties):
+
+1. **Go-typeability.** `⊢ P ok` ⇒ `⟦P⟧` type-checks under `go build`. (Each `⟦τ⟧`, each
+   constraint, and each generated struct/interface is well-formed Go.)
+2. **Totality.** Every `default: panic` arm emitted for an exhaustive `match` is
+   dynamically unreachable.
+3. **No rei-nil-deref.** Every `⟦*e⟧`/field access originates either from a reference
+   formed by `&`/`&mut` of a live place, or from an FFI value already wrapped to
+   `Option`/`Result`; so it is never nil in rei-typed code.
+4. **Semantics preservation of sugar.** `⟦elaborate(e)⟧` agrees with the direct meaning of
+   `use`/`|>`/`if let`; in particular the recognized-`use` early-return form equals the
+   general closure form.
+
+These obligations are checked by golden tests (`testdata/*.rei` → expected `*.go`) and by
+compiling and running the output, as the code generator is built.

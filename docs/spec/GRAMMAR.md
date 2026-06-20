@@ -1,0 +1,419 @@
+# rei — lexical and syntactic specification
+
+> **Status: normative.** This document is part of the rei language specification and
+> defines the **lexical structure and concrete syntax** of the language. It specifies
+> **rei v1**. Together with `STATICS.md` (static semantics) and `DYNAMICS.md` (dynamic
+> semantics, by translation to Go) it is the authoritative definition of the language.
+>
+> Passages marked **Note** are non-normative. Companion design and rationale documents
+> are non-normative; where such a document disagrees with this specification, this
+> specification governs. Features deferred beyond v1 are not defined here.
+
+**Grammar notation.** Terminals are written in `"quotes"`; `( )` groups; `*` is
+zero-or-more; `+` is one-or-more; `?` is optional; `|` is alternation. The literal pipe
+token is written `"|"`.
+
+---
+
+## 1. Source text
+
+- Source text is UTF-8. The source file extension is `.rei`.
+- Whitespace (space, tab) is insignificant except as a token separator.
+- Newlines are significant as statement terminators, subject to the continuation rule of
+  §7c.
+
+## 2. Comments
+
+```
+// line comment, to end of line
+/* block comment, /* nestable */ */
+/// doc comment (attached to the following declaration)
+```
+
+Block comments nest. Comments are trivia and are not tokens, except that a `///` doc
+comment may be attached by the parser to the declaration that follows it.
+
+> **Note.** Attribute syntax (for example, FFI binding hints) is out of scope for this
+> version.
+
+## 3. Identifiers and the case convention
+
+```
+ident      := (letter | "_") (letter | digit | "_")*
+lowerIdent := ident whose first character is a lowercase letter or "_"
+UpperIdent := ident whose first character is an uppercase letter
+```
+
+Case is **semantically significant in type position**, and only there:
+
+- A `lowerIdent` in a type denotes a **type variable** (e.g. `a`, `k`, `acc`).
+- An `UpperIdent` in a type denotes a **concrete or declared type, or a type
+  constructor** (e.g. `Int`, `User`, `List`, `Option`).
+
+In value position, a `lowerIdent` denotes a binding, function, field, or module, and an
+`UpperIdent` denotes a data constructor.
+
+Capitalization is **enforced**: it is a static requirement, not a lint. Types and
+constructors are `UpperIdent`; values, fields, modules, and type variables are
+`lowerIdent`.
+
+> **Note.** Enforced capitalization is what makes the single path operator `.`
+> unambiguous (§7d). The choice between `snake_case` and `CamelCase` within one class is
+> a lint, not a requirement of this specification.
+
+## 4. Keywords
+
+Keywords with syntax and semantics defined in rei v1:
+
+```
+pub  fn  type  interface  impl  derive  where  let  mut  use
+match  if  else  import  as  self  true  false  unsafe
+```
+
+Reserved keywords — recognized by the lexer and illegal as identifiers, but with no
+syntax or semantics defined in rei v1:
+
+```
+union  while  for  in  break  continue  return  loop  trait  mod  test
+```
+
+> **Note.** Control flow in v1 is provided by `if`, `match`, blocks (whose value is
+> their final expression, §7c), and `use` (§10). Iteration and early exit
+> (`for` / `while` / `return` / `break` / `continue`) and nominal `union` types are
+> reserved for future versions.
+
+The following are **not** keywords; they are prelude identifiers and may be shadowed: the
+types `Int Float String Bool Byte Unit List Map Option Result Error Chan`, the interface
+`Error`, and the constructors `Ok Err Some None True False`. There is no `Ref`:
+mutability is `let mut` together with `&` / `&mut` (§9.3, `STATICS.md` §10).
+
+## 5. Literals
+
+```
+IntLit    := dec | "0x" hex+ | "0o" oct+ | "0b" bin+       // underscores allowed: 1_000_000
+FloatLit  := dec "." dec exp? | dec exp                    // 3.14, 1e9, 6.02e23
+exp       := ("e" | "E") ("+" | "-")? dec
+StringLit := '"' (char | escape)* '"'                      // escapes: \n \t \\ \" \u{...}
+RawString := "r\"" ... "\"" | "r#\"" ... "\"#"             // raw, no escapes
+ByteLit   := "'" (char | escape) "'"                       // a Byte
+BoolLit   := "true" | "false"
+UnitLit   := "(" ")"                                       // the Unit value
+```
+
+## 6. Operators and punctuation
+
+Single-character tokens: `+ - * / % ! & ^ | < > = . , : ; ( ) [ ] { } @`
+
+Multi-character tokens (lexed greedily as a single token):
+
+```
+->  <-  |>  ..  ..=
+==  !=  <=  >=  &&  ||  <<  >>
++=  -=  *=  /=  %=  &=  |=  ^=  <<=  >>=
+```
+
+`->` occurs only in function types, closure return types, and match arms. `<-` occurs
+only in `use`. Neither is a general operator.
+
+## 7. Disambiguation rules
+
+### 7a. `<` as type-argument bracket vs. less-than
+
+- **Type position.** `<` always opens a type-argument list. No comparison operators
+  occur in types, so there is no ambiguity: `Map<k, List<v>>` is a map type.
+- **Glued-token splitting.** When the type parser expects a closing `>` but the next
+  token is a glued `>>`, `>=`, or `>>=`, it consumes a single `>` and re-emits the
+  remainder (`>`, `=`, `>=`) into the token stream. Thus the trailing `>>` in
+  `List<Option<Int>>` closes both argument lists.
+- **Expression position.** `<` is always a binary comparison operator. rei has no
+  turbofish and no expression-position type instantiation: type arguments are recovered
+  by inference, or supplied by ascription `(e : τ)`. Consequently `a < b` is
+  unambiguously a comparison, and `f<T>(x)` is not a valid expression.
+
+### 7b. Closures (`|`)
+
+- A `|` token at the start of an expression opens a closure parameter list, closed by
+  the matching `|`. A `||` token at the start of an expression is a zero-parameter
+  closure.
+- A `|` or `||` token in infix position is bitwise-or or logical-or, respectively.
+- A closure **body** is parsed at the lowest binding power and extends as far right as
+  possible, stopping only at an enclosing delimiter (`)`, `]`, `}`) or a separating `,`.
+  Thus `f(|x| a + b, c)` parses as `f((|x| a + b), c)`.
+- A closure with a declared return type uses a block body: `|x| -> Int { x * x }`.
+
+### 7c. Statement termination (newlines)
+
+A newline ends the current statement unless either:
+
+1. the last token on the line cannot end an expression — it is a binary or prefix
+   operator, an opening delimiter `( [ {`, or one of `, : -> <- |> . =`; or
+2. the first token on the next line is an infix or postfix continuation — one of
+   `. ? |>`, a binary operator, or `->`.
+
+An explicit `;` is always a hard separator and may join statements on one line. A
+block's value is its final expression (a trailing expression with no separator after
+it). Every statement that is not the block's final expression must be terminated by a
+separator.
+
+> **Note.** Clause (2) is what lets a leading-`|>` pipeline continue across lines:
+> ```rei
+> shapes
+> |> list.filter(|s| visible(s))
+> |> list.map(|s| area(s))
+> ```
+
+### 7d. Path resolution (`.`)
+
+A single `.` is the only path and projection operator. The meaning of `X.Y` is
+determined by `X`, which enforced capitalization (§3) makes unambiguous:
+
+- `X` is an `UpperIdent` (a type) ⇒ `X.Y` is a constructor (`Shape.Circle`) or an
+  associated function (`Shape.default`), selected by the case of `Y`.
+- `X` is a `lowerIdent` bound to a module ⇒ `X.Y` is a module member (`strconv.atoi`).
+- `X` is a `lowerIdent` bound to a value ⇒ `X.Y` is a field or method (`point.x`,
+  `point.dist(q)`).
+
+A leading `.Y` with no left side is a constructor whose owning type is supplied by the
+expected type (`let c: Color = .Red`; the match arm `.Circle(r) ->`). Bare `Y`
+constructors are reserved for the prelude (`Ok`, `Err`, `Some`, `None`); a user-defined
+constructor is always written `Type.Variant` or `.Variant`.
+
+## 8. Operator precedence and associativity
+
+From highest (binds tightest) to lowest.
+
+| # | Operators | Assoc | Notes |
+|---|---|---|---|
+| 1 | paths, literals, `(…)`, `[…]`, `{…}` | — | atoms |
+| 2 | `f(…)` call, `a[i]` index, `.field`, `.method(…)` | left | postfix |
+| 3 | unary `-` `!` `*` (deref) `&` `&mut` | — | prefix |
+| 4 | `*` `/` `%` | left | |
+| 5 | `+` `-` | left | |
+| 6 | `<<` `>>` | left | bit shifts |
+| 7 | `&` | left | bitwise and |
+| 8 | `^` | left | bitwise xor |
+| 9 | `\|` | left | bitwise or |
+| 10 | `==` `!=` `<` `>` `<=` `>=` | none | comparison does not chain (parentheses required) |
+| 11 | `&&` | left | |
+| 12 | `\|\|` | left | |
+| 13 | `\|>` | left | pipe; binds looser than all of the above |
+| 14 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | right | assignment; only to a `mut` l-value |
+| 15 | closure `\|…\| body` | — | lowest; body extends right |
+
+> **Note.** `|>` is placed below `||` so that the whole left side forms one value before
+> being piped: `x + 1 |> f` is `(x + 1) |> f`. There is no `?` operator; error and
+> option propagation is `use` (§10). The range operators `..` / `..=` and the
+> control-flow forms `return` / `break` / `continue` are reserved (§4) and have no v1
+> productions.
+
+---
+
+## 9. Grammar (EBNF)
+
+### 9.1 Modules and declarations
+
+```
+Module     := Import* Decl*
+
+Import     := "import" StringLit ("as" lowerIdent)?
+
+Decl       := "pub"? (TypeDecl | InterfaceDecl | ImplDecl | FnDecl)
+
+TypeDecl   := "type" UpperIdent TypeParams? WhereClause? "=" (SumBody | RecordBody | Type) DeriveClause?
+TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
+DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
+
+SumBody    := "|"? Variant ("|" Variant)*       // constructor ADT; variants are namespaced under the type
+Variant    := UpperIdent ("(" FieldList ")")?   // referenced as Type.Variant / .Variant (never bare, except prelude)
+RecordBody := "{" FieldList "}"
+FieldList  := Field ("," Field)* ","?
+Field      := lowerIdent ":" Type
+
+InterfaceDecl := "interface" UpperIdent TypeParams? "{" MethodSig* "}"
+MethodSig  := "fn" lowerIdent "(" Receiver ("," Param)* ")" "->" Type
+Receiver   := "self" | "&" "self" | "&" "mut" "self"
+
+ImplDecl   := "impl" TypeName ("for" TypeName)? "{" Method* "}"   // impl T {} (inherent) or impl I for T {}
+Method     := "pub"? "fn" lowerIdent "(" Receiver ("," Param)* ","? ")" "->" Type WhereClause? Block
+
+FnDecl     := "fn" lowerIdent "(" ParamList? ")" "->" Type WhereClause? Block
+ParamList  := Param ("," Param)* ","?
+Param      := lowerIdent ":" Type          // top-level parameters must be annotated
+
+WhereClause:= "where" Bound ("," Bound)*
+Bound      := lowerIdent ":" ConstraintRef ("+" ConstraintRef)*
+ConstraintRef := TypeName                  // a built-in (Comparable Ord Eq Hash Show Clone) or an interface
+```
+
+Top-level annotation is enforced by the grammar: `FnDecl` provides no optional parameter
+type and no optional return type. (Closure parameters and `let` bindings, below, make
+their types optional; those are inferred.)
+
+A `type` declaration with a `SumBody` introduces fresh **constructors owned by the
+type** (`Color.Red`, `Shape.Circle`). A `where` clause does not introduce a
+type-parameter list — type variables are introduced implicitly by appearing as a
+`lowerIdent` in type position; `where` only constrains them. `self`-receiver methods
+occur only in `impl` and `interface` blocks.
+
+> **Note.** Bounds are *declared*, not inferred from usage: every bound — including
+> `Comparable` for a `Map` key — is written explicitly, and using a capability that was
+> not declared is a static error. See `STATICS.md` §4–§5.
+
+### 9.2 Types
+
+```
+Type       := RefType | FnType | TupleType | AppType | TypeVar | "(" Type ")"
+RefType    := "&" "mut"? Type                   // &T shared-read, &mut T read-write
+FnType     := "fn" "(" (Type ("," Type)*)? ")" "->" Type
+TupleType  := "(" Type ("," Type)+ ")"
+AppType    := QualName ("<" Type ("," Type)* ">")?
+TypeVar    := lowerIdent
+QualName   := (lowerIdent ".")? UpperIdent      // List, Option, http.Client
+```
+
+A `TypeVar` may not be applied (`a<…>` is illegal): there are no higher-kinded types in
+v1.
+
+### 9.3 Statements and blocks
+
+```
+Block      := "{" (Stmt (Sep Stmt)*)? Sep? "}"
+Sep        := NEWLINE | ";"
+
+Stmt       := LetStmt | UseStmt | AssignStmt | Expr
+LetStmt    := "let" "mut"? Pattern (":" Type)? "=" Expr
+UseStmt    := "use" Pattern ("," Pattern)* "<-" Expr      // must not be the block's last statement (§10)
+AssignStmt := LValue AssignOp Expr                        // LValue must be a `mut` place or behind `&mut`
+LValue     := "*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*   // `*r = e` assigns through a &mut
+AssignOp   := "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+```
+
+### 9.4 Expressions
+
+Operators are parsed by precedence (§8). The atoms and non-operator forms are:
+
+```
+Atom       := Literal | Path | Grouped | TupleLit | Block | ListLit | RecordLit | RecordUpd
+            | Closure | MatchExpr | IfExpr | UnsafeExpr | Constructor
+
+Literal    := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | UnitLit
+Path       := (lowerIdent ".")* lowerIdent          // x, pkg.func; value.field-or-method via postfix
+Grouped    := "(" Expr (":" Type)? ")"              // grouping, or type ascription
+TupleLit   := "(" Expr "," Expr ("," Expr)* ")"     // (a, b), (a, b, c, …); 2+ elements
+ListLit    := "[" (Expr ("," Expr)*)? ("," ".." Expr)? "]"   // optional spread tail [x, ..rest]
+
+Closure    := ClParams ("->" Type Block | Expr)
+ClParams   := "||" | "|" (ClParam ("," ClParam)*)? "|"
+ClParam    := Pattern (":" Type)?                   // parameter type optional (inferred)
+
+MatchExpr  := "match" Expr "{" (Arm (Sep Arm)*)? Sep? "}"
+Arm        := Pattern ("if" Expr)? "->" Expr        // optional pattern guard
+
+IfExpr     := "if" Expr Block ("else" (IfExpr | Block))?
+            | "if" "let" Pattern "=" Expr Block ("else" Block)?   // sugar (§10, DYNAMICS.md §1)
+
+UnsafeExpr := "unsafe" Block
+
+Constructor:= ConPath ("(" ArgList? ")")?           // Shape.Circle(radius: 1.0), .Circle(1.0)
+ConPath    := TypeName "." UpperIdent               // qualified:  Shape.Circle
+            | "." UpperIdent                        // contextual: .Circle   (type known from context)
+            | UpperIdent                            // bare: prelude constructors only (Ok Err Some None)
+TypeName   := (lowerIdent ".")? UpperIdent          // Shape, json.Value
+ArgList    := Expr ("," Expr)* ","?
+
+RecordLit  := TypeName "{" (FieldInit ("," FieldInit)*)? ","? "}"   // Point { x: 1, y: 2 }
+RecordUpd  := "{" ".." Expr ("," FieldInit)* ","? "}"              // { ..base, x: 5 }; type inferred from base
+FieldInit  := lowerIdent ":" Expr | lowerIdent                     // explicit, or field-punning shorthand (x ≡ x: x)
+```
+
+A `RecordLit`'s leading `{` collides with a block in a control-flow head, so a bare
+record literal must be **parenthesized** in an `if` / `match` head:
+`if (Foo { … }).ok { … }`. A `RecordUpd` begins with `{ ..`, which a block or statement
+never does, so it is always unambiguous.
+
+The `(` forms are disambiguated by the token following the first expression: `)` ⇒
+`UnitLit` `()`; `e )` ⇒ `Grouped`; `e :` ⇒ ascription; `e ,` ⇒ `TupleLit`. A 1-tuple
+does not exist — `(e)` is always grouping.
+
+The postfix forms are applied by the precedence parser at level 2:
+
+```
+Call       := Expr "(" ArgList? ")"
+Index      := Expr "[" Expr "]"
+Field      := Expr "." lowerIdent                   // field access or module member
+Method     := Expr "." lowerIdent "(" ArgList? ")"  // method call
+```
+
+### 9.5 Patterns
+
+```
+Pattern    := "_"                                   // wildcard
+            | Literal                               // literal pattern
+            | lowerIdent                            // binding (or "_" to ignore)
+            | ConPath ("(" PatFields? ")")?         // constructor pattern: Shape.Circle(r) / .Circle(r) / Some(x)
+            | (lowerIdent "@")? Pattern             // as-pattern: whole @ Shape.Circle(r)
+            | "(" Pattern ("," Pattern)+ ")"        // tuple pattern
+            | "[" (Pattern ("," Pattern)*)? ("," ".." lowerIdent?)? "]"  // list, optional ..rest
+            | Pattern "|" Pattern                   // or-pattern
+PatFields  := Pattern ("," Pattern)* ","?           // positional, by field order
+```
+
+Or-patterns use the same `|`; it is unambiguous because patterns occur only in pattern
+position (`match` arms, `let`, parameters), never where a closure could start.
+
+`_` is a pattern that binds nothing: it may appear any number of times
+(`let (_, _, c) = t`), cannot be read, and is legal wherever a pattern is. `_name` is an
+ordinary binding that suppresses the "unused" lint.
+
+A later `let` may reuse a name already bound in the same scope; it introduces a new,
+independent binding (possibly of a different type) that shadows the earlier one for
+subsequent code. This is distinct from assignment (`x = e`, which requires `let mut` and
+keeps the binding's type). The typing of shadowing is given in `STATICS.md` §8.
+
+---
+
+## 10. `use` — grammar and desugaring
+
+```
+UseStmt := "use" Pattern ("," Pattern)* "<-" Expr
+```
+
+`use p₁, …, pₙ <- CALL`, followed by the rest of its enclosing block, desugars by
+appending the rest of the block as a trailing closure argument to `CALL`:
+
+```rei
+use a, b <- f(x)
+rest…
+```
+is equivalent to
+```rei
+f(x, |a, b| { rest… })
+```
+
+The following are required (checked statically, not by the grammar): a `use` is not the
+last statement of its block, and `CALL` is a call whose final parameter is a closure
+`fn(τ₁,…,τₙ) -> β` where `β` is the block's result type. Code generation for `use`
+(including the recognized-combinator early-return form) is given in `DYNAMICS.md` §5.
+
+---
+
+## 11. Examples (non-normative)
+
+```
+Map<k, List<v>>          // type: < opens args; trailing >> splits into > >
+xs |> f |> g             // pipe chain, left-assoc; a leading |> continues lines
+|x| x * 2                // leading | ⇒ closure; body `x * 2` (greedy)
+|| work()                // leading || ⇒ zero-arg closure
+a | b                    // infix | ⇒ bitwise-or
+a || b                   // infix || ⇒ logical-or
+a < b                    // expression: < is comparison (never type args)
+&mut p                   // prefix &mut ⇒ take a read-write reference
+*r                       // explicit deref (usually implicit through `.`)
+p.x = 5                  // place assignment (p must be a mut place)
+(None : Option<Int>)     // ascription supplies the type argument (no turbofish)
+[head, ..tail]           // list literal with spread tail
+Shape.Circle(radius: 1)  // namespaced constructor (qualified)
+let c: Color = .Green    // leading-dot constructor (type from context)
+Ok(5)                    // bare ⇒ prelude constructor only
+match s { .Circle(r) -> r, .Rect(w, h) -> w * h }   // leading-dot constructor patterns
+```
