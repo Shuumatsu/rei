@@ -23,6 +23,16 @@ type Info struct {
 	FnScheme map[string]*types.Scheme
 	// Records names the declared record types (so codegen emits a struct).
 	Records map[string]bool
+	// Cons resolves each constructor expression and constructor pattern to its
+	// owning ADT and variant, so codegen can emit the right struct / type-switch
+	// case (needed especially for contextual `.C`, whose owner comes from typing).
+	Cons map[ast.Node]*ConRef
+}
+
+// ConRef is the resolved owner/variant of a constructor occurrence.
+type ConRef struct {
+	ADT     string
+	Variant string
 }
 
 // Check builds Σ and checks the module, returning decorations and diagnostics.
@@ -32,7 +42,13 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 		bag:     bag,
 		sigma:   map[string]*types.Scheme{},
 		records: map[string]*recordDef{},
-		info:    &Info{Types: map[ast.Expr]types.Type{}, FnScheme: map[string]*types.Scheme{}, Records: map[string]bool{}},
+		adts:    map[string]*adtDef{},
+		info: &Info{
+			Types:    map[ast.Expr]types.Type{},
+			FnScheme: map[string]*types.Scheme{},
+			Records:  map[string]bool{},
+			Cons:     map[ast.Node]*ConRef{},
+		},
 	}
 	c.collect(m) // pass 1
 	c.check(m)   // pass 2
@@ -48,10 +64,32 @@ type checker struct {
 	bag     *diag.Bag
 	sigma   map[string]*types.Scheme // top-level function schemes
 	records map[string]*recordDef    // record type definitions, by name
+	adts    map[string]*adtDef       // ADT (sum type) definitions, by name
 	info    *Info
 	metaID  int
 	scopes  []map[string]binding
 	tvars   map[string]*types.Var // type variables in scope while resolving a decl
+}
+
+// adtDef is a declared sum type: its parameter variables and ordered variants.
+type adtDef struct {
+	name     string
+	params   []*types.Var
+	variants []*variantDef
+}
+
+type variantDef struct {
+	name   string
+	fields []types.Type // positional field types, referencing the adt's params
+}
+
+func (a *adtDef) variant(name string) (*variantDef, bool) {
+	for _, v := range a.variants {
+		if v.name == name {
+			return v, true
+		}
+	}
+	return nil, false
 }
 
 // recordDef is a declared record type: its parameter variables and ordered fields.
@@ -144,19 +182,48 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 	}
 	defer func() { c.tvars = nil }()
 
-	if rec, ok := td.Body.(*ast.RecordBody); ok {
+	switch body := td.Body.(type) {
+	case *ast.RecordBody:
 		def := &recordDef{name: td.Name, params: params}
-		for _, f := range rec.Fields {
+		for _, f := range body.Fields {
 			def.fields = append(def.fields, fieldDef{name: f.Name, typ: c.resolveType(f.Type)})
 		}
-		if _, dup := c.records[td.Name]; dup {
+		if c.typeExists(td.Name) {
 			start, _ := td.Span()
 			c.bag.Errorf(start, "type %q is already declared", td.Name)
 		}
 		c.records[td.Name] = def
 		c.info.Records[td.Name] = true
+	case *ast.SumBody:
+		def := &adtDef{name: td.Name, params: params}
+		for _, v := range body.Variants {
+			vd := &variantDef{name: v.Name}
+			for _, f := range v.Fields {
+				vd.fields = append(vd.fields, c.resolveType(f.Type))
+			}
+			if _, dup := def.variant(v.Name); dup {
+				c.bag.Errorf(posOf(v), "duplicate variant %q in type %s", v.Name, td.Name)
+			}
+			def.variants = append(def.variants, vd)
+		}
+		if c.typeExists(td.Name) {
+			start, _ := td.Span()
+			c.bag.Errorf(start, "type %q is already declared", td.Name)
+		}
+		c.adts[td.Name] = def
 	}
-	// Sum types (ADTs) and aliases are collected in their milestones (M5+).
+	// Type aliases are handled in a later milestone.
+}
+
+func (c *checker) typeExists(name string) bool {
+	_, r := c.records[name]
+	_, a := c.adts[name]
+	return r || a
+}
+
+func posOf(n ast.Node) token.Pos {
+	p, _ := n.Span()
+	return p
 }
 
 // resolveType converts a surface type to a semantic type. M3 covers base types,
@@ -313,6 +380,17 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 	case *ast.Block:
 		c.checkBlock(e, expected)
 		return
+	case *ast.MatchExpr:
+		c.checkMatch(e, expected)
+		return
+	case *ast.IfExpr:
+		c.checkIf(e, expected)
+		return
+	case *ast.Constructor:
+		if e.Con.Leading { // contextual .C resolves its owner from `expected` (C-DotCon)
+			c.checkConstructorDot(e, expected)
+			return
+		}
 	}
 	got := c.synthExpr(e)
 	if err := types.Unify(expected, got); err != nil {
@@ -347,6 +425,12 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		return c.record(e, c.synthRecordLit(e))
 	case *ast.RecordUpd:
 		return c.record(e, c.synthRecordUpd(e))
+	case *ast.Constructor:
+		return c.synthConstructor(e)
+	case *ast.MatchExpr:
+		return c.synthMatch(e)
+	case *ast.IfExpr:
+		return c.synthIf(e)
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "this expression form is not yet supported")

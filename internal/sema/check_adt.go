@@ -1,0 +1,268 @@
+package sema
+
+import (
+	"rei/internal/ast"
+	"rei/internal/token"
+	"rei/internal/types"
+)
+
+// This file types constructors, `match`, `if`, and patterns (STATICS.md §7, §9).
+
+// ---------------------------------------------------------------------------
+// Constructors (S-Con, C-DotCon)
+// ---------------------------------------------------------------------------
+
+// synthConstructor types a qualified `D.C(ē)` or a bare prelude constructor.
+// A contextual `.C` has no synthesizable type and is an error here (it is typed
+// in checking mode against an expected type).
+func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
+	if e.Con.Leading {
+		c.bag.Errorf(posOf(e), "cannot infer the type of constructor .%s; supply an expected type (e.g. an annotation)", e.Con.Name)
+		return c.fresh()
+	}
+	if e.Con.Type == nil {
+		c.bag.Errorf(posOf(e), "unknown constructor %s (bare constructors are reserved for the prelude; write Type.%s)", e.Con.Name, e.Con.Name)
+		return c.fresh()
+	}
+	adt, ok := c.adts[e.Con.Type.Name]
+	if !ok {
+		c.bag.Errorf(posOf(e), "unknown type %q", e.Con.Type.Name)
+		return c.fresh()
+	}
+	vd, ok := adt.variant(e.Con.Name)
+	if !ok {
+		c.bag.Errorf(posOf(e), "type %s has no variant %q", adt.name, e.Con.Name)
+		return c.fresh()
+	}
+	return c.applyConstructor(e, adt, vd, nil)
+}
+
+// checkConstructorDot types a contextual `.C(ē)` against an expected ADT type
+// (C-DotCon): the owner D is recovered from the expected type.
+func (c *checker) checkConstructorDot(e *ast.Constructor, expected types.Type) {
+	con, ok := types.Force(expected).(*types.Con)
+	if !ok {
+		c.bag.Errorf(posOf(e), "expected type %s is not an ADT, so .%s has no meaning here", expected, e.Con.Name)
+		return
+	}
+	adt, ok := c.adts[con.Name]
+	if !ok {
+		c.bag.Errorf(posOf(e), "type %s is not an ADT", con.Name)
+		return
+	}
+	vd, ok := adt.variant(e.Con.Name)
+	if !ok {
+		c.bag.Errorf(posOf(e), "type %s has no variant %q", adt.name, e.Con.Name)
+		return
+	}
+	c.applyConstructor(e, adt, vd, con.Args)
+}
+
+// applyConstructor checks argument types against a variant's fields and returns
+// the constructed type. instanceArgs pins the ADT's type arguments (from an
+// expected type); when nil, fresh metavariables are used and solved by the args.
+func (c *checker) applyConstructor(e *ast.Constructor, adt *adtDef, vd *variantDef, instanceArgs []types.Type) types.Type {
+	args := instanceArgs
+	sub := map[*types.Var]types.Type{}
+	if args == nil {
+		args = make([]types.Type, len(adt.params))
+		for i, v := range adt.params {
+			m := c.fresh()
+			args[i] = m
+			sub[v] = m
+		}
+	} else {
+		for i, v := range adt.params {
+			if i < len(args) {
+				sub[v] = args[i]
+			}
+		}
+	}
+	if len(e.Args) != len(vd.fields) {
+		c.bag.Errorf(posOf(e), "constructor %s.%s expects %d argument(s), found %d", adt.name, vd.name, len(vd.fields), len(e.Args))
+	}
+	for i, arg := range e.Args {
+		if i < len(vd.fields) {
+			c.checkExpr(arg, types.Substitute(vd.fields[i], sub))
+		} else {
+			c.synthExpr(arg)
+		}
+	}
+	c.info.Cons[e] = &ConRef{ADT: adt.name, Variant: vd.name}
+	t := &types.Con{Name: adt.name, Args: args}
+	c.record(e, t)
+	return t
+}
+
+// ---------------------------------------------------------------------------
+// if / if let (C-If; `if let` is sugar for match, STATICS.md §7)
+// ---------------------------------------------------------------------------
+
+func (c *checker) synthIf(e *ast.IfExpr) types.Type {
+	rt := c.fresh()
+	c.checkIf(e, rt)
+	return rt
+}
+
+func (c *checker) checkIf(e *ast.IfExpr, expected types.Type) {
+	if e.LetExpr != nil {
+		st := c.synthExpr(e.LetExpr)
+		c.pushScope()
+		c.checkPattern(e.LetPat, st)
+		c.checkExpr(e.Then, expected)
+		c.popScope()
+	} else {
+		c.checkExpr(e.Cond, types.Bool)
+		c.checkExpr(e.Then, expected)
+	}
+	switch {
+	case e.Else != nil:
+		c.checkExpr(e.Else, expected)
+	default:
+		// No else branch: the whole `if` has type Unit.
+		if err := types.Unify(expected, types.Unit); err != nil {
+			c.bag.Errorf(posOf(e), "`if` without `else` has type Unit, but %s was expected", expected)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// match (C-Match) + exhaustiveness
+// ---------------------------------------------------------------------------
+
+func (c *checker) synthMatch(e *ast.MatchExpr) types.Type {
+	rt := c.fresh()
+	c.checkMatch(e, rt)
+	return rt
+}
+
+func (c *checker) checkMatch(e *ast.MatchExpr, expected types.Type) {
+	st := c.synthExpr(e.Scrutinee)
+	for _, arm := range e.Arms {
+		c.pushScope()
+		c.checkPattern(arm.Pat, st)
+		if arm.Guard != nil {
+			c.checkExpr(arm.Guard, types.Bool)
+		}
+		c.checkExpr(arm.Body, expected)
+		c.popScope()
+	}
+	c.checkExhaustive(e, st)
+	c.record(e, expected)
+}
+
+// ---------------------------------------------------------------------------
+// Pattern typing (STATICS.md §9.1)
+// ---------------------------------------------------------------------------
+
+// checkPattern checks p against the scrutinee type t, binding its variables.
+func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
+	switch p := p.(type) {
+	case *ast.WildcardPat:
+		// binds nothing (P-Wild)
+	case *ast.BindPat:
+		c.bind(p.Name, t, false) // P-Var
+	case *ast.LitPat:
+		if err := types.Unify(t, litPatType(p)); err != nil {
+			c.bag.Errorf(posOf(p), "%s", err)
+		}
+	case *ast.AsPat:
+		c.bind(p.Name, t, false)
+		c.checkPattern(p.Pat, t)
+	case *ast.OrPat:
+		for _, alt := range p.Alts {
+			c.checkPattern(alt, t) // P-Or (binding-set agreement is a future refinement)
+		}
+	case *ast.TuplePat:
+		c.checkTuplePattern(p, t)
+	case *ast.ConPat:
+		c.checkConPattern(p, t)
+	case *ast.ListPat:
+		c.checkListPattern(p, t)
+	default:
+		c.bag.Errorf(posOf(p), "unsupported pattern")
+	}
+}
+
+func (c *checker) checkTuplePattern(p *ast.TuplePat, t types.Type) {
+	tup, ok := types.Force(t).(*types.Tuple)
+	if !ok || len(tup.Elems) != len(p.Elems) {
+		c.bag.Errorf(posOf(p), "tuple pattern does not match scrutinee type %s", t)
+		for _, e := range p.Elems {
+			c.checkPattern(e, c.fresh())
+		}
+		return
+	}
+	for i, e := range p.Elems {
+		c.checkPattern(e, tup.Elems[i])
+	}
+}
+
+func (c *checker) checkConPattern(p *ast.ConPat, t types.Type) {
+	con, ok := types.Force(t).(*types.Con)
+	if !ok {
+		c.bag.Errorf(posOf(p), "constructor pattern .%s used against non-ADT type %s", p.Con.Name, t)
+		return
+	}
+	adt, ok := c.adts[con.Name]
+	if !ok {
+		c.bag.Errorf(posOf(p), "type %s is not an ADT", con.Name)
+		return
+	}
+	if p.Con.Type != nil && p.Con.Type.Name != adt.name {
+		c.bag.Errorf(posOf(p), "constructor %s.%s does not belong to %s", p.Con.Type.Name, p.Con.Name, adt.name)
+	}
+	vd, ok := adt.variant(p.Con.Name)
+	if !ok {
+		c.bag.Errorf(posOf(p), "type %s has no variant %q", adt.name, p.Con.Name)
+		return
+	}
+	sub := paramSubVars(adt.params, con.Args)
+	if len(p.Args) != len(vd.fields) {
+		c.bag.Errorf(posOf(p), "constructor pattern %s expects %d field(s), found %d", vd.name, len(vd.fields), len(p.Args))
+	}
+	for i, sub2 := range p.Args {
+		if i < len(vd.fields) {
+			c.checkPattern(sub2, types.Substitute(vd.fields[i], sub))
+		}
+	}
+	c.info.Cons[p] = &ConRef{ADT: adt.name, Variant: vd.name}
+}
+
+func (c *checker) checkListPattern(p *ast.ListPat, t types.Type) {
+	elem := c.fresh()
+	if err := types.Unify(t, &types.Con{Name: "List", Args: []types.Type{elem}}); err != nil {
+		c.bag.Errorf(posOf(p), "list pattern used against non-list type %s", t)
+	}
+	for _, e := range p.Elems {
+		c.checkPattern(e, elem)
+	}
+	if p.HasRest && p.Rest != "" {
+		c.bind(p.Rest, &types.Con{Name: "List", Args: []types.Type{elem}}, false)
+	}
+}
+
+func paramSubVars(params []*types.Var, args []types.Type) map[*types.Var]types.Type {
+	sub := map[*types.Var]types.Type{}
+	for i, v := range params {
+		if i < len(args) {
+			sub[v] = args[i]
+		}
+	}
+	return sub
+}
+
+func litPatType(p *ast.LitPat) types.Type {
+	switch p.Kind {
+	case token.INT:
+		return types.Int
+	case token.FLOAT:
+		return types.Float
+	case token.STRING:
+		return types.String
+	case token.BYTE:
+		return types.Byte
+	default:
+		return types.Bool // true/false
+	}
+}

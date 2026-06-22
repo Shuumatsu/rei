@@ -22,12 +22,19 @@ import (
 )
 
 type emitter struct {
-	info    *sema.Info
-	file    string
-	b       strings.Builder
-	imports map[string]bool
-	fns     map[string]*ast.FnDecl // for resolving function references
-	indent  int
+	info     *sema.Info
+	file     string
+	b        strings.Builder
+	imports  map[string]bool
+	fns      map[string]*ast.FnDecl  // for resolving function references
+	variants map[string]*ast.Variant // "ADT.Variant" -> variant (field names/order)
+	indent   int
+	tmp      int // counter for generated temporaries
+}
+
+func (e *emitter) freshTmp() string {
+	e.tmp++
+	return fmt.Sprintf("__m%d", e.tmp)
 }
 
 // Emit produces gofmt-clean Go source for a checked module. The returned string
@@ -35,14 +42,22 @@ type emitter struct {
 // the error so the caller can show what was generated.
 func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 	e := &emitter{
-		info:    info,
-		file:    file,
-		imports: map[string]bool{},
-		fns:     map[string]*ast.FnDecl{},
+		info:     info,
+		file:     file,
+		imports:  map[string]bool{},
+		fns:      map[string]*ast.FnDecl{},
+		variants: map[string]*ast.Variant{},
 	}
 	for _, d := range m.Decls {
-		if fn, ok := d.(*ast.FnDecl); ok {
-			e.fns[fn.Name] = fn
+		switch d := d.(type) {
+		case *ast.FnDecl:
+			e.fns[d.Name] = d
+		case *ast.TypeDecl:
+			if sum, ok := d.Body.(*ast.SumBody); ok {
+				for _, v := range sum.Variants {
+					e.variants[d.Name+"."+v.Name] = v
+				}
+			}
 		}
 	}
 
@@ -105,18 +120,55 @@ func (e *emitter) lineDirective(n ast.Node) {
 // typeDecl emits a record type as a Go struct (DYNAMICS.md §3). ADTs and aliases
 // are handled in their milestones.
 func (e *emitter) typeDecl(td *ast.TypeDecl) {
-	rec, ok := td.Body.(*ast.RecordBody)
-	if !ok {
-		return
+	switch body := td.Body.(type) {
+	case *ast.RecordBody:
+		e.lineDirective(td)
+		e.w("type " + td.Name + typeParamClause(td.Params) + " struct {\n")
+		e.indent++
+		for _, f := range body.Fields {
+			e.line(exported(f.Name) + " " + goTypeAST(f.Type))
+		}
+		e.indent--
+		e.w("}\n\n")
+	case *ast.SumBody:
+		e.adtDecl(td, body)
 	}
+}
+
+// adtDecl emits a sealed interface plus one struct per variant (DYNAMICS.md §3).
+// The unexported isD() marker makes the variant set closed, which is what the
+// match-totality theorem relies on.
+func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) {
+	clause := typeParamClause(td.Params)
+	args := typeParamArgs(td.Params)
 	e.lineDirective(td)
-	e.w("type " + td.Name + typeParamClause(td.Params) + " struct {\n")
-	e.indent++
-	for _, f := range rec.Fields {
-		e.line(exported(f.Name) + " " + goTypeAST(f.Type))
+	e.w("type " + td.Name + clause + " interface { is" + td.Name + "() }\n\n")
+	for _, v := range sum.Variants {
+		struct_ := td.Name + v.Name
+		e.w("type " + struct_ + clause + " struct {\n")
+		e.indent++
+		for _, f := range v.Fields {
+			e.line(exported(f.Name) + " " + goTypeAST(f.Type))
+		}
+		e.indent--
+		e.w("}\n")
+		// The receiver mentions the type parameters so the method is on the
+		// generic struct.
+		e.w("func (" + struct_ + args + ") is" + td.Name + "() {}\n\n")
 	}
-	e.indent--
-	e.w("}\n\n")
+}
+
+// typeParamArgs renders `[A, B]` (the instantiation of a generic type's own
+// parameters, used on method receivers).
+func typeParamArgs(params []string) string {
+	if len(params) == 0 {
+		return ""
+	}
+	parts := make([]string, len(params))
+	for i, p := range params {
+		parts[i] = exported(p)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 // typeParamClause renders `[A any, B any]` for a record/ADT's parameters.
@@ -170,16 +222,21 @@ func (e *emitter) block(b *ast.Block, expected types.Type) {
 			}
 			continue
 		}
-		e.stmt(s)
+		e.stmt(s, b.Stmts[i+1:])
 	}
 }
 
-func (e *emitter) stmt(s ast.Stmt) {
+// stmt emits one statement; rest is the statements that follow it in the block,
+// used to detect (and discard) unused `let` bindings, which Go rejects.
+func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) {
 	switch s := s.(type) {
 	case *ast.LetStmt:
 		switch p := s.Pat.(type) {
 		case *ast.BindPat:
 			e.line(goSafe(p.Name) + " := " + e.expr(s.Init))
+			if !mentionsAny(p.Name, rest) {
+				e.line("_ = " + goSafe(p.Name)) // rei allows unused bindings; Go does not
+			}
 		case *ast.WildcardPat:
 			e.line("_ = " + e.expr(s.Init))
 		default:
@@ -192,6 +249,119 @@ func (e *emitter) stmt(s ast.Stmt) {
 	default:
 		e.line("/* unsupported statement */")
 	}
+}
+
+func mentionsAny(name string, stmts []ast.Stmt) bool {
+	for _, s := range stmts {
+		if mentionsStmt(name, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsStmt(name string, s ast.Stmt) bool {
+	switch s := s.(type) {
+	case *ast.LetStmt:
+		return mentions(name, s.Init)
+	case *ast.ExprStmt:
+		return mentions(name, s.X)
+	case *ast.AssignStmt:
+		return mentions(name, s.LValue) || mentions(name, s.Value)
+	case *ast.UseStmt:
+		return mentions(name, s.Call)
+	case *ast.Block:
+		return mentionsAny(name, s.Stmts)
+	}
+	return false
+}
+
+// mentions reports whether expression x reads the identifier name. It is a
+// conservative read-scan (shadowing is handled precisely by M10's rename pass).
+func mentions(name string, x ast.Expr) bool {
+	switch x := x.(type) {
+	case *ast.Ident:
+		return x.Name == name
+	case *ast.Paren:
+		return mentions(name, x.X)
+	case *ast.Ascription:
+		return mentions(name, x.X)
+	case *ast.Unary:
+		return mentions(name, x.X)
+	case *ast.Binary:
+		return mentions(name, x.Left) || mentions(name, x.Right)
+	case *ast.Pipe:
+		return mentions(name, x.Left) || mentions(name, x.Right)
+	case *ast.Call:
+		return mentions(name, x.Fn) || mentionsExprs(name, x.Args)
+	case *ast.Index:
+		return mentions(name, x.Recv) || mentions(name, x.Index)
+	case *ast.FieldAccess:
+		return mentions(name, x.Recv)
+	case *ast.TupleField:
+		return mentions(name, x.Recv)
+	case *ast.MethodCall:
+		return mentions(name, x.Recv) || mentionsExprs(name, x.Args)
+	case *ast.TupleLit:
+		return mentionsExprs(name, x.Elems)
+	case *ast.ListLit:
+		return mentionsExprs(name, x.Elems) || (x.Tail != nil && mentions(name, x.Tail))
+	case *ast.Constructor:
+		return mentionsExprs(name, x.Args)
+	case *ast.Closure:
+		return mentions(name, x.Body)
+	case *ast.UnsafeExpr:
+		return mentionsAny(name, x.Body.Stmts)
+	case *ast.Block:
+		return mentionsAny(name, x.Stmts)
+	case *ast.IfExpr:
+		if x.Cond != nil && mentions(name, x.Cond) {
+			return true
+		}
+		if x.LetExpr != nil && mentions(name, x.LetExpr) {
+			return true
+		}
+		if x.Then != nil && mentionsAny(name, x.Then.Stmts) {
+			return true
+		}
+		return x.Else != nil && mentions(name, x.Else)
+	case *ast.MatchExpr:
+		if mentions(name, x.Scrutinee) {
+			return true
+		}
+		for _, arm := range x.Arms {
+			if mentions(name, arm.Body) || (arm.Guard != nil && mentions(name, arm.Guard)) {
+				return true
+			}
+		}
+		return false
+	case *ast.RecordLit:
+		return mentionsFields(name, x.Fields)
+	case *ast.RecordUpd:
+		return mentions(name, x.Base) || mentionsFields(name, x.Fields)
+	}
+	return false
+}
+
+func mentionsExprs(name string, xs []ast.Expr) bool {
+	for _, x := range xs {
+		if mentions(name, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsFields(name string, fs []*ast.FieldInit) bool {
+	for _, f := range fs {
+		if f.Value != nil && mentions(name, f.Value) {
+			return true
+		}
+		if f.Value == nil && f.Name == name { // punning reads the local
+			return true
+		}
+	}
+	return false
 }
 
 func (e *emitter) expr(x ast.Expr) string {
@@ -217,6 +387,14 @@ func (e *emitter) expr(x ast.Expr) string {
 		return e.recordLit(x)
 	case *ast.RecordUpd:
 		return e.recordUpd(x)
+	case *ast.Constructor:
+		return e.constructor(x)
+	case *ast.MatchExpr:
+		return e.matchExpr(x)
+	case *ast.IfExpr:
+		return e.ifExpr(x)
+	case *ast.Block:
+		return e.blockValue(x)
 	default:
 		return "/* unsupported expr */"
 	}
