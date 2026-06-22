@@ -1,13 +1,22 @@
-type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+// Shapes: an algebraic data type matched with leading-dot constructors.
+type Shape = Circle(radius: Int) | Rect(width: Int, height: Int)
 
-pub fn area(s: Shape) -> Float {
+pub fn area(s: Shape) -> Int {
   match s {
-    .Circle(r)  -> 3.14159 * r * r
+    .Circle(r)  -> 3 * r * r
     .Rect(w, h) -> w * h
   }
 }
 
-pub fn keys(m: Map<k, v>) -> List<k> where k: Comparable {
-  let (a, _, c) = triple()
-  a |> first
+// A generic function constrained by a declared `where` bound.
+fn max(a: t, b: t) -> t where t: Ord {
+  if a > b { a } else { b }
+}
+
+fn main() -> Unit {
+  let shapes = [Shape.Circle(2), Shape.Rect(3, 4), Shape.Circle(5)]
+  let count = shapes |> list.map(|s| area(s)) |> list.len
+  let biggest = max(area(Shape.Circle(5)), area(Shape.Rect(3, 4)))
+  print_int(count)
+  print_int(biggest)
 }

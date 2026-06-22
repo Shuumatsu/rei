@@ -109,9 +109,9 @@ fn main() -> Unit {
 }
 ```
 
-See [`examples/`](examples/) for runnable programs (`examples/tree.rei`) and
-syntax showcases (`examples/shape.rei`). The full language is documented in
-[`docs/spec/`](docs/spec/); highlights:
+See [`examples/`](examples/) for runnable programs — every file there builds and
+runs (`rei run examples/shape.rei`, `rei run examples/tree.rei`). The full
+language is documented in [`docs/spec/`](docs/spec/); highlights:
 
 - **Records and ADTs** with pattern matching and **exhaustiveness checking**.
 - **Generics** with declared `where` bounds (`Comparable`, `Ord`, `Eq`, `Hash`,
