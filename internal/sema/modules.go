@@ -2,6 +2,7 @@ package sema
 
 import (
 	"rei/internal/ast"
+	"rei/internal/diag"
 	"rei/internal/types"
 )
 
@@ -53,6 +54,19 @@ func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
 		}
 	}
 	return iface
+}
+
+// CheckBootstrap checks a standard-library module. The std modules *define* the
+// prelude types (Option, Result) themselves, so they are checked WITHOUT the
+// built-in prelude registered (which would otherwise collide). Otherwise it is
+// identical to CheckModule.
+func CheckBootstrap(m *ast.Module, reiDeps map[string]*ModuleIface) (*Info, *ModuleIface, *diag.Bag) {
+	bag := &diag.Bag{}
+	c := newChecker(bag, reiDeps)
+	c.loadImports(m)
+	c.collect(m)
+	c.check(m)
+	return c.info, c.exportedIface(m), bag
 }
 
 // localTypeNames is the set of a module's own exported type names — references to
