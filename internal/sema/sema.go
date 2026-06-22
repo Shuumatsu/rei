@@ -11,6 +11,7 @@ package sema
 import (
 	"rei/internal/ast"
 	"rei/internal/diag"
+	"rei/internal/ffi"
 	"rei/internal/token"
 	"rei/internal/types"
 )
@@ -34,6 +35,9 @@ type Info struct {
 	// (GRAMMAR.md §10), which codegen emits either directly or — for a recognized
 	// Result/Option combinator — as an early return (DYNAMICS.md §5).
 	Uses map[*ast.UseStmt]*UseInfo
+	// FFI maps an imported module name to its loaded Go package (DYNAMICS.md §6),
+	// so codegen can emit the real call with boundary marshaling.
+	FFI map[string]*ffi.Package
 }
 
 // UseInfo is the elaboration of a `use` statement.
@@ -64,6 +68,7 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 		methods:    map[string]map[string]*methodInfo{},
 		implements: map[string]map[string]bool{},
 		derives:    map[string]map[string]bool{},
+		imports:    map[string]*ffi.Package{},
 		info: &Info{
 			Types:    map[ast.Expr]types.Type{},
 			FnScheme: map[string]*types.Scheme{},
@@ -71,9 +76,11 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 			Cons:     map[ast.Node]*ConRef{},
 			Pipes:    map[*ast.Pipe]ast.Expr{},
 			Uses:     map[*ast.UseStmt]*UseInfo{},
+			FFI:      map[string]*ffi.Package{},
 		},
 	}
 	c.registerPrelude() // built-in Option/Result before user declarations
+	c.loadImports(m)    // surface Go packages (DYNAMICS.md §6)
 	c.collect(m)        // pass 1
 	c.check(m)          // pass 2
 	return c.info, bag
@@ -93,6 +100,7 @@ type checker struct {
 	methods    map[string]map[string]*methodInfo // ownerType -> method -> info
 	implements map[string]map[string]bool        // type -> interface it implements
 	derives    map[string]map[string]bool        // type -> derived capability
+	imports    map[string]*ffi.Package           // imported module name -> Go package
 	info       *Info
 	metaID  int
 	scopes  []map[string]binding

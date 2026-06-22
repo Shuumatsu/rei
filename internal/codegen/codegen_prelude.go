@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"rei/internal/ast"
+	"rei/internal/ffi"
 	"rei/internal/sema"
 	"rei/internal/types"
 )
@@ -156,6 +157,38 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) {
 		bind(tmp + ".(OptionSome[" + aA + "]).Value")
 	}
 	e.block(info.Rest, expected) // the continuation, inline
+}
+
+// ffiCall emits a call to an imported Go function, with (T, error) → Result
+// boundary marshaling (DYNAMICS.md §6).
+func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) string {
+	sig := pkg.Funcs[x.Name]
+	if sig == nil {
+		return "/* unknown foreign function */"
+	}
+	e.imports[pkg.Path] = true
+	args := make([]string, len(x.Args))
+	for i, a := range x.Args {
+		args[i] = e.expr(a)
+	}
+	goCall := pkg.Name + "." + sig.GoName + "(" + strings.Join(args, ", ") + ")"
+
+	if sig.Wrap != ffi.WrapError {
+		return goCall
+	}
+	// (T, error) → Result<T, Error>, wrapped at the boundary so no nil enters
+	// rei-typed code.
+	resT := e.goType(e.info.Types[x]) // Result[T, error]
+	con, _ := types.Force(e.info.Types[x]).(*types.Con)
+	tGo := "any"
+	if con != nil && len(con.Args) == 2 {
+		tGo = e.goType(con.Args[0])
+	}
+	v, err := e.freshTmp(), e.freshTmp()
+	var b strings.Builder
+	fmt.Fprintf(&b, "func() %s { %s, %s := %s; if %s != nil { return ResultErr[%s, error]{%s} }; return ResultOk[%s, error]{%s} }()",
+		resT, v, err, goCall, err, tGo, err, tGo, v)
+	return b.String()
 }
 
 func isPreludeModuleName(name string) bool {

@@ -368,8 +368,13 @@ func (e *emitter) deriveMethods(td *ast.TypeDecl) {
 // pointer-receiver methods, so the auto-&/&mut of STATICS.md §10 needs no
 // explicit wrapping here.
 func (e *emitter) methodCall(x *ast.MethodCall) string {
-	if id, ok := x.Recv.(*ast.Ident); ok && isPreludeModuleName(id.Name) {
-		return e.moduleCall(id.Name, x)
+	if id, ok := x.Recv.(*ast.Ident); ok {
+		if isPreludeModuleName(id.Name) {
+			return e.moduleCall(id.Name, x)
+		}
+		if pkg := e.info.FFI[id.Name]; pkg != nil {
+			return e.ffiCall(pkg, x)
+		}
 	}
 	args := make([]string, len(x.Args))
 	for i, a := range x.Args {
@@ -910,6 +915,8 @@ func (e *emitter) goType(t types.Type) string {
 		case "Result":
 			e.usedResult = true
 			return "Result" + e.goTypeArgs(t.Args)
+		case "Error":
+			return "error" // the prelude Error interface is Go's error (DYNAMICS.md §6)
 		default:
 			return t.Name + e.goTypeArgs(t.Args) // user-defined (possibly generic) type
 		}

@@ -220,10 +220,16 @@ func (c *checker) checkImplementsInterface(id *ast.ImplDecl, owner string) {
 // ---------------------------------------------------------------------------
 
 func (c *checker) synthMethodCall(e *ast.MethodCall) types.Type {
-	// `mod.fn(ā)` on a prelude module is a module-function call, not a method.
-	if id, ok := e.Recv.(*ast.Ident); ok && isModule(id.Name) {
+	// `mod.fn(ā)` on a prelude module or imported package is a foreign/module
+	// call, not a method.
+	if id, ok := e.Recv.(*ast.Ident); ok {
 		if _, bound := c.lookup(id.Name); !bound {
-			return c.synthModuleCall(id.Name, e)
+			if isModule(id.Name) {
+				return c.synthModuleCall(id.Name, e)
+			}
+			if pkg := c.imports[id.Name]; pkg != nil {
+				return c.synthFFICall(pkg, e)
+			}
 		}
 	}
 	recvT := types.Force(c.synthExpr(e.Recv))
