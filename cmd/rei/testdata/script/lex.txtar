@@ -1,0 +1,23 @@
+# `rei lex` tokenizes a well-formed file and exits 0 with no stderr.
+exec rei lex hello.rei
+stdout 'fn'
+stdout '"add"'
+stdout 'ARROW|->'
+! stderr .
+
+# A bad token is reported to stderr with a caret, and the command exits non-zero.
+! exec rei lex bad.rei
+stderr 'error: unexpected character'
+stderr '\^'
+
+# Wrong number of arguments is a usage error (exit 2).
+! exec rei lex
+stderr 'usage: rei lex'
+
+-- hello.rei --
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+
+-- bad.rei --
+let x = $

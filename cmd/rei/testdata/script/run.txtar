@@ -1,0 +1,29 @@
+# `rei build` prints gofmt-clean Go; `rei run` compiles and executes it.
+exec rei build prog.rei
+stdout 'package main'
+stdout '//line prog.rei'
+stdout 'func main\(\)'
+! stderr .
+
+exec rei run prog.rei
+stdout '^35$'
+! stderr .
+
+# A type error is reported with a position and a non-zero exit, no Go emitted.
+! exec rei check bad.rei
+stderr 'mismatch'
+
+-- prog.rei --
+fn compute() -> Int {
+  let x = 2 + 3
+  x * 7
+}
+
+fn main() -> Unit {
+  print_int(compute())
+}
+
+-- bad.rei --
+fn f() -> Int {
+  true
+}

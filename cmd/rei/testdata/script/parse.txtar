@@ -1,0 +1,22 @@
+# `rei parse` prints an S-expression AST and exits 0 on a well-formed file.
+exec rei parse ok.rei
+stdout '\(type Shape \(sum'
+stdout '\(fn pub area'
+! stderr .
+
+# A syntax error is reported with a position and a non-zero exit.
+! exec rei parse bad.rei
+stderr 'error:'
+
+-- ok.rei --
+type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+
+pub fn area(s: Shape) -> Float {
+  match s {
+    .Circle(r)  -> 3.14159 * r * r
+    .Rect(w, h) -> w * h
+  }
+}
+
+-- bad.rei --
+fn broken( -> Int { 0 }

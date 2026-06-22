@@ -1,0 +1,25 @@
+# Records compile to Go structs and run.
+exec rei build rec.rei
+stdout 'type Point struct'
+stdout 'type Box\[A any\] struct'
+! stderr .
+
+exec rei run rec.rei
+stdout '^13$'
+! stderr .
+
+-- rec.rei --
+type Point = { x: Int, y: Int }
+
+type Box<a> = { value: a, tag: String }
+
+pub fn shift(p: Point, dx: Int) -> Point {
+  { ..p, x: p.x + dx }
+}
+
+fn main() -> Unit {
+  let p = Point { x: 1, y: 2 }
+  let q = shift(p, 10)
+  let b = Box { value: q.y, tag: "hi" }
+  print_int(q.x + b.value)
+}
