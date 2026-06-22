@@ -9,6 +9,7 @@ import (
 	"rei/internal/ast"
 	"rei/internal/ffi"
 	"rei/internal/sema"
+	"rei/internal/token"
 	"rei/internal/types"
 )
 
@@ -237,6 +238,15 @@ func (e *emitter) runtime() string {
 			b.WriteString(impl)
 		}
 	}
+	if e.usedShow {
+		e.imports["reflect"] = true
+		e.imports["strconv"] = true
+		e.imports["strings"] = true
+		e.imports["fmt"] = true
+		e.imports["sort"] = true
+		e.imports["unicode"] = true
+		b.WriteString(reiShowRuntime)
+	}
 	return b.String()
 }
 
@@ -326,3 +336,187 @@ var combinatorRuntime = map[string]string{
 
 `,
 }
+
+// debugCall emits the `debug` intrinsics (the rei-flavored debugging output that
+// renders values in rei syntax via reiShow, as opposed to a passthrough Go fmt).
+// Output goes to stderr so it never pollutes the program's stdout. printf does
+// not append a newline (the format owns it); print does.
+func (e *emitter) debugCall(x *ast.MethodCall) string {
+	e.usedShow = true
+	e.imports["os"] = true
+	switch x.Name {
+	case "print":
+		if len(x.Args) != 1 {
+			return "/* debug.print: bad arity */"
+		}
+		return "os.Stderr.WriteString(reiShow(" + e.expr(x.Args[0]) + ") + \"\\n\")"
+	case "printf":
+		return e.debugPrintf(x)
+	}
+	return "/* unknown debug function */"
+}
+
+// debugPrintf expands `debug.printf("… {} …", ā)` at compile time into a string
+// concatenation with one reiShow(arg) per `{}` hole. The format must be a string
+// literal (the checker enforces this and the hole/arg count); here we only emit.
+func (e *emitter) debugPrintf(x *ast.MethodCall) string {
+	lit, ok := x.Args[0].(*ast.Literal)
+	if !ok || lit.Kind != token.STRING {
+		return "/* debug.printf: format must be a string literal */"
+	}
+	segs, ok := parseFormatSegments(lit.Lit)
+	if !ok { // unparseable (e.g. raw string): print it verbatim
+		return "os.Stderr.WriteString(" + lit.Lit + ")"
+	}
+	args := x.Args[1:]
+	var b strings.Builder
+	b.WriteString("os.Stderr.WriteString(")
+	b.WriteString(strconv.Quote(segs[0]))
+	for i := 1; i < len(segs); i++ {
+		hole := `""` // missing arg — the checker already reported the mismatch
+		if i-1 < len(args) {
+			hole = "reiShow(" + e.expr(args[i-1]) + ")"
+		}
+		b.WriteString(" + " + hole + " + " + strconv.Quote(segs[i]))
+	}
+	b.WriteString(")")
+	return b.String()
+}
+
+// parseFormatSegments splits a quoted format literal into the literal text around
+// each `{}` hole, yielding holeCount+1 segments; `{{`/`}}` unescape to `{`/`}`.
+// ok is false when the literal cannot be unquoted (e.g. a raw string).
+func parseFormatSegments(quoted string) ([]string, bool) {
+	s, err := strconv.Unquote(quoted)
+	if err != nil {
+		return nil, false
+	}
+	var segs []string
+	var cur strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '{':
+			if i+1 < len(s) && s[i+1] == '{' {
+				cur.WriteByte('{')
+				i++
+			} else if i+1 < len(s) && s[i+1] == '}' {
+				segs = append(segs, cur.String())
+				cur.Reset()
+				i++
+			} else {
+				cur.WriteByte(c) // lone '{' kept literally
+			}
+		case '}':
+			if i+1 < len(s) && s[i+1] == '}' {
+				cur.WriteByte('}')
+				i++
+			} else {
+				cur.WriteByte(c)
+			}
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	segs = append(segs, cur.String())
+	return segs, true
+}
+
+// reiShowRuntime renders any rei value in rei surface syntax for debugging
+// (strings are quoted). Prelude wrapper types are recognized by shape; user
+// records and ADT variants get a structural rendering. Emitted only when the
+// program uses a debug intrinsic.
+const reiShowRuntime = `func reiShow(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "()"
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case int:
+		return strconv.Itoa(x)
+	case byte:
+		return strconv.Itoa(int(x))
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case string:
+		return strconv.Quote(x)
+	case struct{}:
+		return "()"
+	}
+	return reiShowReflect(reflect.ValueOf(v))
+}
+
+func reiShowReflect(rv reflect.Value) string {
+	if !rv.IsValid() {
+		return "()"
+	}
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		parts := make([]string, rv.Len())
+		for i := range parts {
+			parts[i] = reiShow(rv.Index(i).Interface())
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case reflect.Map:
+		parts := make([]string, 0, rv.Len())
+		for _, k := range rv.MapKeys() {
+			parts = append(parts, reiShow(k.Interface())+": "+reiShow(rv.MapIndex(k).Interface()))
+		}
+		sort.Strings(parts)
+		return "{" + strings.Join(parts, ", ") + "}"
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return "nil"
+		}
+		return "&" + reiShowReflect(rv.Elem())
+	case reflect.Struct:
+		return reiShowStruct(rv)
+	}
+	return fmt.Sprintf("%v", rv.Interface())
+}
+
+func reiShowStruct(rv reflect.Value) string {
+	name := rv.Type().Name()
+	switch {
+	case strings.HasPrefix(name, "OptionSome"):
+		return "Some(" + reiShow(rv.FieldByName("Value").Interface()) + ")"
+	case strings.HasPrefix(name, "OptionNone"):
+		return "None"
+	case strings.HasPrefix(name, "ResultOk"):
+		return "Ok(" + reiShow(rv.FieldByName("Value").Interface()) + ")"
+	case strings.HasPrefix(name, "ResultErr"):
+		return "Err(" + reiShow(rv.FieldByName("Error").Interface()) + ")"
+	case strings.HasPrefix(name, "Tuple"):
+		parts := make([]string, rv.NumField())
+		for i := range parts {
+			parts[i] = reiShow(rv.Field(i).Interface())
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
+	}
+	t := rv.Type()
+	parts := make([]string, rv.NumField())
+	for i := range parts {
+		parts[i] = reiLowerFirst(t.Field(i).Name) + ": " + reiShow(rv.Field(i).Interface())
+	}
+	if base, _, ok := strings.Cut(name, "["); ok {
+		name = base // drop generic type arguments from the displayed name
+	}
+	if len(parts) == 0 {
+		return name
+	}
+	return name + "{" + strings.Join(parts, ", ") + "}"
+}
+
+// reiLowerFirst inverts codegen's field export (radius -> Radius), so a record
+// prints with its rei field names.
+func reiLowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	r[0] = unicode.ToLower(r[0])
+	return string(r)
+}
+`

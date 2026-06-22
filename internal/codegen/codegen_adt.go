@@ -32,6 +32,14 @@ func (e *emitter) constructor(x *ast.Constructor) string {
 	if ref == nil {
 		return "/* unresolved constructor */"
 	}
+	// A constructor is enough to require its runtime, even when the Option/Result
+	// type never flows through goType (e.g. it is only built and then reiShow-n).
+	switch ref.ADT {
+	case "Option":
+		e.usedOption = true
+	case "Result":
+		e.usedResult = true
+	}
 	structName := ref.ADT + ref.Variant
 	var sb strings.Builder
 	sb.WriteString(structName)

@@ -1,7 +1,10 @@
 package sema
 
 import (
+	"strconv"
+
 	"rei/internal/ast"
+	"rei/internal/token"
 	"rei/internal/types"
 )
 
@@ -83,7 +86,7 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	return nil, false
 }
 
-var preludeModules = map[string]bool{"option": true, "result": true, "list": true, "map": true}
+var preludeModules = map[string]bool{"option": true, "result": true, "list": true, "map": true, "debug": true}
 
 // isModule reports whether name is a prelude module (so `name.fn(...)` is a
 // module-function call rather than a method call).
@@ -91,6 +94,9 @@ func isModule(name string) bool { return preludeModules[name] }
 
 // synthModuleCall types a call `mod.fn(ā)` to a prelude module function.
 func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
+	if mod == "debug" {
+		return c.synthDebugCall(e)
+	}
 	sch, ok := c.moduleFn(mod, e.Name)
 	if !ok {
 		c.bag.Errorf(posOf(e), "module %s has no function %q", mod, e.Name)
@@ -108,4 +114,59 @@ func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
 		}
 	}
 	return c.record(e, ft.Result)
+}
+
+// synthDebugCall types the `debug` intrinsics. Both render values via codegen's
+// total reiShow, so any argument type is accepted (no Show bound), and both
+// return Unit. printf's format must be a string literal so the `{}` hole count
+// is verified here, at compile time, rather than failing at runtime.
+func (c *checker) synthDebugCall(e *ast.MethodCall) types.Type {
+	switch e.Name {
+	case "print":
+		if len(e.Args) != 1 {
+			c.bag.Errorf(posOf(e), "debug.print expects 1 argument, found %d", len(e.Args))
+		}
+	case "printf":
+		if len(e.Args) == 0 {
+			c.bag.Errorf(posOf(e), "debug.printf expects a format string")
+			break
+		}
+		if lit, ok := e.Args[0].(*ast.Literal); !ok || lit.Kind != token.STRING {
+			c.bag.Errorf(posOf(e.Args[0]), "debug.printf format must be a string literal")
+		} else if holes, ok := formatHoles(lit.Lit); ok && holes != len(e.Args)-1 {
+			c.bag.Errorf(posOf(e), "debug.printf format has %d `{}` placeholder(s) but %d argument(s) were given", holes, len(e.Args)-1)
+		}
+	default:
+		c.bag.Errorf(posOf(e), "module debug has no function %q", e.Name)
+	}
+	for _, arg := range e.Args {
+		c.synthExpr(arg) // decorate every argument so codegen can emit it
+	}
+	return c.record(e, types.Unit)
+}
+
+// formatHoles counts the `{}` interpolation holes in a quoted format literal,
+// treating `{{`/`}}` as escapes for literal braces. ok is false when the literal
+// cannot be unquoted (e.g. a raw string), in which case the count is not checked.
+func formatHoles(quoted string) (n int, ok bool) {
+	s, err := strconv.Unquote(quoted)
+	if err != nil {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			if i+1 < len(s) && s[i+1] == '{' {
+				i++ // escaped {{
+			} else if i+1 < len(s) && s[i+1] == '}' {
+				n++
+				i++
+			}
+		case '}':
+			if i+1 < len(s) && s[i+1] == '}' {
+				i++ // escaped }}
+			}
+		}
+	}
+	return n, true
 }

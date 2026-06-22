@@ -24,6 +24,31 @@ func TestOptionResultConstructors(t *testing.T) {
 	}
 }
 
+func TestDebugIntrinsics(t *testing.T) {
+	// print takes any single value; printf takes heterogeneous args (reiShow is total).
+	if got := checkSrc(t, "fn f() -> Unit { debug.print(42) }"); got != "" {
+		t.Errorf("debug.print errored: %s", got)
+	}
+	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{} and {}\", 1, true) }"); got != "" {
+		t.Errorf("debug.printf errored: %s", got)
+	}
+	// The `{}` count must match the argument count, checked at compile time.
+	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{}\", 1, 2) }"); !strings.Contains(got, "placeholder") {
+		t.Errorf("expected a placeholder/arg mismatch, got: %q", got)
+	}
+	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{} {}\", 1) }"); !strings.Contains(got, "placeholder") {
+		t.Errorf("expected a placeholder/arg mismatch, got: %q", got)
+	}
+	// Escaped braces are literal text, not holes.
+	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{{not a hole}}\") }"); got != "" {
+		t.Errorf("escaped braces errored: %s", got)
+	}
+	// A non-literal format is rejected.
+	if got := checkSrc(t, "fn f(s: String) -> Unit { debug.printf(s, 1) }"); !strings.Contains(got, "string literal") {
+		t.Errorf("expected a string-literal requirement, got: %q", got)
+	}
+}
+
 func TestClosures(t *testing.T) {
 	// A closure checked against an expected function type.
 	if got := checkSrc(t, "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\nfn g() -> Int { apply(|n| n + 1, 5) }"); got != "" {
