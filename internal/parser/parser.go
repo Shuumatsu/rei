@@ -28,9 +28,9 @@ import (
 )
 
 type parser struct {
-	toks     []token.Token
-	pos      int
-	bag      *diag.Bag
+	toks          []token.Token
+	pos           int
+	bag           *diag.Bag
 	suppress      []bool // stack; top == true means NEWLINEs are insignificant here
 	savedNoStruct []bool // noStruct values saved by pushSuppress, parallel to suppress
 	noStruct      bool   // when set, a bare `T { … }` record literal is not started

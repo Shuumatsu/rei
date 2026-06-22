@@ -342,9 +342,9 @@ func (*BindPat) isPattern() {}
 // ConPath names a constructor: qualified `T.C`, contextual `.C`, or bare `C`.
 type ConPath struct {
 	span
-	Type     *TypeName // nil for contextual/bare
-	Name     string    // UpperIdent
-	Leading  bool      // true for a leading-dot `.C`
+	Type    *TypeName // nil for contextual/bare
+	Name    string    // UpperIdent
+	Leading bool      // true for a leading-dot `.C`
 }
 
 // ConPat is a constructor pattern `T.C(p…)` / `.C(p…)` / `C(p…)`.
@@ -523,9 +523,9 @@ func (*TupleField) isExpr() {}
 // MethodCall is `recv.name(args)`.
 type MethodCall struct {
 	span
-	Recv   Expr
-	Name   string
-	Args   []Expr
+	Recv Expr
+	Name string
+	Args []Expr
 }
 
 func (*MethodCall) isExpr() {}
@@ -541,8 +541,8 @@ type ClosureParam struct {
 type Closure struct {
 	span
 	Params []*ClosureParam
-	Result Type   // nil for the bare-expression form
-	Body   Expr   // expression body, or the Block when Result != nil
+	Result Type // nil for the bare-expression form
+	Body   Expr // expression body, or the Block when Result != nil
 }
 
 func (*Closure) isExpr() {}
@@ -588,8 +588,8 @@ func (*UnsafeExpr) isExpr() {}
 // Constructor is a constructor expression `T.C(args)` / `.C(args)` / `C(args)`.
 type Constructor struct {
 	span
-	Con  ConPath
-	Args []Expr // nil when applied with no parens / niladic
+	Con       ConPath
+	Args      []Expr // nil when applied with no parens / niladic
 	HasParens bool
 }
 

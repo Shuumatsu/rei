@@ -42,9 +42,9 @@ type Info struct {
 
 // UseInfo is the elaboration of a `use` statement.
 type UseInfo struct {
-	Call    ast.Expr   // the desugared call f(ā, |p̄| { rest })
-	Module  string     // recognized combinator module ("result"/"option"), or ""
-	Fn      string     // recognized combinator name ("try"/"then"), or ""
+	Call    ast.Expr // the desugared call f(ā, |p̄| { rest })
+	Module  string   // recognized combinator module ("result"/"option"), or ""
+	Fn      string   // recognized combinator name ("try"/"then"), or ""
 	Pats    []ast.Pattern
 	Rest    *ast.Block // the continuation block
 	ArgExpr ast.Expr   // the first call argument (the scrutinee), for early-return
@@ -92,7 +92,7 @@ type binding struct {
 }
 
 type checker struct {
-	bag     *diag.Bag
+	bag        *diag.Bag
 	sigma      map[string]*types.Scheme          // top-level function schemes
 	records    map[string]*recordDef             // record type definitions, by name
 	adts       map[string]*adtDef                // ADT (sum type) definitions, by name
@@ -102,11 +102,11 @@ type checker struct {
 	derives    map[string]map[string]bool        // type -> derived capability
 	imports    map[string]*ffi.Package           // imported module name -> Go package
 	info       *Info
-	metaID  int
-	scopes  []map[string]binding
-	tvars   map[string]*types.Var   // type variables in scope while resolving a decl
-	xi      map[*types.Var][]string // Ξ: declared bounds of the rigid vars in scope
-	obligs  []obligation            // pending instantiation bound checks (§7, S-Var)
+	metaID     int
+	scopes     []map[string]binding
+	tvars      map[string]*types.Var   // type variables in scope while resolving a decl
+	xi         map[*types.Var][]string // Ξ: declared bounds of the rigid vars in scope
+	obligs     []obligation            // pending instantiation bound checks (§7, S-Var)
 }
 
 // obligation records that a (possibly still-unsolved) type must satisfy a

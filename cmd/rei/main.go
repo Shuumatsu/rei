@@ -1,8 +1,7 @@
-// Command rei is the rei toolchain CLI.
-//
-// Subcommands arrive milestone by milestone; M0 wires only `lex`. The CLI layer
-// is intentionally thin — it parses flags, reads files, and delegates to the
-// compiler packages, rendering any diagnostics through internal/diag.
+// Command rei is the rei toolchain CLI: lex, parse, check, build, run, and fmt.
+// The CLI layer is intentionally thin — it parses flags, reads files, and
+// delegates to the compiler packages (internal/driver, internal/parser, …),
+// rendering any diagnostics through internal/diag.
 package main
 
 import (
@@ -33,6 +32,7 @@ func main() {
 			checkCommand(),
 			buildCommand(),
 			runCommand(),
+			fmtCommand(),
 		},
 	}
 	if err := cmd.Run(context.Background(), os.Args); err != nil {
@@ -144,6 +144,42 @@ func runCommand() *cli.Command {
 			if code != 0 {
 				return cli.Exit("", code)
 			}
+			return nil
+		},
+	}
+}
+
+func fmtCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "fmt",
+		Usage:     "format a .rei file (prints to stdout, or rewrites with -w)",
+		ArgsUsage: "<file.rei>",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "w", Usage: "rewrite the file in place"},
+		},
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			path, err := oneFileArg(cmd, "fmt")
+			if err != nil {
+				return err
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return cli.Exit(err.Error(), 1)
+			}
+			file := source.New(path, string(src))
+			mod, bag := parser.Parse(file.Src)
+			if bag.HasErrors() {
+				fmt.Fprint(os.Stderr, diag.RenderAll(file, bag))
+				return cli.Exit("", 1)
+			}
+			out := ast.Format(mod)
+			if cmd.Bool("w") {
+				if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+					return cli.Exit(err.Error(), 1)
+				}
+				return nil
+			}
+			fmt.Print(out)
 			return nil
 		},
 	}

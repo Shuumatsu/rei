@@ -23,15 +23,15 @@ import (
 )
 
 type emitter struct {
-	info     *sema.Info
-	file     string
-	b        strings.Builder
-	imports  map[string]bool
-	fns            map[string]*ast.FnDecl  // for resolving function references
+	info           *sema.Info
+	file           string
+	b              strings.Builder
+	imports        map[string]bool
+	fns            map[string]*ast.FnDecl    // for resolving function references
 	variants       map[string]*ast.Variant   // "ADT.Variant" -> variant (field names/order)
 	adtVariants    map[string][]*ast.Variant // ADT name -> variants in declaration order
 	typeParamNames map[string][]string       // type name -> its parameter names
-	implements     map[string][]string     // type name -> interfaces it implements
+	implements     map[string][]string       // type name -> interfaces it implements
 	indent         int
 	tmp            int                 // counter for generated temporaries
 	scopes         []map[string]string // shadow-renaming scope stack (DYNAMICS.md §5)
@@ -571,7 +571,7 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) {
 	case *ast.LetStmt:
 		switch p := s.Pat.(type) {
 		case *ast.BindPat:
-			rhs := e.expr(s.Init) // evaluate before declaring, so a shadowing
+			rhs := e.expr(s.Init)       // evaluate before declaring, so a shadowing
 			goName := e.declare(p.Name) // RHS reference resolves to the old binding
 			e.line(goName + " := " + rhs)
 			if !mentionsAny(p.Name, rest) {

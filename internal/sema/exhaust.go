@@ -102,7 +102,7 @@ func (c *checker) signature(t types.Type) ([]ctorSig, bool) {
 func ctorsPresent(matrix [][]pat) map[string]bool {
 	present := map[string]bool{}
 	for _, row := range matrix {
-		if !row[0].wild {
+		if len(row) > 0 && !row[0].wild {
 			present[row[0].ctor] = true
 		}
 	}
@@ -124,6 +124,9 @@ func specialize(matrix [][]pat, s ctorSig) [][]pat {
 	var out [][]pat
 	arity := len(s.fields)
 	for _, row := range matrix {
+		if len(row) == 0 {
+			continue // defensive: a malformed (already ill-typed) row
+		}
 		head := row[0]
 		switch {
 		case head.wild:
@@ -133,7 +136,18 @@ func specialize(matrix [][]pat, s ctorSig) [][]pat {
 			}
 			out = append(out, append(wilds, row[1:]...))
 		case head.ctor == s.name:
-			out = append(out, append(append([]pat{}, head.args...), row[1:]...))
+			// Normalize the constructor's sub-patterns to its true arity; a
+			// mismatch is already a type error, but we keep matrix rows uniform so
+			// the usefulness recursion stays well-formed.
+			sub := make([]pat, arity)
+			for i := range sub {
+				if i < len(head.args) {
+					sub[i] = head.args[i]
+				} else {
+					sub[i] = pat{wild: true}
+				}
+			}
+			out = append(out, append(sub, row[1:]...))
 		}
 	}
 	return out
@@ -143,7 +157,7 @@ func specialize(matrix [][]pat, s ctorSig) [][]pat {
 func defaultMatrix(matrix [][]pat) [][]pat {
 	var out [][]pat
 	for _, row := range matrix {
-		if row[0].wild {
+		if len(row) > 0 && row[0].wild {
 			out = append(out, row[1:])
 		}
 	}

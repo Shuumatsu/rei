@@ -28,17 +28,17 @@ func (p *parser) parseExprNoStruct() ast.Expr {
 // Binding powers; higher binds tighter (GRAMMAR.md §8). Postfix (level 2) is
 // handled in parsePostfix; prefix (level 3) in parseNud.
 const (
-	bpPipe       = 10 // |>
-	bpOr         = 20 // ||
-	bpAnd        = 30 // &&
-	bpCompare    = 40 // == != < > <= >= (non-associative)
-	bpBitOr      = 50 // |
-	bpBitXor     = 60 // ^
-	bpBitAnd     = 70 // &
-	bpShift      = 80 // << >>
-	bpAdd        = 90 // + -
-	bpMul        = 100 // * / %
-	bpPrefix     = 110 // unary - ! * & &mut
+	bpPipe    = 10  // |>
+	bpOr      = 20  // ||
+	bpAnd     = 30  // &&
+	bpCompare = 40  // == != < > <= >= (non-associative)
+	bpBitOr   = 50  // |
+	bpBitXor  = 60  // ^
+	bpBitAnd  = 70  // &
+	bpShift   = 80  // << >>
+	bpAdd     = 90  // + -
+	bpMul     = 100 // * / %
+	bpPrefix  = 110 // unary - ! * & &mut
 )
 
 func infixBP(k token.Kind) int {
