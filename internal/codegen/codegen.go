@@ -171,6 +171,54 @@ func typeParamArgs(params []string) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
+// typeParams renders a function's Go type-parameter clause from its scheme,
+// mapping rei capability bounds to Go constraints (DYNAMICS.md §2). Returns ""
+// for a monomorphic function.
+func (e *emitter) typeParams(sch *types.Scheme) string {
+	if len(sch.Vars) == 0 {
+		return ""
+	}
+	parts := make([]string, len(sch.Vars))
+	for i, v := range sch.Vars {
+		parts[i] = exported(v.Name) + " " + e.goConstraint(sch.Bounds[v])
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// goConstraint maps a set of rei capabilities to a Go constraint. Comparable/Eq/
+// Hash become `comparable`; Ord becomes `cmp.Ordered`; richer interface-backed
+// capabilities (Show, Clone, user interfaces) are refined in M8.
+func (e *emitter) goConstraint(caps []string) string {
+	if len(caps) == 0 {
+		return "any"
+	}
+	var terms []string
+	seen := map[string]bool{}
+	addTerm := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			terms = append(terms, s)
+		}
+	}
+	for _, cap := range caps {
+		switch cap {
+		case "Ord":
+			e.imports["cmp"] = true
+			addTerm("cmp.Ordered")
+		case "Comparable", "Eq", "Hash":
+			addTerm("comparable")
+		}
+	}
+	switch len(terms) {
+	case 0:
+		return "any"
+	case 1:
+		return terms[0]
+	default:
+		return "interface { " + strings.Join(terms, "; ") + " }"
+	}
+}
+
 // typeParamClause renders `[A any, B any]` for a record/ADT's parameters.
 func typeParamClause(params []string) string {
 	if len(params) == 0 {
@@ -185,7 +233,8 @@ func typeParamClause(params []string) string {
 
 func (e *emitter) fn(fn *ast.FnDecl) {
 	e.lineDirective(fn)
-	result := e.info.FnScheme[fn.Name].Type.(*types.Fn)
+	sch := e.info.FnScheme[fn.Name]
+	result := sch.Type.(*types.Fn)
 
 	params := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
@@ -195,7 +244,7 @@ func (e *emitter) fn(fn *ast.FnDecl) {
 	if types.IsUnit(result.Result) {
 		ret = ""
 	}
-	sig := fmt.Sprintf("func %s(%s)", goFuncName(fn), strings.Join(params, ", "))
+	sig := fmt.Sprintf("func %s%s(%s)", goFuncName(fn), e.typeParams(sch), strings.Join(params, ", "))
 	if ret != "" {
 		sig += " " + ret
 	}

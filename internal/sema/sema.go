@@ -68,14 +68,25 @@ type checker struct {
 	info    *Info
 	metaID  int
 	scopes  []map[string]binding
-	tvars   map[string]*types.Var // type variables in scope while resolving a decl
+	tvars   map[string]*types.Var   // type variables in scope while resolving a decl
+	xi      map[*types.Var][]string // Ξ: declared bounds of the rigid vars in scope
+	obligs  []obligation            // pending instantiation bound checks (§7, S-Var)
+}
+
+// obligation records that a (possibly still-unsolved) type must satisfy a
+// capability, discharged after a function body is fully checked.
+type obligation struct {
+	t   types.Type
+	cap string
+	pos token.Pos
 }
 
 // adtDef is a declared sum type: its parameter variables and ordered variants.
 type adtDef struct {
-	name     string
-	params   []*types.Var
-	variants []*variantDef
+	name        string
+	params      []*types.Var
+	paramBounds [][]string // declared capabilities per parameter (from `where`)
+	variants    []*variantDef
 }
 
 type variantDef struct {
@@ -94,9 +105,10 @@ func (a *adtDef) variant(name string) (*variantDef, bool) {
 
 // recordDef is a declared record type: its parameter variables and ordered fields.
 type recordDef struct {
-	name   string
-	params []*types.Var
-	fields []fieldDef
+	name        string
+	params      []*types.Var
+	paramBounds [][]string // declared capabilities per parameter (from `where`)
+	fields      []fieldDef
 }
 
 type fieldDef struct {
@@ -144,13 +156,21 @@ func (c *checker) collect(m *ast.Module) {
 }
 
 func (c *checker) collectFn(fn *ast.FnDecl) {
-	c.tvars = typeParamsOf(fn)
-	defer func() { c.tvars = nil }()
+	// Type variables are implicit: they are the lowerIdent names appearing in the
+	// signature, in order of first appearance; the `where` clause only constrains
+	// them (STATICS.md §11).
+	vars, byName, bounds := c.signatureVars(fn)
+	c.tvars = byName
+	c.xi = bounds
+	defer func() { c.tvars = nil; c.xi = nil }()
+
 	params := make([]types.Type, len(fn.Params))
 	for i, p := range fn.Params {
-		params[i] = c.resolveType(p.Type)
+		params[i] = c.resolveType(p.Type) // WF-Con checks fire here against Ξ
 	}
-	sch := types.Monotype(&types.Fn{Params: params, Result: c.resolveType(fn.Result)})
+	result := c.resolveType(fn.Result)
+
+	sch := &types.Scheme{Vars: vars, Bounds: varBounds(vars, bounds), Type: &types.Fn{Params: params, Result: result}}
 	if _, dup := c.sigma[fn.Name]; dup {
 		start, _ := fn.Span()
 		c.bag.Errorf(start, "function %q is already declared", fn.Name)
@@ -159,32 +179,96 @@ func (c *checker) collectFn(fn *ast.FnDecl) {
 	c.info.FnScheme[fn.Name] = sch
 }
 
-// typeParamsOf gathers a function's implicit type variables. In M3/M4 a function
-// has no explicit type parameters; its where-clause variables become rigid Vars
-// (fully exercised in M6).
-func typeParamsOf(fn *ast.FnDecl) map[string]*types.Var {
-	tv := map[string]*types.Var{}
+// signatureVars gathers the rigid type variables of a function signature (param
+// and result types), with their declared bounds from the `where` clause.
+func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]string) {
+	byName = map[string]*types.Var{}
+	bounds = map[*types.Var][]string{}
+	whereCaps := map[string][]string{}
 	for _, b := range fn.Where {
-		if _, ok := tv[b.Var]; !ok {
-			tv[b.Var] = &types.Var{Name: b.Var}
+		for _, ct := range b.Constraints {
+			whereCaps[b.Var] = append(whereCaps[b.Var], ct.Name)
 		}
 	}
-	return tv
+	add := func(name string) {
+		if _, seen := byName[name]; seen {
+			return
+		}
+		v := &types.Var{Name: name}
+		byName[name] = v
+		vars = append(vars, v)
+		bounds[v] = whereCaps[name]
+	}
+	for _, p := range fn.Params {
+		collectTypeVars(p.Type, add)
+	}
+	collectTypeVars(fn.Result, add)
+	// A `where` may name a variable that the parser still sees; include any not
+	// already present so its bound is honored.
+	for _, b := range fn.Where {
+		add(b.Var)
+	}
+	return vars, byName, bounds
+}
+
+// collectTypeVars calls add for each lowerIdent type variable in t.
+func collectTypeVars(t ast.Type, add func(string)) {
+	switch t := t.(type) {
+	case *ast.VarType:
+		add(t.Name)
+	case *ast.NamedType:
+		for _, a := range t.Args {
+			collectTypeVars(a, add)
+		}
+	case *ast.RefType:
+		collectTypeVars(t.Elem, add)
+	case *ast.FnType:
+		for _, p := range t.Params {
+			collectTypeVars(p, add)
+		}
+		collectTypeVars(t.Result, add)
+	case *ast.TupleType:
+		for _, e := range t.Elems {
+			collectTypeVars(e, add)
+		}
+	}
+}
+
+func varBounds(vars []*types.Var, bounds map[*types.Var][]string) map[*types.Var][]string {
+	out := map[*types.Var][]string{}
+	for _, v := range vars {
+		if b := bounds[v]; len(b) > 0 {
+			out[v] = b
+		}
+	}
+	return out
 }
 
 func (c *checker) collectType(td *ast.TypeDecl) {
 	params := make([]*types.Var, len(td.Params))
 	c.tvars = map[string]*types.Var{}
+	c.xi = map[*types.Var][]string{}
+	whereCaps := map[string][]string{}
+	for _, b := range td.Where {
+		for _, ct := range b.Constraints {
+			whereCaps[b.Var] = append(whereCaps[b.Var], ct.Name)
+		}
+	}
+	paramBounds := make([][]string, len(td.Params))
 	for i, p := range td.Params {
 		v := &types.Var{Name: p}
 		params[i] = v
 		c.tvars[p] = v
+		paramBounds[i] = whereCaps[p]
+		if len(whereCaps[p]) > 0 {
+			c.xi[v] = whereCaps[p]
+		}
 	}
-	defer func() { c.tvars = nil }()
+	defer func() { c.tvars = nil; c.xi = nil }()
 
 	switch body := td.Body.(type) {
 	case *ast.RecordBody:
-		def := &recordDef{name: td.Name, params: params}
+		def := &recordDef{name: td.Name, params: params, paramBounds: paramBounds}
 		for _, f := range body.Fields {
 			def.fields = append(def.fields, fieldDef{name: f.Name, typ: c.resolveType(f.Type)})
 		}
@@ -195,7 +279,7 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 		c.records[td.Name] = def
 		c.info.Records[td.Name] = true
 	case *ast.SumBody:
-		def := &adtDef{name: td.Name, params: params}
+		def := &adtDef{name: td.Name, params: params, paramBounds: paramBounds}
 		for _, v := range body.Variants {
 			vd := &variantDef{name: v.Name}
 			for _, f := range v.Fields {
@@ -241,6 +325,7 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 		for i, a := range t.Args {
 			args[i] = c.resolveType(a)
 		}
+		c.checkConWF(t.Name, args, posOf(t)) // WF-Con: discharge declared bounds
 		return &types.Con{Name: t.Name, Args: args}
 	case *ast.VarType:
 		if v, ok := c.tvars[t.Name]; ok {
@@ -284,12 +369,40 @@ func (c *checker) check(m *ast.Module) {
 func (c *checker) checkFn(fn *ast.FnDecl) {
 	sch := c.sigma[fn.Name]
 	ft := sch.Type.(*types.Fn)
+	// Restore Ξ and the rigid type variables for the body.
+	c.xi = sch.Bounds
+	c.tvars = map[string]*types.Var{}
+	for _, v := range sch.Vars {
+		c.tvars[v.Name] = v
+	}
+	obligStart := len(c.obligs)
+
 	c.pushScope()
 	for i, p := range fn.Params {
 		c.bind(p.Name, ft.Params[i], false)
 	}
 	c.checkExpr(fn.Body, ft.Result)
 	c.popScope()
+
+	c.dischargeObligations(obligStart)
+	c.xi = nil
+	c.tvars = nil
+}
+
+// dischargeObligations checks the bound obligations collected while typing a body
+// (from call-site instantiations) now that unification has solved the metas.
+func (c *checker) dischargeObligations(start int) {
+	for _, o := range c.obligs[start:] {
+		t := types.Force(o.t)
+		if _, unsolved := t.(*types.Meta); unsolved {
+			c.bag.Errorf(o.pos, "cannot infer a type satisfying %s here", o.cap)
+			continue
+		}
+		if !c.entails(t, o.cap) {
+			c.bag.Errorf(o.pos, "type %s does not satisfy %s", t, o.cap)
+		}
+	}
+	c.obligs = c.obligs[:start]
 }
 
 // ---------------------------------------------------------------------------
@@ -562,26 +675,33 @@ func (c *checker) synthIdent(e *ast.Ident) types.Type {
 	if b, ok := c.lookup(e.Name); ok {
 		return b.typ
 	}
+	start, _ := e.Span()
 	if sch, ok := c.sigma[e.Name]; ok {
-		return c.instantiate(sch)
+		return c.instantiate(sch, start)
 	}
 	if sch, ok := builtins[e.Name]; ok {
-		return c.instantiate(sch)
+		return c.instantiate(sch, start)
 	}
-	start, _ := e.Span()
 	c.bag.Errorf(start, "undefined name %q", e.Name)
 	return c.fresh()
 }
 
-// instantiate replaces a scheme's quantified variables with fresh metas. M3
-// schemes are monomorphic, so this is usually the identity.
-func (c *checker) instantiate(sch *types.Scheme) types.Type {
+// instantiate replaces a scheme's quantified variables with fresh metas and
+// records each variable's bound as an obligation to discharge once the metas are
+// solved (STATICS.md §7, S-Var: Σ;Ξ ⊨ θQ).
+func (c *checker) instantiate(sch *types.Scheme, pos token.Pos) types.Type {
 	if len(sch.Vars) == 0 {
 		return sch.Type
 	}
 	sub := map[*types.Var]types.Type{}
 	for _, v := range sch.Vars {
 		sub[v] = c.fresh()
+	}
+	for v, caps := range sch.Bounds {
+		m := sub[v]
+		for _, cap := range caps {
+			c.obligs = append(c.obligs, obligation{t: m, cap: cap, pos: pos})
+		}
 	}
 	return types.Substitute(sch.Type, sub)
 }
