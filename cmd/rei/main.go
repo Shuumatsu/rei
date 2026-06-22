@@ -131,6 +131,9 @@ func buildCommand() *cli.Command {
 				}
 				for _, m := range pr.Modules {
 					fmt.Printf("// === %s ===\n%s", m.GoPath, m.Go)
+					if m.DRei != "" {
+						fmt.Printf("// === %s.d.rei ===\n%s", m.Name, m.DRei)
+					}
 				}
 				return nil
 			}

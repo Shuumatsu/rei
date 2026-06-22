@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+
 	"rei/internal/ast"
 	"rei/internal/codegen"
 	"rei/internal/diag"
@@ -24,9 +26,21 @@ import (
 	"rei/internal/token"
 )
 
-// projModulePath is the synthetic Go module path the generated project lives
-// under; submodules import each other as projModulePath + "/" + name.
+// projModulePath is the default Go module path for a project with no go.mod;
+// submodules import each other as projModulePath + "/" + name.
 const projModulePath = "reimain"
+
+// projectModulePath is the project's module path: its go.mod module directive,
+// or the default. This is the base import path under which the project's modules
+// are published, so a `.d.rei` records the real path a consumer will import.
+func projectModulePath(dir string) string {
+	if data, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
+		if p := modfile.ModulePath(data); p != "" {
+			return p
+		}
+	}
+	return projModulePath
+}
 
 // ProjectResult is the outcome of building a project: one ModuleBuild per module
 // plus project-level diagnostics (discovery, duplicate names, import cycles).
@@ -44,6 +58,7 @@ type ModuleBuild struct {
 	File   *source.File
 	Bag    *diag.Bag
 	Go     string // generated Go (empty if a stage before codegen failed)
+	DRei   string // serialized .d.rei interface (M-C), for publishing the module
 	IsMain bool
 }
 
@@ -95,7 +110,7 @@ func BuildProject(dir string) *ProjectResult {
 		byName[u.name] = u
 	}
 
-	assignBindings(units, pr)
+	assignBindings(units, pr, projectModulePath(dir))
 	resolveEdges(units, byName)
 
 	order, cycle := topoOrder(units, byName)
@@ -103,6 +118,10 @@ func BuildProject(dir string) *ProjectResult {
 		pr.Bag.Errorf(token.Pos{}, "import cycle: %s", strings.Join(cycle, " → "))
 		return pr
 	}
+
+	// External rei dependencies (M-C): imports that are neither siblings nor Go
+	// FFI, resolved to their published `.d.rei` interfaces via the project go.mod.
+	reiExtern := resolveReiDeps(dir, allImportPaths(units))
 
 	// Check and emit each module after its dependencies, carrying interfaces
 	// forward so cross-module `mod.fn(…)` calls resolve.
@@ -121,6 +140,13 @@ func BuildProject(dir string) *ProjectResult {
 				deps[e.path] = iface
 			}
 		}
+		for _, imp := range u.mod.Imports { // external rei-library deps this module imports
+			if path, err := strconv.Unquote(imp.Path); err == nil {
+				if iface := reiExtern[path]; iface != nil {
+					deps[path] = iface
+				}
+			}
+		}
 		info, iface, sbag := sema.CheckModule(u.mod, deps)
 		mb.Bag.Merge(sbag)
 		iface.GoImportPath = u.goImport
@@ -133,15 +159,34 @@ func BuildProject(dir string) *ProjectResult {
 				mb.Bag.Errorf(token.Pos{}, "%v", err)
 			}
 			mb.Go = goSrc
+			mb.DRei = sema.EmitDRei(iface) // M-C: the module's publishable interface
 		}
 		pr.Modules = append(pr.Modules, mb)
 	}
 	return pr
 }
 
+// allImportPaths gathers the unquoted import paths across all modules.
+func allImportPaths(units []*modUnit) []string {
+	seen := map[string]bool{}
+	var paths []string
+	for _, u := range units {
+		if u.mod == nil {
+			continue
+		}
+		for _, imp := range u.mod.Imports {
+			if p, err := strconv.Unquote(imp.Path); err == nil && !seen[p] {
+				seen[p] = true
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
+}
+
 // assignBindings sets each module's Go package name, import path, and output
 // path. The unique module defining `main` is the entry (Go `package main`).
-func assignBindings(units []*modUnit, pr *ProjectResult) {
+func assignBindings(units []*modUnit, pr *ProjectResult, base string) {
 	var entries []string
 	for _, u := range units {
 		if u.isMain {
@@ -154,9 +199,9 @@ func assignBindings(units []*modUnit, pr *ProjectResult) {
 	}
 	for _, u := range units {
 		if u.isMain {
-			u.goPkg, u.goImport, u.outPath = "main", projModulePath, "main.go"
+			u.goPkg, u.goImport, u.outPath = "main", base, "main.go"
 		} else {
-			u.goPkg, u.goImport, u.outPath = u.name, projModulePath+"/"+u.name, filepath.Join(u.name, u.name+".go")
+			u.goPkg, u.goImport, u.outPath = u.name, base+"/"+u.name, filepath.Join(u.name, u.name+".go")
 		}
 	}
 }
