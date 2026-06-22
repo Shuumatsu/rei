@@ -5,10 +5,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"rei/internal/ast"
 	"rei/internal/ffi"
 	"rei/internal/sema"
+	"rei/internal/stdlib"
 	"rei/internal/token"
 	"rei/internal/types"
 )
@@ -212,12 +214,15 @@ func (e *emitter) runtime() string {
 		}
 	}
 
+	// Option/Result and their combinators are generated from the rei standard
+	// library (internal/stdlib); list combinators stay compiler primitives.
+	pieces := preludePieces()
 	var b strings.Builder
 	if e.usedOption {
-		b.WriteString(optionRuntime)
+		b.WriteString(pieces["Option"])
 	}
 	if e.usedResult {
-		b.WriteString(resultRuntime)
+		b.WriteString(pieces["Result"])
 	}
 	// Emit in a deterministic order so output is reproducible.
 	arities := make([]int, 0, len(e.usedTuples))
@@ -234,7 +239,9 @@ func (e *emitter) runtime() string {
 	}
 	sort.Strings(fns)
 	for _, k := range fns {
-		if impl, ok := combinatorRuntime[k]; ok {
+		if impl, ok := pieces[k]; ok {
+			b.WriteString(impl)
+		} else if impl, ok := combinatorRuntime[k]; ok {
 			b.WriteString(impl)
 		}
 	}
@@ -260,64 +267,42 @@ func (e *emitter) tupleRuntime(n int) string {
 	return "type Tuple" + strconv.Itoa(n) + "[" + strings.Join(tps, ", ") + "] struct { " + strings.Join(fields, "; ") + " }\n\n"
 }
 
-const optionRuntime = `type Option[A any] interface{ isOption() }
-type OptionSome[A any] struct{ Value A }
-type OptionNone[A any] struct{}
+var (
+	preludeOnce  sync.Once
+	preludePiece map[string]string
+)
 
-func (OptionSome[A]) isOption() {}
-func (OptionNone[A]) isOption() {}
-
-`
-
-const resultRuntime = `type Result[A any, E any] interface{ isResult() }
-type ResultOk[A any, E any] struct{ Value A }
-type ResultErr[A any, E any] struct{ Error E }
-
-func (ResultOk[A, E]) isResult() {}
-func (ResultErr[A, E]) isResult() {}
-
-`
+// preludePieces generates, once, the Go runtime for the rei-authored prelude
+// (Option, Result, and their combinators) by compiling the internal/stdlib
+// modules. Keys are type names ("Option"/"Result") or combinator keys
+// ("option.map"); combinator functions are mangled to reilib_<module>_<fn> to
+// match the call sites moduleCall emits. This is the M-B source of truth: the
+// prelude runtime comes from rei, not hand-written Go.
+func preludePieces() map[string]string {
+	preludeOnce.Do(func() {
+		preludePiece = map[string]string{}
+		for _, m := range stdlib.Modules() {
+			info, _, bag := sema.CheckBootstrap(m.AST, nil)
+			if bag.HasErrors() {
+				panic("codegen: stdlib module " + m.Name + " failed to type-check")
+			}
+			e := newEmitter(m.Name+".rei", m.AST, info)
+			e.manglePrefix = "reilib_" + m.Name + "_"
+			e.noLines = true
+			for _, d := range m.AST.Decls {
+				switch d := d.(type) {
+				case *ast.TypeDecl:
+					preludePiece[d.Name] = e.capture(func() { e.typeDecl(d) })
+				case *ast.FnDecl:
+					preludePiece[m.Name+"."+d.Name] = e.capture(func() { e.fn(d) })
+				}
+			}
+		}
+	})
+	return preludePiece
+}
 
 var combinatorRuntime = map[string]string{
-	"option.map": `func reilib_option_map[A any, B any](o Option[A], f func(A) B) Option[B] {
-	if s, ok := o.(OptionSome[A]); ok { return OptionSome[B]{f(s.Value)} }
-	return OptionNone[B]{}
-}
-
-`,
-	"option.then": `func reilib_option_then[A any, B any](o Option[A], f func(A) Option[B]) Option[B] {
-	if s, ok := o.(OptionSome[A]); ok { return f(s.Value) }
-	return OptionNone[B]{}
-}
-
-`,
-	"option.or": `func reilib_option_or[A any](o Option[A], d A) A {
-	if s, ok := o.(OptionSome[A]); ok { return s.Value }
-	return d
-}
-
-`,
-	"result.map": `func reilib_result_map[A any, B any, E any](r Result[A, E], f func(A) B) Result[B, E] {
-	if ok, isok := r.(ResultOk[A, E]); isok { return ResultOk[B, E]{f(ok.Value)} }
-	er := r.(ResultErr[A, E])
-	return ResultErr[B, E]{er.Error}
-}
-
-`,
-	"result.try": `func reilib_result_try[A any, B any, E any](r Result[A, E], f func(A) Result[B, E]) Result[B, E] {
-	if ok, isok := r.(ResultOk[A, E]); isok { return f(ok.Value) }
-	er := r.(ResultErr[A, E])
-	return ResultErr[B, E]{er.Error}
-}
-
-`,
-	"result.map_err": `func reilib_result_map_err[A any, E any, F any](r Result[A, E], f func(E) F) Result[A, F] {
-	if ok, isok := r.(ResultOk[A, E]); isok { return ResultOk[A, F]{ok.Value} }
-	er := r.(ResultErr[A, E])
-	return ResultErr[A, F]{f(er.Error)}
-}
-
-`,
 	"list.map": `func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
 	out := make([]B, len(xs))
 	for i, x := range xs { out[i] = f(x) }

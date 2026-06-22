@@ -5,17 +5,30 @@ import (
 )
 
 type Option[A any] interface{ isOption() }
-type OptionSome[A any] struct{ Value A }
-type OptionNone[A any] struct{}
+
+type OptionSome[A any] struct {
+	Value A
+}
 
 func (OptionSome[A]) isOption() {}
+
+type OptionNone[A any] struct {
+}
+
 func (OptionNone[A]) isOption() {}
 
 type Result[A any, E any] interface{ isResult() }
-type ResultOk[A any, E any] struct{ Value A }
-type ResultErr[A any, E any] struct{ Error E }
 
-func (ResultOk[A, E]) isResult()  {}
+type ResultOk[A any, E any] struct {
+	Value A
+}
+
+func (ResultOk[A, E]) isResult() {}
+
+type ResultErr[A any, E any] struct {
+	Error E
+}
+
 func (ResultErr[A, E]) isResult() {}
 
 func reilib_list_filter[A any](xs []A, f func(A) bool) []A {
@@ -39,10 +52,17 @@ func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
 }
 
 func reilib_option_map[A any, B any](o Option[A], f func(A) B) Option[B] {
-	if s, ok := o.(OptionSome[A]); ok {
-		return OptionSome[B]{f(s.Value)}
-	}
-	return OptionNone[B]{}
+	return func() Option[B] {
+		switch __m1 := o.(type) {
+		case OptionSome[A]:
+			x := __m1.Value
+			return OptionSome[B]{f(x)}
+		case OptionNone[A]:
+			return OptionNone[B]{}
+		default:
+			panic("unreachable: non-exhaustive match")
+		}
+	}()
 }
 
 //line prelude.rei:1:1

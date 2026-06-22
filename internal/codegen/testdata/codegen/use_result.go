@@ -5,10 +5,17 @@ import (
 )
 
 type Result[A any, E any] interface{ isResult() }
-type ResultOk[A any, E any] struct{ Value A }
-type ResultErr[A any, E any] struct{ Error E }
 
-func (ResultOk[A, E]) isResult()  {}
+type ResultOk[A any, E any] struct {
+	Value A
+}
+
+func (ResultOk[A, E]) isResult() {}
+
+type ResultErr[A any, E any] struct {
+	Error E
+}
+
 func (ResultErr[A, E]) isResult() {}
 
 //line use_result.rei:1:1

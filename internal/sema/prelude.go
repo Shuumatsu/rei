@@ -2,8 +2,10 @@ package sema
 
 import (
 	"strconv"
+	"sync"
 
 	"rei/internal/ast"
+	"rei/internal/stdlib"
 	"rei/internal/token"
 	"rei/internal/types"
 )
@@ -24,55 +26,63 @@ var bareConstructors = map[string]bareCtor{
 	"Err":  {"Result", "Err"},
 }
 
-// registerPrelude installs the built-in ADTs and module-function schemes.
+// preludeData is the prelude derived once from the rei standard library
+// (internal/stdlib): the Option/Result ADTs and the option/result combinator
+// schemes. list/map remain compiler primitives (see moduleFn).
+type preludeData struct {
+	adts    map[string]*adtDef                  // "Option", "Result"
+	schemes map[string]map[string]*types.Scheme // module -> fn -> scheme
+}
+
+var (
+	preludeOnce sync.Once
+	preludeDat  preludeData
+)
+
+// loadPrelude bootstrap-compiles the stdlib prelude modules once and extracts
+// their exported types and schemes. A type error here is a compiler bug (the
+// embedded source is part of the toolchain), so it panics.
+func loadPrelude() preludeData {
+	preludeOnce.Do(func() {
+		preludeDat = preludeData{adts: map[string]*adtDef{}, schemes: map[string]map[string]*types.Scheme{}}
+		for _, m := range stdlib.Modules() {
+			_, iface, bag := CheckBootstrap(m.AST, nil)
+			if bag.HasErrors() {
+				panic("stdlib: type errors in prelude module " + m.Name)
+			}
+			for name, a := range iface.ADTs {
+				preludeDat.adts[name] = a
+			}
+			preludeDat.schemes[m.Name] = iface.Funcs
+		}
+	})
+	return preludeDat
+}
+
+// registerPrelude installs the prelude ADTs (Option, Result), defined in rei in
+// internal/stdlib and loaded once.
 func (c *checker) registerPrelude() {
-	a := &types.Var{Name: "a"}
-	c.adts["Option"] = &adtDef{
-		name:   "Option",
-		params: []*types.Var{a},
-		variants: []*variantDef{
-			{name: "Some", fields: []types.Type{a}},
-			{name: "None"},
-		},
-	}
-	ra, re := &types.Var{Name: "a"}, &types.Var{Name: "e"}
-	c.adts["Result"] = &adtDef{
-		name:   "Result",
-		params: []*types.Var{ra, re},
-		variants: []*variantDef{
-			{name: "Ok", fields: []types.Type{ra}},
-			{name: "Err", fields: []types.Type{re}},
-		},
+	for name, a := range loadPrelude().adts {
+		c.adts[name] = a
 	}
 }
 
-// option/result/list/map module-function schemes. Each is built fresh so its
-// quantified variables are distinct.
+// moduleFn resolves a prelude module function's scheme. option/result come from
+// the rei standard library; list/map are compiler primitives (kept in Go because
+// they can't yet be expressed cleanly in rei — see internal/stdlib).
 func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
-	opt := func(t types.Type) types.Type { return &types.Con{Name: "Option", Args: []types.Type{t}} }
-	res := func(t, e types.Type) types.Type { return &types.Con{Name: "Result", Args: []types.Type{t, e}} }
+	if module == "option" || module == "result" {
+		if fns, ok := loadPrelude().schemes[module]; ok {
+			if sch, ok := fns[name]; ok {
+				return sch, true
+			}
+		}
+		return nil, false
+	}
+
 	list := func(t types.Type) types.Type { return &types.Con{Name: "List", Args: []types.Type{t}} }
 	fn := func(ps []types.Type, r types.Type) types.Type { return &types.Fn{Params: ps, Result: r} }
-
 	switch module + "." + name {
-	case "option.map":
-		a, b := &types.Var{Name: "a"}, &types.Var{Name: "b"}
-		return &types.Scheme{Vars: []*types.Var{a, b}, Type: fn([]types.Type{opt(a), fn([]types.Type{a}, b)}, opt(b))}, true
-	case "option.then":
-		a, b := &types.Var{Name: "a"}, &types.Var{Name: "b"}
-		return &types.Scheme{Vars: []*types.Var{a, b}, Type: fn([]types.Type{opt(a), fn([]types.Type{a}, opt(b))}, opt(b))}, true
-	case "option.or":
-		a := &types.Var{Name: "a"}
-		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{opt(a), a}, a)}, true
-	case "result.map":
-		a, b, e := &types.Var{Name: "a"}, &types.Var{Name: "b"}, &types.Var{Name: "e"}
-		return &types.Scheme{Vars: []*types.Var{a, b, e}, Type: fn([]types.Type{res(a, e), fn([]types.Type{a}, b)}, res(b, e))}, true
-	case "result.try":
-		a, b, e := &types.Var{Name: "a"}, &types.Var{Name: "b"}, &types.Var{Name: "e"}
-		return &types.Scheme{Vars: []*types.Var{a, b, e}, Type: fn([]types.Type{res(a, e), fn([]types.Type{a}, res(b, e))}, res(b, e))}, true
-	case "result.map_err":
-		a, e, f := &types.Var{Name: "a"}, &types.Var{Name: "e"}, &types.Var{Name: "f"}
-		return &types.Scheme{Vars: []*types.Var{a, e, f}, Type: fn([]types.Type{res(a, e), fn([]types.Type{e}, f)}, res(a, f))}, true
 	case "list.map":
 		a, b := &types.Var{Name: "a"}, &types.Var{Name: "b"}
 		return &types.Scheme{Vars: []*types.Var{a, b}, Type: fn([]types.Type{list(a), fn([]types.Type{a}, b)}, list(b))}, true

@@ -11,10 +11,16 @@ import (
 )
 
 type Option[A any] interface{ isOption() }
-type OptionSome[A any] struct{ Value A }
-type OptionNone[A any] struct{}
+
+type OptionSome[A any] struct {
+	Value A
+}
 
 func (OptionSome[A]) isOption() {}
+
+type OptionNone[A any] struct {
+}
+
 func (OptionNone[A]) isOption() {}
 
 type Tuple2[T0 any, T1 any] struct {
