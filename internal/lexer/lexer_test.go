@@ -6,12 +6,13 @@ import (
 	"rei/internal/token"
 )
 
-// kinds lexes src and returns the token kinds, dropping the trailing EOF.
+// kinds lexes src and returns the token kinds, dropping the trailing EOF. It
+// fails the test on any lexical error.
 func kinds(t *testing.T, src string) []token.Kind {
 	t.Helper()
-	toks, errs := Tokenize(src)
-	if len(errs) != 0 {
-		t.Fatalf("unexpected lex errors: %v", errs)
+	toks, bag := Tokenize(src)
+	if bag.HasErrors() {
+		t.Fatalf("unexpected lex errors: %v", bag.All())
 	}
 	var ks []token.Kind
 	for _, tok := range toks {
@@ -50,46 +51,55 @@ func TestFunctionDecl(t *testing.T) {
 }
 
 func TestCaseDistinguishesIdentVsType(t *testing.T) {
-	toks, errs := Tokenize("foo Bar _x List")
-	if len(errs) != 0 {
-		t.Fatalf("errors: %v", errs)
+	eq(t, kinds(t, "foo Bar _x List"),
+		[]token.Kind{token.IDENT, token.UIDENT, token.IDENT, token.UIDENT})
+}
+
+func TestKeywordsAndReserved(t *testing.T) {
+	eq(t, kinds(t, "pub fn type interface impl derive where let mut use match if else import as self unsafe"),
+		[]token.Kind{token.PUB, token.FN, token.TYPE, token.INTERFACE, token.IMPL,
+			token.DERIVE, token.WHERE, token.LET, token.MUT, token.USE, token.MATCH,
+			token.IF, token.ELSE, token.IMPORT, token.AS, token.SELF, token.UNSAFE})
+
+	// Reserved-but-unimplemented words still lex to dedicated kinds so the parser
+	// can reject them (GRAMMAR.md §4).
+	eq(t, kinds(t, "union while for in break continue return loop trait mod test"),
+		[]token.Kind{token.UNION, token.WHILE, token.FOR, token.IN, token.BREAK,
+			token.CONTINUE, token.RETURN, token.LOOP, token.TRAIT, token.MOD, token.TEST})
+
+	for _, k := range []token.Kind{token.FN, token.MATCH, token.UNSAFE} {
+		if !k.IsKeyword() {
+			t.Errorf("%s should be a keyword", k)
+		}
 	}
-	want := []token.Kind{token.IDENT, token.UIDENT, token.IDENT, token.UIDENT, token.EOF}
-	for i, k := range want {
-		if toks[i].Kind != k {
-			t.Fatalf("tok %d: got %s, want %s", i, toks[i].Kind, k)
+	for _, k := range []token.Kind{token.LOOP, token.TRAIT, token.MOD, token.TEST} {
+		if !k.IsReserved() {
+			t.Errorf("%s should be reserved", k)
 		}
 	}
 }
 
-func TestKeywordsAndContextual(t *testing.T) {
-	// `where`, `union`, `impl`, `derive` are keywords now.
-	eq(t, kinds(t, "pub fn union interface impl derive where let mut use match"),
-		[]token.Kind{token.PUB, token.FN, token.UNION, token.INTERFACE, token.IMPL,
-			token.DERIVE, token.WHERE, token.LET, token.MUT, token.USE, token.MATCH})
-}
-
 func TestOperatorsMaximalMunch(t *testing.T) {
-	eq(t, kinds(t, "-> <- |> :: .. ..= == != <= >= && || << >> >>= <<= += &mut"),
+	eq(t, kinds(t, "-> <- |> .. ..= == != <= >= && || << >> >>= <<= += &mut"),
 		[]token.Kind{
-			token.ARROW, token.LARROW, token.PIPEGT, token.COLONCOLON, token.DOTDOT,
-			token.DOTDOTEQ, token.EQ, token.NEQ, token.LE, token.GE, token.ANDAND,
-			token.OROR, token.SHL, token.SHR, token.SHREQ, token.SHLEQ, token.PLUSEQ,
-			token.AMP, token.MUT, // &mut == AMP + `mut` keyword
+			token.ARROW, token.LARROW, token.PIPEGT, token.DOTDOT, token.DOTDOTEQ,
+			token.EQ, token.NEQ, token.LE, token.GE, token.ANDAND, token.OROR,
+			token.SHL, token.SHR, token.SHREQ, token.SHLEQ, token.PLUSEQ,
+			token.AMP, token.MUT, // &mut == AMP + the `mut` keyword
 		})
 }
 
-func TestAngleBracketsAreSeparate(t *testing.T) {
-	// Map<k, List<v>> — the lexer leaves >> glued (SHR); the parser splits it.
+func TestAngleBracketsStayGlued(t *testing.T) {
+	// Map<k, List<v>> — the lexer leaves ">>" glued (SHR); the parser splits it.
 	eq(t, kinds(t, "Map<k, List<v>>"),
 		[]token.Kind{token.UIDENT, token.LT, token.IDENT, token.COMMA,
 			token.UIDENT, token.LT, token.IDENT, token.SHR})
 }
 
 func TestNumbers(t *testing.T) {
-	toks, errs := Tokenize("0 42 1_000 0xFF 0b1010 0o755 3.14 6.02e23 1e9")
-	if len(errs) != 0 {
-		t.Fatalf("errors: %v", errs)
+	toks, bag := Tokenize("0 42 1_000 0xFF 0b1010 0o755 3.14 6.02e23 1e9")
+	if bag.HasErrors() {
+		t.Fatalf("errors: %v", bag.All())
 	}
 	want := []struct {
 		k token.Kind
@@ -106,10 +116,8 @@ func TestNumbers(t *testing.T) {
 	}
 }
 
-func TestRangeVsFloat(t *testing.T) {
-	// "1..5" must be INT DOTDOT INT, not a float.
+func TestRangeVsFloatAndTupleAccess(t *testing.T) {
 	eq(t, kinds(t, "1..5"), []token.Kind{token.INT, token.DOTDOT, token.INT})
-	// "t.0" tuple access: IDENT DOT INT.
 	eq(t, kinds(t, "t.0"), []token.Kind{token.IDENT, token.DOT, token.INT})
 }
 
@@ -123,20 +131,39 @@ func TestStringsAndComments(t *testing.T) {
 	eq(t, kinds(t, src), want)
 }
 
+func TestDocCommentIsTrivia(t *testing.T) {
+	// /// doc comments are trivia in v1 (attachment deferred). A line comment
+	// does not consume its trailing newline, so a NEWLINE token follows.
+	eq(t, kinds(t, "/// doc\nfn f"), []token.Kind{token.NEWLINE, token.FN, token.IDENT})
+}
+
 func TestUnitVsTuple(t *testing.T) {
-	// The lexer doesn't decide Unit vs tuple; it just emits parens/commas.
 	eq(t, kinds(t, "() (a, b)"),
 		[]token.Kind{token.LPAREN, token.RPAREN, token.LPAREN, token.IDENT,
 			token.COMMA, token.IDENT, token.RPAREN})
 }
 
-func TestPositions(t *testing.T) {
-	toks, _ := Tokenize("a\n  b")
+func TestPositionsAndSpans(t *testing.T) {
+	toks, _ := Tokenize("a\n  bb")
 	if toks[0].Pos.Line != 1 || toks[0].Pos.Col != 1 {
 		t.Fatalf("a at %s, want 1:1", toks[0].Pos)
 	}
-	// toks: IDENT(a) NEWLINE IDENT(b) EOF
+	// toks: IDENT(a) NEWLINE IDENT(bb) EOF
 	if toks[2].Kind != token.IDENT || toks[2].Pos.Line != 2 || toks[2].Pos.Col != 3 {
-		t.Fatalf("b at %s (%s), want 2:3", toks[2].Pos, toks[2].Kind)
+		t.Fatalf("bb at %s (%s), want 2:3", toks[2].Pos, toks[2].Kind)
+	}
+	if toks[2].End.Col != 5 { // "bb" spans cols 3..5
+		t.Fatalf("bb end col %d, want 5", toks[2].End.Col)
+	}
+}
+
+func TestErrorsReported(t *testing.T) {
+	_, bag := Tokenize("let x = `")
+	if !bag.HasErrors() {
+		t.Fatal("expected a lexical error for the backtick")
+	}
+	_, bag = Tokenize(`"unterminated`)
+	if !bag.HasErrors() {
+		t.Fatal("expected an unterminated-string error")
 	}
 }

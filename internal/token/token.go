@@ -1,8 +1,10 @@
 // Package token defines the lexical tokens of the rei language.
 //
-// Capitalization is significant (GRAMMAR.md §3): an identifier whose first
-// rune is upper-case is a type or constructor (UIDENT); anything else,
-// including a leading underscore, is a value/variable/type-variable (IDENT).
+// Capitalization is semantically significant (GRAMMAR.md §3): an identifier
+// whose first rune is upper-case denotes a type or constructor (UIDENT);
+// anything else, including a leading underscore, denotes a value, variable, or
+// type variable (IDENT). The lexer records the distinction in the token Kind so
+// the parser never has to re-inspect spelling.
 package token
 
 import "fmt"
@@ -13,21 +15,21 @@ type Kind int
 const (
 	ILLEGAL Kind = iota
 	EOF
-	NEWLINE // a significant end-of-line (statement termination is decided in the parser, GRAMMAR.md §7c)
+	NEWLINE // a significant end-of-line; statement termination is decided in the parser (GRAMMAR.md §7c)
 
 	// Identifiers & literals.
-	IDENT  // lower-case-leading or "_": values, variables, type variables
+	IDENT  // lower-case-leading or "_": values, variables, type variables, modules, fields
 	UIDENT // upper-case-leading: types and constructors
 	INT
 	FLOAT
-	STRING
-	BYTE // 'a', '\n' — a Byte/rune literal
+	STRING // both normal "…" and raw r"…"/r#"…"# strings; the literal text is kept verbatim
+	BYTE   // 'a', '\n' — a Byte literal
 
+	// Keywords with syntax and semantics in rei v1 (GRAMMAR.md §4).
 	keywordsStart
 	PUB
 	FN
 	TYPE
-	UNION
 	INTERFACE
 	IMPL
 	DERIVE
@@ -43,14 +45,25 @@ const (
 	SELF
 	TRUE
 	FALSE
-	RETURN
-	BREAK
-	CONTINUE
 	UNSAFE
+	keywordsEnd
+
+	// Reserved keywords: recognized by the lexer and illegal as identifiers, but
+	// with no syntax or semantics in rei v1 (GRAMMAR.md §4). The parser rejects
+	// them with a "reserved for a future version" diagnostic.
+	reservedStart
+	UNION
 	WHILE
 	FOR
 	IN
-	keywordsEnd
+	BREAK
+	CONTINUE
+	RETURN
+	LOOP
+	TRAIT
+	MOD
+	TEST
+	reservedEnd
 
 	// Punctuation.
 	LPAREN // (
@@ -79,31 +92,30 @@ const (
 	GT      // >
 	ASSIGN  // =
 
-	// Multi-character operators.
-	ARROW      // ->
-	LARROW     // <-
-	PIPEGT     // |>
-	COLONCOLON // :: (reserved; rei has no turbofish)
-	DOTDOT     // ..
-	DOTDOTEQ   // ..=
-	EQ         // ==
-	NEQ        // !=
-	LE         // <=
-	GE         // >=
-	ANDAND     // &&
-	OROR       // ||
-	SHL        // <<
-	SHR        // >>
-	PLUSEQ     // +=
-	MINUSEQ    // -=
-	STAREQ     // *=
-	SLASHEQ    // /=
-	PERCENTEQ  // %=
-	AMPEQ      // &=
-	PIPEEQ     // |=
-	CARETEQ    // ^=
-	SHLEQ      // <<=
-	SHREQ      // >>=
+	// Multi-character operators (lexed greedily as one token, GRAMMAR.md §6).
+	ARROW     // ->
+	LARROW    // <-
+	PIPEGT    // |>
+	DOTDOT    // ..
+	DOTDOTEQ  // ..=
+	EQ        // ==
+	NEQ       // !=
+	LE        // <=
+	GE        // >=
+	ANDAND    // &&
+	OROR      // ||
+	SHL       // <<
+	SHR       // >>  (left glued; the type parser splits it, GRAMMAR.md §7a)
+	PLUSEQ    // +=
+	MINUSEQ   // -=
+	STAREQ    // *=
+	SLASHEQ   // /=
+	PERCENTEQ // %=
+	AMPEQ     // &=
+	PIPEEQ    // |=
+	CARETEQ   // ^=
+	SHLEQ     // <<=
+	SHREQ     // >>=
 )
 
 var kindName = map[Kind]string{
@@ -111,12 +123,14 @@ var kindName = map[Kind]string{
 	IDENT: "IDENT", UIDENT: "UIDENT", INT: "INT", FLOAT: "FLOAT",
 	STRING: "STRING", BYTE: "BYTE",
 
-	PUB: "pub", FN: "fn", TYPE: "type", UNION: "union", INTERFACE: "interface",
-	IMPL: "impl", DERIVE: "derive", WHERE: "where", LET: "let", MUT: "mut",
-	USE: "use", MATCH: "match", IF: "if", ELSE: "else", IMPORT: "import",
-	AS: "as", SELF: "self", TRUE: "true", FALSE: "false", RETURN: "return",
-	BREAK: "break", CONTINUE: "continue", UNSAFE: "unsafe", WHILE: "while",
-	FOR: "for", IN: "in",
+	PUB: "pub", FN: "fn", TYPE: "type", INTERFACE: "interface", IMPL: "impl",
+	DERIVE: "derive", WHERE: "where", LET: "let", MUT: "mut", USE: "use",
+	MATCH: "match", IF: "if", ELSE: "else", IMPORT: "import", AS: "as",
+	SELF: "self", TRUE: "true", FALSE: "false", UNSAFE: "unsafe",
+
+	UNION: "union", WHILE: "while", FOR: "for", IN: "in", BREAK: "break",
+	CONTINUE: "continue", RETURN: "return", LOOP: "loop", TRAIT: "trait",
+	MOD: "mod", TEST: "test",
 
 	LPAREN: "(", RPAREN: ")", LBRACE: "{", RBRACE: "}", LBRACK: "[", RBRACK: "]",
 	COMMA: ",", DOT: ".", COLON: ":", SEMI: ";", AT: "@",
@@ -124,9 +138,9 @@ var kindName = map[Kind]string{
 	PLUS: "+", MINUS: "-", STAR: "*", SLASH: "/", PERCENT: "%", BANG: "!",
 	AMP: "&", CARET: "^", PIPE: "|", LT: "<", GT: ">", ASSIGN: "=",
 
-	ARROW: "->", LARROW: "<-", PIPEGT: "|>", COLONCOLON: "::", DOTDOT: "..",
-	DOTDOTEQ: "..=", EQ: "==", NEQ: "!=", LE: "<=", GE: ">=", ANDAND: "&&",
-	OROR: "||", SHL: "<<", SHR: ">>", PLUSEQ: "+=", MINUSEQ: "-=", STAREQ: "*=",
+	ARROW: "->", LARROW: "<-", PIPEGT: "|>", DOTDOT: "..", DOTDOTEQ: "..=",
+	EQ: "==", NEQ: "!=", LE: "<=", GE: ">=", ANDAND: "&&", OROR: "||",
+	SHL: "<<", SHR: ">>", PLUSEQ: "+=", MINUSEQ: "-=", STAREQ: "*=",
 	SLASHEQ: "/=", PERCENTEQ: "%=", AMPEQ: "&=", PIPEEQ: "|=", CARETEQ: "^=",
 	SHLEQ: "<<=", SHREQ: ">>=",
 }
@@ -138,20 +152,25 @@ func (k Kind) String() string {
 	return fmt.Sprintf("Kind(%d)", int(k))
 }
 
-// IsKeyword reports whether k is a reserved keyword.
+// IsKeyword reports whether k is a keyword with v1 semantics.
 func (k Kind) IsKeyword() bool { return k > keywordsStart && k < keywordsEnd }
 
-var keywords map[string]Kind
+// IsReserved reports whether k is a reserved-but-unimplemented keyword.
+func (k Kind) IsReserved() bool { return k > reservedStart && k < reservedEnd }
 
-func init() {
-	keywords = make(map[string]Kind)
+var keywords = func() map[string]Kind {
+	m := make(map[string]Kind)
 	for k := keywordsStart + 1; k < keywordsEnd; k++ {
-		keywords[kindName[k]] = k
+		m[kindName[k]] = k
 	}
-}
+	for k := reservedStart + 1; k < reservedEnd; k++ {
+		m[kindName[k]] = k
+	}
+	return m
+}()
 
-// Lookup maps an identifier spelling to its keyword Kind, or to IDENT/UIDENT
-// by leading-rune case if it is not a keyword.
+// Lookup maps an identifier spelling to its keyword Kind, or — if it is not a
+// keyword — to IDENT/UIDENT by the case of its leading rune.
 func Lookup(ident string) Kind {
 	if k, ok := keywords[ident]; ok {
 		return k
@@ -165,20 +184,22 @@ func Lookup(ident string) Kind {
 	return IDENT
 }
 
-// Pos is a source position.
+// Pos is a source position. Offset is a 0-based byte index; Line and Col are
+// 1-based, with Col counted in bytes.
 type Pos struct {
-	Offset int // byte offset, 0-based
-	Line   int // 1-based
-	Col    int // 1-based, in bytes
+	Offset int
+	Line   int
+	Col    int
 }
 
 func (p Pos) String() string { return fmt.Sprintf("%d:%d", p.Line, p.Col) }
 
-// Token is a lexed token.
+// Token is a single lexed token.
 type Token struct {
 	Kind Kind
-	Lit  string // the exact source text (for IDENT/UIDENT/INT/FLOAT/STRING/BYTE); empty otherwise
-	Pos  Pos
+	Lit  string // exact source text for IDENT/UIDENT/INT/FLOAT/STRING/BYTE; empty otherwise
+	Pos  Pos    // start of the token
+	End  Pos    // one past the last byte of the token
 }
 
 func (t Token) String() string {

@@ -1,44 +1,39 @@
-// Package lexer turns rei source text into a token stream.
+// Package lexer turns rei source text into a token stream (GRAMMAR.md §1–§6).
 //
-// It performs no layout/indentation analysis (rei uses braces). Newlines are
-// emitted as token.NEWLINE; whether a given newline terminates a statement is
-// decided later by the parser (GRAMMAR.md §7c). The lexer never splits `>>`
-// for nested generics — that is also a parser concern (GRAMMAR.md §7a).
+// It does no layout analysis: rei uses braces, and newlines are emitted as
+// token.NEWLINE so the parser can apply the statement-termination rule of
+// GRAMMAR.md §7c. The lexer also never splits a glued ">>" (token.SHR) — that is
+// the type parser's job (GRAMMAR.md §7a). Comments (including "///" doc comments)
+// are treated as trivia in v1; attaching doc comments is deferred.
 package lexer
 
 import (
 	"fmt"
 	"strings"
 
+	"rei/internal/diag"
 	"rei/internal/token"
 )
-
-// Error is a lexical error with its position.
-type Error struct {
-	Pos token.Pos
-	Msg string
-}
-
-func (e Error) String() string { return fmt.Sprintf("%s: %s", e.Pos, e.Msg) }
 
 // Lexer scans a single source string.
 type Lexer struct {
 	src  string
 	off  int // current byte offset
-	line int
-	col  int
-	errs []Error
+	line int // 1-based
+	col  int // 1-based, in bytes
+	bag  *diag.Bag
 }
 
-// New returns a Lexer over src.
-func New(src string) *Lexer {
-	return &Lexer{src: src, off: 0, line: 1, col: 1}
+// New returns a Lexer over src reporting into bag.
+func New(src string, bag *diag.Bag) *Lexer {
+	return &Lexer{src: src, off: 0, line: 1, col: 1, bag: bag}
 }
 
 // Tokenize scans the whole input, returning the tokens (always ending in EOF)
-// and any lexical errors encountered.
-func Tokenize(src string) ([]token.Token, []Error) {
-	l := New(src)
+// and a bag of any lexical errors.
+func Tokenize(src string) ([]token.Token, *diag.Bag) {
+	bag := &diag.Bag{}
+	l := New(src, bag)
 	var toks []token.Token
 	for {
 		t := l.Next()
@@ -47,7 +42,7 @@ func Tokenize(src string) ([]token.Token, []Error) {
 			break
 		}
 	}
-	return toks, l.errs
+	return toks, bag
 }
 
 func (l *Lexer) pos() token.Pos { return token.Pos{Offset: l.off, Line: l.line, Col: l.col} }
@@ -83,8 +78,8 @@ func (l *Lexer) advance() byte {
 	return c
 }
 
-func (l *Lexer) errorf(p token.Pos, format string, args ...any) {
-	l.errs = append(l.errs, Error{Pos: p, Msg: fmt.Sprintf(format, args...)})
+func (l *Lexer) errorf(start token.Pos, format string, args ...any) {
+	l.bag.Add(diag.Diagnostic{Pos: start, End: l.pos(), Severity: diag.Error, Msg: fmt.Sprintf(format, args...)})
 }
 
 // Next returns the next token.
@@ -92,14 +87,14 @@ func (l *Lexer) Next() token.Token {
 	l.skipTrivia()
 	start := l.pos()
 	if l.atEnd() {
-		return token.Token{Kind: token.EOF, Pos: start}
+		return token.Token{Kind: token.EOF, Pos: start, End: start}
 	}
 
 	c := l.peek()
 	switch {
 	case c == '\n':
 		l.advance()
-		return token.Token{Kind: token.NEWLINE, Pos: start}
+		return l.tok(token.NEWLINE, "", start)
 	case isIdentStart(c):
 		return l.scanIdent(start)
 	case isDigit(c):
@@ -113,12 +108,16 @@ func (l *Lexer) Next() token.Token {
 	}
 }
 
+// tok finalizes a token from start to the current position.
+func (l *Lexer) tok(k token.Kind, lit string, start token.Pos) token.Token {
+	return token.Token{Kind: k, Lit: lit, Pos: start, End: l.pos()}
+}
+
 // skipTrivia consumes spaces, tabs, carriage returns, and comments — but not
 // newlines, which are significant.
 func (l *Lexer) skipTrivia() {
 	for !l.atEnd() {
-		c := l.peek()
-		switch c {
+		switch c := l.peek(); c {
 		case ' ', '\t', '\r':
 			l.advance()
 		case '/':
@@ -148,15 +147,16 @@ func (l *Lexer) skipBlockComment() {
 	l.advance() // *
 	depth := 1
 	for !l.atEnd() && depth > 0 {
-		if l.peek() == '/' && l.peek2() == '*' {
+		switch {
+		case l.peek() == '/' && l.peek2() == '*':
 			l.advance()
 			l.advance()
 			depth++
-		} else if l.peek() == '*' && l.peek2() == '/' {
+		case l.peek() == '*' && l.peek2() == '/':
 			l.advance()
 			l.advance()
 			depth--
-		} else {
+		default:
 			l.advance()
 		}
 	}
@@ -166,7 +166,7 @@ func (l *Lexer) skipBlockComment() {
 }
 
 func (l *Lexer) scanIdent(start token.Pos) token.Token {
-	// Raw string: r"..." or r#"..."#  (r is an ident start, so check here).
+	// Raw string: r"…" or r#"…"# — 'r' is an ident start, so disambiguate here.
 	if l.peek() == 'r' && (l.peek2() == '"' || l.peek2() == '#') {
 		return l.scanRawString(start)
 	}
@@ -176,29 +176,32 @@ func (l *Lexer) scanIdent(start token.Pos) token.Token {
 	}
 	lit := l.src[begin:l.off]
 	kind := token.Lookup(lit)
-	t := token.Token{Kind: kind, Pos: start}
 	if kind == token.IDENT || kind == token.UIDENT {
-		t.Lit = lit
+		return l.tok(kind, lit, start)
 	}
-	return t
+	return l.tok(kind, "", start) // keyword: no literal text needed
 }
 
 func (l *Lexer) scanNumber(start token.Pos) token.Token {
 	begin := l.off
 	kind := token.INT
-	if l.peek() == '0' && (l.peek2() == 'x' || l.peek2() == 'o' || l.peek2() == 'b') {
+
+	// Hex / octal / binary integer.
+	if l.peek() == '0' && (l.peek2() == 'x' || l.peek2() == 'X' ||
+		l.peek2() == 'o' || l.peek2() == 'O' || l.peek2() == 'b' || l.peek2() == 'B') {
 		l.advance() // 0
 		l.advance() // x/o/b
 		for !l.atEnd() && (isHex(l.peek()) || l.peek() == '_') {
 			l.advance()
 		}
-		return token.Token{Kind: token.INT, Lit: l.src[begin:l.off], Pos: start}
+		return l.tok(token.INT, l.src[begin:l.off], start)
 	}
+
 	for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
 		l.advance()
 	}
-	// Fractional part: only if '.' is directly followed by a digit (so "1..5"
-	// is INT then DOTDOT, and "x.0" tuple access stays separate).
+	// Fractional part: only when '.' is directly followed by a digit, so "1..5"
+	// is INT DOTDOT INT and tuple access "t.0" stays INT DOT INT.
 	if l.peek() == '.' && isDigit(l.peek2()) {
 		kind = token.FLOAT
 		l.advance() // .
@@ -217,7 +220,7 @@ func (l *Lexer) scanNumber(start token.Pos) token.Token {
 			l.advance()
 		}
 	}
-	return token.Token{Kind: kind, Lit: l.src[begin:l.off], Pos: start}
+	return l.tok(kind, l.src[begin:l.off], start)
 }
 
 func (l *Lexer) scanString(start token.Pos) token.Token {
@@ -225,24 +228,24 @@ func (l *Lexer) scanString(start token.Pos) token.Token {
 	l.advance() // opening "
 	for !l.atEnd() {
 		c := l.peek()
-		if c == '"' {
+		switch c {
+		case '"':
 			l.advance()
-			return token.Token{Kind: token.STRING, Lit: l.src[begin:l.off], Pos: start}
-		}
-		if c == '\n' {
-			break
-		}
-		if c == '\\' {
+			return l.tok(token.STRING, l.src[begin:l.off], start)
+		case '\n':
+			l.errorf(start, "unterminated string literal")
+			return l.tok(token.STRING, l.src[begin:l.off], start)
+		case '\\':
 			l.advance() // backslash
 			if !l.atEnd() {
-				l.advance() // escaped char (validation deferred to a later pass)
+				l.advance() // escaped byte; escape validity is checked in a later pass
 			}
-			continue
+		default:
+			l.advance()
 		}
-		l.advance()
 	}
 	l.errorf(start, "unterminated string literal")
-	return token.Token{Kind: token.STRING, Lit: l.src[begin:l.off], Pos: start}
+	return l.tok(token.STRING, l.src[begin:l.off], start)
 }
 
 func (l *Lexer) scanRawString(start token.Pos) token.Token {
@@ -255,7 +258,7 @@ func (l *Lexer) scanRawString(start token.Pos) token.Token {
 	}
 	if l.peek() != '"' {
 		l.errorf(start, "malformed raw string literal")
-		return token.Token{Kind: token.ILLEGAL, Lit: l.src[begin:l.off], Pos: start}
+		return l.tok(token.ILLEGAL, l.src[begin:l.off], start)
 	}
 	l.advance() // opening "
 	closer := `"` + strings.Repeat("#", hashes)
@@ -264,12 +267,12 @@ func (l *Lexer) scanRawString(start token.Pos) token.Token {
 			for range closer {
 				l.advance()
 			}
-			return token.Token{Kind: token.STRING, Lit: l.src[begin:l.off], Pos: start}
+			return l.tok(token.STRING, l.src[begin:l.off], start)
 		}
 		l.advance()
 	}
 	l.errorf(start, "unterminated raw string literal")
-	return token.Token{Kind: token.STRING, Lit: l.src[begin:l.off], Pos: start}
+	return l.tok(token.STRING, l.src[begin:l.off], start)
 }
 
 func (l *Lexer) scanByte(start token.Pos) token.Token {
@@ -277,30 +280,29 @@ func (l *Lexer) scanByte(start token.Pos) token.Token {
 	l.advance() // opening '
 	for !l.atEnd() {
 		c := l.peek()
-		if c == '\'' {
+		switch c {
+		case '\'':
 			l.advance()
-			return token.Token{Kind: token.BYTE, Lit: l.src[begin:l.off], Pos: start}
-		}
-		if c == '\n' {
-			break
-		}
-		if c == '\\' {
+			return l.tok(token.BYTE, l.src[begin:l.off], start)
+		case '\n':
+			l.errorf(start, "unterminated byte literal")
+			return l.tok(token.BYTE, l.src[begin:l.off], start)
+		case '\\':
 			l.advance()
 			if !l.atEnd() {
 				l.advance()
 			}
-			continue
+		default:
+			l.advance()
 		}
-		l.advance()
 	}
 	l.errorf(start, "unterminated byte literal")
-	return token.Token{Kind: token.BYTE, Lit: l.src[begin:l.off], Pos: start}
+	return l.tok(token.BYTE, l.src[begin:l.off], start)
 }
 
 // scanOperator does maximal munch over 3-, 2-, then 1-character operators.
 func (l *Lexer) scanOperator(start token.Pos) token.Token {
-	three := l.slice(3)
-	switch three {
+	switch l.slice(3) {
 	case "..=":
 		return l.op(token.DOTDOTEQ, 3, start)
 	case "<<=":
@@ -308,16 +310,13 @@ func (l *Lexer) scanOperator(start token.Pos) token.Token {
 	case ">>=":
 		return l.op(token.SHREQ, 3, start)
 	}
-	two := l.slice(2)
-	switch two {
+	switch l.slice(2) {
 	case "->":
 		return l.op(token.ARROW, 2, start)
 	case "<-":
 		return l.op(token.LARROW, 2, start)
 	case "|>":
 		return l.op(token.PIPEGT, 2, start)
-	case "::":
-		return l.op(token.COLONCOLON, 2, start)
 	case "..":
 		return l.op(token.DOTDOT, 2, start)
 	case "==":
@@ -353,13 +352,13 @@ func (l *Lexer) scanOperator(start token.Pos) token.Token {
 	case "^=":
 		return l.op(token.CARETEQ, 2, start)
 	}
-	c := l.peek()
-	if k, ok := singleOps[c]; ok {
+	if k, ok := singleOps[l.peek()]; ok {
 		return l.op(k, 1, start)
 	}
+	c := l.peek()
 	l.advance()
-	l.errorf(start, "unexpected character %q", c)
-	return token.Token{Kind: token.ILLEGAL, Lit: string(c), Pos: start}
+	l.errorf(start, "unexpected character %q", string(c))
+	return l.tok(token.ILLEGAL, string(c), start)
 }
 
 var singleOps = map[byte]token.Kind{
@@ -380,7 +379,7 @@ func (l *Lexer) op(k token.Kind, n int, start token.Pos) token.Token {
 	for range n {
 		l.advance()
 	}
-	return token.Token{Kind: k, Pos: start}
+	return l.tok(k, "", start)
 }
 
 func isDigit(c byte) bool      { return c >= '0' && c <= '9' }
