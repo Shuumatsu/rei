@@ -60,7 +60,21 @@ func (c *checker) entails(t types.Type, cap string) bool {
 			}
 			return cap == capComparable && facts[capOrd]
 		}
-		// User records/ADTs gain capabilities via derive/impl (M8); none yet.
+		// User records/ADTs gain capabilities via derive (E-Builtin/derive table)
+		// or by implementing an interface (E-Iface).
+		if d := c.derives[t.Name]; d != nil {
+			if d[cap] {
+				return true
+			}
+			// derive(Eq) / derive(Hash) / derive(Ord) make the type usable as a
+			// Go map key, i.e. Comparable; Ord ⊇ Comparable.
+			if cap == capComparable && (d[capEq] || d[capHash] || d[capOrd]) {
+				return true
+			}
+		}
+		if impls := c.implements[t.Name]; impls != nil && impls[cap] {
+			return true // E-Iface: the type implements interface `cap`
+		}
 		return false
 	case *types.Tuple:
 		// A tuple has a structural capability iff all elements do (Go compares and

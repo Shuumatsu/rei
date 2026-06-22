@@ -26,10 +26,12 @@ type emitter struct {
 	file     string
 	b        strings.Builder
 	imports  map[string]bool
-	fns      map[string]*ast.FnDecl  // for resolving function references
-	variants map[string]*ast.Variant // "ADT.Variant" -> variant (field names/order)
-	indent   int
-	tmp      int // counter for generated temporaries
+	fns            map[string]*ast.FnDecl  // for resolving function references
+	variants       map[string]*ast.Variant // "ADT.Variant" -> variant (field names/order)
+	typeParamNames map[string][]string     // type name -> its parameter names
+	implements     map[string][]string     // type name -> interfaces it implements
+	indent         int
+	tmp            int // counter for generated temporaries
 }
 
 func (e *emitter) freshTmp() string {
@@ -42,21 +44,28 @@ func (e *emitter) freshTmp() string {
 // the error so the caller can show what was generated.
 func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 	e := &emitter{
-		info:     info,
-		file:     file,
-		imports:  map[string]bool{},
-		fns:      map[string]*ast.FnDecl{},
-		variants: map[string]*ast.Variant{},
+		info:           info,
+		file:           file,
+		imports:        map[string]bool{},
+		fns:            map[string]*ast.FnDecl{},
+		variants:       map[string]*ast.Variant{},
+		typeParamNames: map[string][]string{},
+		implements:     map[string][]string{},
 	}
 	for _, d := range m.Decls {
 		switch d := d.(type) {
 		case *ast.FnDecl:
 			e.fns[d.Name] = d
 		case *ast.TypeDecl:
+			e.typeParamNames[d.Name] = d.Params
 			if sum, ok := d.Body.(*ast.SumBody); ok {
 				for _, v := range sum.Variants {
 					e.variants[d.Name+"."+v.Name] = v
 				}
+			}
+		case *ast.ImplDecl:
+			if d.Iface != nil {
+				e.implements[d.Type.Name] = append(e.implements[d.Type.Name], d.Iface.Name)
 			}
 		}
 	}
@@ -66,6 +75,10 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 		switch d := d.(type) {
 		case *ast.TypeDecl:
 			e.typeDecl(d)
+		case *ast.InterfaceDecl:
+			e.interfaceDecl(d)
+		case *ast.ImplDecl:
+			e.implDecl(d)
 		case *ast.FnDecl:
 			e.fn(d)
 		}
@@ -133,6 +146,195 @@ func (e *emitter) typeDecl(td *ast.TypeDecl) {
 	case *ast.SumBody:
 		e.adtDecl(td, body)
 	}
+	if len(td.Derives) > 0 {
+		e.deriveMethods(td)
+	}
+}
+
+// interfaceDecl emits a Go interface; a rei `fn m(self,…) -> r` becomes the Go
+// method `M(…) r` (the self receiver is implicit in Go interfaces).
+func (e *emitter) interfaceDecl(id *ast.InterfaceDecl) {
+	e.lineDirective(id)
+	e.w("type " + id.Name + typeParamClause(id.Params) + " interface {\n")
+	e.indent++
+	for _, ms := range id.Methods {
+		params := make([]string, len(ms.Params))
+		for i, p := range ms.Params {
+			params[i] = goTypeAST(p.Type)
+		}
+		ret := goTypeAST(ms.Result)
+		line := exported(ms.Name) + "(" + strings.Join(params, ", ") + ")"
+		if !isUnitType(ms.Result) {
+			line += " " + ret
+		}
+		e.line(line)
+	}
+	e.indent--
+	e.w("}\n\n")
+}
+
+// implDecl emits an impl block's methods. For a record the methods attach
+// directly to the struct. For an ADT — which is a Go interface that cannot carry
+// methods — each method becomes a shared function plus a thin per-variant method
+// that delegates to it, so every variant satisfies the implemented interface.
+func (e *emitter) implDecl(id *ast.ImplDecl) {
+	owner := id.Type.Name
+	if e.isADTName(owner) {
+		e.implDeclADT(id, owner)
+		return
+	}
+	clause := typeParamClause(e.typeParamNames[owner])
+	args := typeParamArgs(e.typeParamNames[owner])
+	for _, m := range id.Methods {
+		e.lineDirective(m)
+		recv := "self " + recvGoType(m.Recv, owner+args)
+		sig := "func (" + recv + ") " + clause + exported(m.Name) + "(" + e.methodParams(m) + ")"
+		if !isUnitType(m.Result) {
+			sig += " " + goTypeAST(m.Result)
+		}
+		e.w(sig + " {\n")
+		e.indent++
+		e.blockAST(m.Body, m.Result)
+		e.indent--
+		e.w("}\n\n")
+	}
+}
+
+func (e *emitter) implDeclADT(id *ast.ImplDecl, owner string) {
+	clause := typeParamClause(e.typeParamNames[owner])
+	args := typeParamArgs(e.typeParamNames[owner])
+	for _, m := range id.Methods {
+		shared := "reimethod_" + owner + "_" + m.Name
+		ret := ""
+		if !isUnitType(m.Result) {
+			ret = " " + goTypeAST(m.Result)
+		}
+		// Shared body: self is the ADT interface value.
+		e.lineDirective(m)
+		selfParam := "self " + owner + args
+		params := selfParam
+		if mp := e.methodParams(m); mp != "" {
+			params += ", " + mp
+		}
+		e.w("func " + shared + clause + "(" + params + ")" + ret + " {\n")
+		e.indent++
+		e.blockAST(m.Body, m.Result)
+		e.indent--
+		e.w("}\n")
+		// Per-variant delegating methods.
+		for k, v := range e.variants {
+			if !strings.HasPrefix(k, owner+".") {
+				continue
+			}
+			fwd := make([]string, len(m.Params))
+			for i, p := range m.Params {
+				fwd[i] = goSafe(p.Name)
+			}
+			callArgs := "self"
+			if len(fwd) > 0 {
+				callArgs += ", " + strings.Join(fwd, ", ")
+			}
+			e.w("func (self " + owner + v.Name + args + ") " + clause + exported(m.Name) + "(" + e.methodParams(m) + ")" + ret + " {\n")
+			e.indent++
+			if ret == "" {
+				e.line(shared + argList(args) + "(" + callArgs + ")")
+			} else {
+				e.line("return " + shared + argList(args) + "(" + callArgs + ")")
+			}
+			e.indent--
+			e.w("}\n")
+		}
+		e.w("\n")
+	}
+}
+
+func (e *emitter) methodParams(m *ast.Method) string {
+	params := make([]string, len(m.Params))
+	for i, p := range m.Params {
+		params[i] = goSafe(p.Name) + " " + goTypeAST(p.Type)
+	}
+	return strings.Join(params, ", ")
+}
+
+func (e *emitter) isADTName(name string) bool {
+	for k := range e.variants {
+		if strings.HasPrefix(k, name+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// argList turns a type-parameter args clause `[A, B]` into the form used when
+// calling a generic function (identical here, but kept explicit for clarity).
+func argList(args string) string { return args }
+
+// recvGoType renders a method receiver type: a value receiver for `self`, a
+// pointer for `&self`/`&mut self` (the read/write distinction is erased).
+func recvGoType(r ast.Receiver, owner string) string {
+	switch r {
+	case ast.RecvRef, ast.RecvRefMut:
+		return "*" + owner
+	default:
+		return owner
+	}
+}
+
+// blockAST emits a method/function body block using the declared (surface) result
+// type, since impl methods are not in info.FnScheme.
+func (e *emitter) blockAST(b *ast.Block, result ast.Type) {
+	last := len(b.Stmts) - 1
+	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	for i, s := range b.Stmts {
+		if i == last && hasValue {
+			x := s.(*ast.ExprStmt).X
+			if isUnitType(result) {
+				e.line(e.expr(x))
+			} else {
+				e.line("return " + e.expr(x))
+			}
+			continue
+		}
+		e.stmt(s, b.Stmts[i+1:])
+	}
+}
+
+func isUnitType(t ast.Type) bool {
+	n, ok := t.(*ast.NamedType)
+	return ok && n.Module == "" && len(n.Args) == 0 && n.Name == "Unit"
+}
+
+// deriveMethods emits Go methods for a type's derive(...) clause. Show, Eq, and
+// Clone need generated bodies; Comparable/Ord/Hash are satisfied by Go's native
+// comparability/ordering and only contribute capabilities (handled in the
+// checker), so they need no method here.
+func (e *emitter) deriveMethods(td *ast.TypeDecl) {
+	clause := typeParamClause(td.Params)
+	args := typeParamArgs(td.Params)
+	recv := td.Name + args
+	for _, d := range td.Derives {
+		switch d {
+		case "Show":
+			e.imports["fmt"] = true
+			e.w("func (self " + recv + ") " + clause + "Show() string { return fmt.Sprintf(\"%v\", self) }\n\n")
+		case "Eq":
+			e.imports["reflect"] = true
+			e.w("func (self " + recv + ") " + clause + "Eq(o " + recv + ") bool { return reflect.DeepEqual(self, o) }\n\n")
+		case "Clone":
+			e.w("func (self " + recv + ") " + clause + "Clone() " + recv + " { return self }\n\n")
+		}
+	}
+}
+
+// methodCall emits `recv.M(args)`; Go auto-addresses an addressable receiver for
+// pointer-receiver methods, so the auto-&/&mut of STATICS.md §10 needs no
+// explicit wrapping here.
+func (e *emitter) methodCall(x *ast.MethodCall) string {
+	args := make([]string, len(x.Args))
+	for i, a := range x.Args {
+		args[i] = e.expr(a)
+	}
+	return e.expr(x.Recv) + "." + exported(x.Name) + "(" + strings.Join(args, ", ") + ")"
 }
 
 // adtDecl emits a sealed interface plus one struct per variant (DYNAMICS.md §3).
@@ -142,7 +344,13 @@ func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) {
 	clause := typeParamClause(td.Params)
 	args := typeParamArgs(td.Params)
 	e.lineDirective(td)
-	e.w("type " + td.Name + clause + " interface { is" + td.Name + "() }\n\n")
+	// The ADT's interface embeds every interface implemented for it, so an ADT
+	// value is usable where those interfaces are expected (DYNAMICS.md §3).
+	embeds := "is" + td.Name + "()"
+	for _, iface := range e.implements[td.Name] {
+		embeds += "; " + iface
+	}
+	e.w("type " + td.Name + clause + " interface { " + embeds + " }\n\n")
 	for _, v := range sum.Variants {
 		struct_ := td.Name + v.Name
 		e.w("type " + struct_ + clause + " struct {\n")
@@ -444,6 +652,8 @@ func (e *emitter) expr(x ast.Expr) string {
 		return e.ifExpr(x)
 	case *ast.Pipe:
 		return e.pipe(x)
+	case *ast.MethodCall:
+		return e.methodCall(x)
 	case *ast.Block:
 		return e.blockValue(x)
 	default:

@@ -329,7 +329,12 @@ func (p *parser) parseTypeBody() ast.TypeBody {
 // newline, or `derive`. We treat a leading UIDENT as a sum only when a `|`
 // appears before the statement ends or a `(` immediately follows.
 func (p *parser) looksLikeSum() bool {
-	// Scan ahead at the raw token level until a statement-ending token.
+	// A leading `Variant(...)` (a variant with a field list) is unambiguously a
+	// sum even with a single variant; a bare `Name`/`Name<...>` is an alias.
+	if p.toks[p.pos].Kind == token.UIDENT && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == token.LPAREN {
+		return true
+	}
+	// Otherwise it is a sum only if a `|` separates variants before the end.
 	depth := 0
 	for i := p.pos; i < len(p.toks); i++ {
 		k := p.toks[i].Kind

@@ -39,10 +39,14 @@ type ConRef struct {
 func Check(m *ast.Module) (*Info, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := &checker{
-		bag:     bag,
-		sigma:   map[string]*types.Scheme{},
-		records: map[string]*recordDef{},
-		adts:    map[string]*adtDef{},
+		bag:        bag,
+		sigma:      map[string]*types.Scheme{},
+		records:    map[string]*recordDef{},
+		adts:       map[string]*adtDef{},
+		ifaces:     map[string]*ifaceDef{},
+		methods:    map[string]map[string]*methodInfo{},
+		implements: map[string]map[string]bool{},
+		derives:    map[string]map[string]bool{},
 		info: &Info{
 			Types:    map[ast.Expr]types.Type{},
 			FnScheme: map[string]*types.Scheme{},
@@ -62,10 +66,14 @@ type binding struct {
 
 type checker struct {
 	bag     *diag.Bag
-	sigma   map[string]*types.Scheme // top-level function schemes
-	records map[string]*recordDef    // record type definitions, by name
-	adts    map[string]*adtDef       // ADT (sum type) definitions, by name
-	info    *Info
+	sigma      map[string]*types.Scheme          // top-level function schemes
+	records    map[string]*recordDef             // record type definitions, by name
+	adts       map[string]*adtDef                // ADT (sum type) definitions, by name
+	ifaces     map[string]*ifaceDef              // interface definitions, by name
+	methods    map[string]map[string]*methodInfo // ownerType -> method -> info
+	implements map[string]map[string]bool        // type -> interface it implements
+	derives    map[string]map[string]bool        // type -> derived capability
+	info       *Info
 	metaID  int
 	scopes  []map[string]binding
 	tvars   map[string]*types.Var   // type variables in scope while resolving a decl
@@ -142,12 +150,23 @@ func (c *checker) fresh() *types.Meta { c.metaID++; return types.Fresh(c.metaID)
 // ---------------------------------------------------------------------------
 
 func (c *checker) collect(m *ast.Module) {
-	// Record/ADT type declarations first, so function signatures can refer to them.
+	// Types and interfaces first, so signatures and impls can refer to them.
 	for _, d := range m.Decls {
-		if td, ok := d.(*ast.TypeDecl); ok {
-			c.collectType(td)
+		switch d := d.(type) {
+		case *ast.TypeDecl:
+			c.collectType(d)
+			c.recordDerives(d)
+		case *ast.InterfaceDecl:
+			c.collectInterface(d)
 		}
 	}
+	// Impls next (they reference types and interfaces).
+	for _, d := range m.Decls {
+		if id, ok := d.(*ast.ImplDecl); ok {
+			c.collectImpl(id)
+		}
+	}
+	// Function signatures last.
 	for _, d := range m.Decls {
 		if fn, ok := d.(*ast.FnDecl); ok {
 			c.collectFn(fn)
@@ -360,8 +379,8 @@ func (c *checker) check(m *ast.Module) {
 		switch d := d.(type) {
 		case *ast.FnDecl:
 			c.checkFn(d)
-		default:
-			// Records/ADTs/interfaces/impls are checked in later milestones.
+		case *ast.ImplDecl:
+			c.checkImpl(d)
 		}
 	}
 }
@@ -585,6 +604,8 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		return c.synthIf(e)
 	case *ast.Pipe:
 		return c.synthPipe(e)
+	case *ast.MethodCall:
+		return c.synthMethodCall(e)
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "this expression form is not yet supported")
