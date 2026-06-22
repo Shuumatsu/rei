@@ -1,0 +1,34 @@
+package parser
+
+import (
+	"testing"
+
+	"rei/internal/ast"
+)
+
+// FuzzParse asserts the parser never panics and always terminates on arbitrary
+// input (well-formed or not).
+func FuzzParse(f *testing.F) {
+	seeds := []string{
+		"fn f(x: Int) -> Int { x + 1 }",
+		"type Shape = Circle(r: Float) | Rect(w: Float, h: Float)",
+		"fn f() -> Int { match x { Some(y) -> y, None -> 0 } }",
+		"fn f() -> Int { a |> g |> h }",
+		"fn f() -> Int { g(|x| a + b, c) }",
+		"fn f(m: Map<k, List<v>>) -> Int { 0 }",
+		"impl Show for Point { fn show(&self) -> String { self.name } }",
+		"",
+		"fn",
+		"}{)(",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		mod, _ := Parse(src) // must not panic; errors are fine
+		if mod == nil {
+			t.Fatal("Parse returned a nil module")
+		}
+		_ = ast.Print(mod)
+	})
+}

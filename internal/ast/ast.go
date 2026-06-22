@@ -1,0 +1,621 @@
+// Package ast defines the surface syntax tree of rei (GRAMMAR.md §9). Nodes are
+// pure data carrying source spans; all parsing logic lives in internal/parser
+// and all type information is attached later by internal/sema. The full node set
+// for the whole grammar is defined here so later milestones add parsing and
+// checking without churning the tree.
+package ast
+
+import "rei/internal/token"
+
+// Node is any AST node; every node reports the span it covers.
+type Node interface {
+	Span() (start, end token.Pos)
+}
+
+// span is embedded in every node to satisfy Node.
+type span struct {
+	Start token.Pos
+	End   token.Pos
+}
+
+func (s span) Span() (token.Pos, token.Pos) { return s.Start, s.End }
+
+// NewSpanInto records the span on a node (called by the parser once a node's
+// extent is known). It is promoted to every node that embeds span.
+func (s *span) NewSpanInto(start, end token.Pos) {
+	s.Start = start
+	s.End = end
+}
+
+// ---------------------------------------------------------------------------
+// Module and declarations (GRAMMAR.md §9.1)
+// ---------------------------------------------------------------------------
+
+// Module is a whole source file: imports followed by declarations.
+type Module struct {
+	span
+	Imports []*Import
+	Decls   []Decl
+}
+
+// Import is `import "path" (as alias)?`.
+type Import struct {
+	span
+	Path  string // the raw string literal text, quotes included
+	Alias string // "" if no `as` clause
+}
+
+// Decl is a top-level declaration.
+type Decl interface {
+	Node
+	isDecl()
+}
+
+// TypeName is a possibly module-qualified type or constructor name (no args).
+type TypeName struct {
+	span
+	Module string // "" when unqualified
+	Name   string // UpperIdent
+}
+
+// Bound is one `where` clause entry: `v: C1 + C2 + …`.
+type Bound struct {
+	span
+	Var         string     // lowerIdent type variable
+	Constraints []TypeName // built-in capability or interface names
+}
+
+// Param is an annotated parameter `name: Type`.
+type Param struct {
+	span
+	Name string
+	Type Type
+}
+
+// FnDecl is a top-level function (GRAMMAR.md §9.1). Parameter and return types
+// are mandatory by the grammar.
+type FnDecl struct {
+	span
+	Pub    bool
+	Name   string
+	Params []*Param
+	Result Type
+	Where  []*Bound
+	Body   *Block
+}
+
+func (*FnDecl) isDecl() {}
+
+// TypeDecl is `type Name<params> where … = body derive(…)`.
+type TypeDecl struct {
+	span
+	Pub     bool
+	Name    string
+	Params  []string // type parameter names (lowerIdent)
+	Where   []*Bound
+	Body    TypeBody
+	Derives []string // names inside derive(...)
+}
+
+func (*TypeDecl) isDecl() {}
+
+// TypeBody is the right-hand side of a `type` declaration.
+type TypeBody interface {
+	Node
+	isTypeBody()
+}
+
+// SumBody is a constructor ADT: `C1(...) | C2 | …`.
+type SumBody struct {
+	span
+	Variants []*Variant
+}
+
+func (*SumBody) isTypeBody() {}
+
+// Variant is one ADT constructor; Fields is nil for a niladic variant.
+type Variant struct {
+	span
+	Name   string // UpperIdent
+	Fields []*Field
+}
+
+// RecordBody is `{ f1: T1, f2: T2, … }`.
+type RecordBody struct {
+	span
+	Fields []*Field
+}
+
+func (*RecordBody) isTypeBody() {}
+
+// AliasBody is a type alias / newtype: `type Name = Type`.
+type AliasBody struct {
+	span
+	Type Type
+}
+
+func (*AliasBody) isTypeBody() {}
+
+// Field is a record or variant field `name: Type`.
+type Field struct {
+	span
+	Name string
+	Type Type
+}
+
+// Receiver classifies a method's `self` parameter.
+type Receiver int
+
+const (
+	RecvNone   Receiver = iota // not a method (free function)
+	RecvValue                  // self
+	RecvRef                    // &self
+	RecvRefMut                 // &mut self
+)
+
+// InterfaceDecl is `interface Name<params> { sigs }`.
+type InterfaceDecl struct {
+	span
+	Pub     bool
+	Name    string
+	Params  []string
+	Methods []*MethodSig
+}
+
+func (*InterfaceDecl) isDecl() {}
+
+// MethodSig is a method signature inside an interface.
+type MethodSig struct {
+	span
+	Name   string
+	Recv   Receiver
+	Params []*Param
+	Result Type
+}
+
+// ImplDecl is `impl T { … }` (inherent) or `impl I for T { … }`.
+type ImplDecl struct {
+	span
+	Iface   *TypeName // nil for an inherent impl
+	Type    *TypeName // the implementing type
+	Methods []*Method
+}
+
+func (*ImplDecl) isDecl() {}
+
+// Method is a method definition inside an impl block.
+type Method struct {
+	span
+	Pub    bool
+	Name   string
+	Recv   Receiver
+	Params []*Param
+	Result Type
+	Where  []*Bound
+	Body   *Block
+}
+
+// ---------------------------------------------------------------------------
+// Types (GRAMMAR.md §9.2)
+// ---------------------------------------------------------------------------
+
+// Type is a type expression.
+type Type interface {
+	Node
+	isType()
+}
+
+// NamedType is `Mod.Name<args>` — a concrete/declared type or constructor.
+type NamedType struct {
+	span
+	Module string // "" when unqualified
+	Name   string // UpperIdent
+	Args   []Type // nil when not applied
+}
+
+func (*NamedType) isType() {}
+
+// VarType is a lowerIdent type variable.
+type VarType struct {
+	span
+	Name string
+}
+
+func (*VarType) isType() {}
+
+// RefType is `&T` or `&mut T`.
+type RefType struct {
+	span
+	Mut  bool
+	Elem Type
+}
+
+func (*RefType) isType() {}
+
+// FnType is `fn(T,…) -> R`.
+type FnType struct {
+	span
+	Params []Type
+	Result Type
+}
+
+func (*FnType) isType() {}
+
+// TupleType is `(T1, T2, …)` with at least two elements.
+type TupleType struct {
+	span
+	Elems []Type
+}
+
+func (*TupleType) isType() {}
+
+// ---------------------------------------------------------------------------
+// Statements and blocks (GRAMMAR.md §9.3)
+// ---------------------------------------------------------------------------
+
+// Stmt is a statement.
+type Stmt interface {
+	Node
+	isStmt()
+}
+
+// Block is `{ stmts }`; it is also usable as an expression (its value is the
+// final expression statement).
+type Block struct {
+	span
+	Stmts []Stmt
+}
+
+func (*Block) isStmt() {}
+func (*Block) isExpr() {}
+
+// LetStmt is `let mut? pat (: T)? = e`.
+type LetStmt struct {
+	span
+	Mut  bool
+	Pat  Pattern
+	Type Type // nil when inferred
+	Init Expr
+}
+
+func (*LetStmt) isStmt() {}
+
+// UseStmt is `use p1, … <- call` (GRAMMAR.md §10).
+type UseStmt struct {
+	span
+	Pats []Pattern
+	Call Expr
+}
+
+func (*UseStmt) isStmt() {}
+
+// AssignStmt is `lvalue op= e`; Op is ASSIGN for plain assignment.
+type AssignStmt struct {
+	span
+	LValue Expr
+	Op     token.Kind
+	Value  Expr
+}
+
+func (*AssignStmt) isStmt() {}
+
+// ExprStmt is an expression used as a statement.
+type ExprStmt struct {
+	span
+	X Expr
+}
+
+func (*ExprStmt) isStmt() {}
+
+// ---------------------------------------------------------------------------
+// Patterns (GRAMMAR.md §9.5)
+// ---------------------------------------------------------------------------
+
+// Pattern is a pattern.
+type Pattern interface {
+	Node
+	isPattern()
+}
+
+// WildcardPat is `_`.
+type WildcardPat struct{ span }
+
+func (*WildcardPat) isPattern() {}
+
+// LitPat matches a literal.
+type LitPat struct {
+	span
+	Kind token.Kind
+	Lit  string
+}
+
+func (*LitPat) isPattern() {}
+
+// BindPat binds a name (lowerIdent); `_name` suppresses the unused lint.
+type BindPat struct {
+	span
+	Name string
+}
+
+func (*BindPat) isPattern() {}
+
+// ConPath names a constructor: qualified `T.C`, contextual `.C`, or bare `C`.
+type ConPath struct {
+	span
+	Type     *TypeName // nil for contextual/bare
+	Name     string    // UpperIdent
+	Leading  bool      // true for a leading-dot `.C`
+}
+
+// ConPat is a constructor pattern `T.C(p…)` / `.C(p…)` / `C(p…)`.
+type ConPat struct {
+	span
+	Con  ConPath
+	Args []Pattern // nil when the constructor takes no fields
+}
+
+func (*ConPat) isPattern() {}
+
+// TuplePat is `(p1, p2, …)`.
+type TuplePat struct {
+	span
+	Elems []Pattern
+}
+
+func (*TuplePat) isPattern() {}
+
+// ListPat is `[p1, …, ..rest]`. HasRest records a trailing `..`; Rest is the
+// optional bound name ("" for an anonymous `..`).
+type ListPat struct {
+	span
+	Elems   []Pattern
+	HasRest bool
+	Rest    string
+}
+
+func (*ListPat) isPattern() {}
+
+// OrPat is `p1 | p2`.
+type OrPat struct {
+	span
+	Alts []Pattern
+}
+
+func (*OrPat) isPattern() {}
+
+// AsPat is `name @ pat`.
+type AsPat struct {
+	span
+	Name string
+	Pat  Pattern
+}
+
+func (*AsPat) isPattern() {}
+
+// ---------------------------------------------------------------------------
+// Expressions (GRAMMAR.md §9.4) — full set; parsing arrives across M1/M2.
+// ---------------------------------------------------------------------------
+
+// Expr is an expression.
+type Expr interface {
+	Node
+	isExpr()
+}
+
+// Ident is a value reference / path segment (lowerIdent).
+type Ident struct {
+	span
+	Name string
+}
+
+func (*Ident) isExpr() {}
+
+// Literal is an int/float/string/byte/bool/unit literal. For UnitLit Kind is
+// token.LPAREN by convention with Lit "()".
+type Literal struct {
+	span
+	Kind token.Kind
+	Lit  string
+}
+
+func (*Literal) isExpr() {}
+
+// Paren is a parenthesized expression `( e )` (grouping only).
+type Paren struct {
+	span
+	X Expr
+}
+
+func (*Paren) isExpr() {}
+
+// Ascription is `(e : T)`.
+type Ascription struct {
+	span
+	X    Expr
+	Type Type
+}
+
+func (*Ascription) isExpr() {}
+
+// TupleLit is `(e1, e2, …)` with at least two elements.
+type TupleLit struct {
+	span
+	Elems []Expr
+}
+
+func (*TupleLit) isExpr() {}
+
+// ListLit is `[e1, …, ..tail?]`.
+type ListLit struct {
+	span
+	Elems   []Expr
+	HasTail bool
+	Tail    Expr // spread expression, when HasTail
+}
+
+func (*ListLit) isExpr() {}
+
+// Unary is a prefix operator application: -, !, * (deref), & / &mut.
+type Unary struct {
+	span
+	Op  token.Kind
+	Mut bool // for & — true when &mut
+	X   Expr
+}
+
+func (*Unary) isExpr() {}
+
+// Binary is an infix operator application (GRAMMAR.md §8).
+type Binary struct {
+	span
+	Op    token.Kind
+	Left  Expr
+	Right Expr
+}
+
+func (*Binary) isExpr() {}
+
+// Pipe is `lhs |> rhs` (GRAMMAR.md §8 level 13).
+type Pipe struct {
+	span
+	Left  Expr
+	Right Expr
+}
+
+func (*Pipe) isExpr() {}
+
+// Call is `fn(args)`.
+type Call struct {
+	span
+	Fn   Expr
+	Args []Expr
+}
+
+func (*Call) isExpr() {}
+
+// Index is `recv[i]`.
+type Index struct {
+	span
+	Recv  Expr
+	Index Expr
+}
+
+func (*Index) isExpr() {}
+
+// FieldAccess is `recv.name` (field access or module member).
+type FieldAccess struct {
+	span
+	Recv Expr
+	Name string
+}
+
+func (*FieldAccess) isExpr() {}
+
+// TupleField is `recv.0` (positional tuple projection).
+type TupleField struct {
+	span
+	Recv  Expr
+	Index int
+}
+
+func (*TupleField) isExpr() {}
+
+// MethodCall is `recv.name(args)`.
+type MethodCall struct {
+	span
+	Recv   Expr
+	Name   string
+	Args   []Expr
+}
+
+func (*MethodCall) isExpr() {}
+
+// ClosureParam is one closure parameter; Type is optional (inferred).
+type ClosureParam struct {
+	span
+	Pat  Pattern
+	Type Type
+}
+
+// Closure is `|params| body` or `|params| -> T { block }` (GRAMMAR.md §7b).
+type Closure struct {
+	span
+	Params []*ClosureParam
+	Result Type   // nil for the bare-expression form
+	Body   Expr   // expression body, or the Block when Result != nil
+}
+
+func (*Closure) isExpr() {}
+
+// MatchExpr is `match e { arms }`.
+type MatchExpr struct {
+	span
+	Scrutinee Expr
+	Arms      []*MatchArm
+}
+
+func (*MatchExpr) isExpr() {}
+
+// MatchArm is `pat (if guard)? -> body`.
+type MatchArm struct {
+	span
+	Pat   Pattern
+	Guard Expr // nil when absent
+	Body  Expr
+}
+
+// IfExpr is `if cond { … } else { … }` or the `if let` form.
+type IfExpr struct {
+	span
+	// Exactly one of Cond / (LetPat,LetExpr) is set.
+	Cond    Expr
+	LetPat  Pattern
+	LetExpr Expr
+	Then    *Block
+	Else    Expr // nil, *Block, or *IfExpr
+}
+
+func (*IfExpr) isExpr() {}
+
+// UnsafeExpr is `unsafe { … }`.
+type UnsafeExpr struct {
+	span
+	Body *Block
+}
+
+func (*UnsafeExpr) isExpr() {}
+
+// Constructor is a constructor expression `T.C(args)` / `.C(args)` / `C(args)`.
+type Constructor struct {
+	span
+	Con  ConPath
+	Args []Expr // nil when applied with no parens / niladic
+	HasParens bool
+}
+
+func (*Constructor) isExpr() {}
+
+// FieldInit is one field in a record literal/update: `name: e` or punned `name`.
+type FieldInit struct {
+	span
+	Name  string
+	Value Expr // nil for the punning shorthand `name`
+}
+
+// RecordLit is `T { f: e, … }`.
+type RecordLit struct {
+	span
+	Type   TypeName
+	Fields []*FieldInit
+}
+
+func (*RecordLit) isExpr() {}
+
+// RecordUpd is `{ ..base, f: e, … }`.
+type RecordUpd struct {
+	span
+	Base   Expr
+	Fields []*FieldInit
+}
+
+func (*RecordUpd) isExpr() {}

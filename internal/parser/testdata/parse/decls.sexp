@@ -1,0 +1,8 @@
+(import "strconv")
+(import "net/http" as http)
+(type pub Color (sum (variant Red) (variant Green) (variant Blue)) (derive Eq Ord Show))
+(type Point (record (x Int) (y Int)))
+(type Tree (tparams a) (where (a Ord)) (sum (variant Leaf) (variant Node (left (Tree a)) (value a) (right (Tree a)))))
+(interface Show (sig show &self (params) (result String)))
+(impl Show for Point (method show &self (params) (result String) (block (field self label))))
+(fn pub classify (params (n Int)) (result Color) (block (if (binary < n (int 0)) (block (con .Red)) (else (block (con .Green))))))

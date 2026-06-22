@@ -1,0 +1,1027 @@
+// Package parser builds a surface ast.Module from a rei token stream by hand-
+// written recursive descent (GRAMMAR.md §9). Two spec rules get special care:
+//
+//   - §7c significant newlines. NEWLINE tokens are insignificant inside ( ) and
+//     [ ] but significant inside { } and at top level. A NEWLINE separates
+//     statements unless it is a continuation: the previous line ended with a
+//     token that cannot end an expression (handled by skipping newlines in
+//     operand position after such tokens), or the next line begins with a
+//     continuation token `.`/`|>`/binary-op/`->` (handled in the postfix/infix
+//     loop). This is realized by a bracket-suppression stack plus those two
+//     skip points.
+//   - §7a `>>` splitting. The lexer leaves `>>` glued; closeAngle consumes one
+//     `>` and re-emits the remainder so nested `List<Option<Int>>` closes both
+//     argument lists.
+//
+// M1 parses declarations, types, statements, patterns, and the atom/postfix
+// layer of expressions. Infix operators, `|>`, and closures-with-operator bodies
+// arrive in M2.
+package parser
+
+import (
+	"fmt"
+
+	"rei/internal/ast"
+	"rei/internal/diag"
+	"rei/internal/lexer"
+	"rei/internal/token"
+)
+
+type parser struct {
+	toks     []token.Token
+	pos      int
+	bag      *diag.Bag
+	suppress      []bool // stack; top == true means NEWLINEs are insignificant here
+	savedNoStruct []bool // noStruct values saved by pushSuppress, parallel to suppress
+	noStruct      bool   // when set, a bare `T { … }` record literal is not started
+	// (GRAMMAR.md §9.4: record literals must be parenthesized in if/match heads;
+	// entering any bracket scope re-enables them, so pushSuppress clears noStruct)
+	newlineEndsExpr bool // when set, a NEWLINE always terminates the expression
+	// (used for match-arm bodies, where the next line's leading `.C` is a new arm
+	// rather than a field-access continuation under GRAMMAR.md §7c clause 2)
+}
+
+// Parse lexes and parses src into a Module, returning the bag of diagnostics
+// (lexical and syntactic). A non-nil Module is always returned, possibly partial.
+func Parse(src string) (*ast.Module, *diag.Bag) {
+	toks, bag := lexer.Tokenize(src)
+	p := &parser{toks: toks, bag: bag}
+	return p.parseModule(), bag
+}
+
+// ---------------------------------------------------------------------------
+// Cursor — newline-suppression and lookahead
+// ---------------------------------------------------------------------------
+
+func (p *parser) suppressed() bool {
+	return len(p.suppress) > 0 && p.suppress[len(p.suppress)-1]
+}
+
+func (p *parser) pushSuppress(b bool) {
+	p.suppress = append(p.suppress, b)
+	p.savedNoStruct = append(p.savedNoStruct, p.noStruct)
+	p.noStruct = false // a record literal is allowed again inside any bracket
+}
+
+func (p *parser) popSuppress() {
+	n := len(p.savedNoStruct) - 1
+	p.noStruct = p.savedNoStruct[n]
+	p.savedNoStruct = p.savedNoStruct[:n]
+	p.suppress = p.suppress[:len(p.suppress)-1]
+}
+
+// at returns the current significant token, skipping NEWLINEs while suppressed.
+func (p *parser) at() token.Token {
+	for p.suppressed() && p.toks[p.pos].Kind == token.NEWLINE {
+		p.pos++
+	}
+	return p.toks[p.pos]
+}
+
+// is reports whether the current token has kind k.
+func (p *parser) is(k token.Kind) bool { return p.at().Kind == k }
+
+// advance consumes and returns the current significant token.
+func (p *parser) advance() token.Token {
+	t := p.at()
+	if t.Kind != token.EOF {
+		p.pos++
+	}
+	return t
+}
+
+// accept consumes the current token if it has kind k.
+func (p *parser) accept(k token.Kind) (token.Token, bool) {
+	if p.is(k) {
+		return p.advance(), true
+	}
+	return token.Token{}, false
+}
+
+// expect consumes a token of kind k, reporting an error (without advancing) on
+// mismatch.
+func (p *parser) expect(k token.Kind) token.Token {
+	if p.is(k) {
+		return p.advance()
+	}
+	t := p.at()
+	p.errorf(t.Pos, "expected %s, found %s", k, desc(t))
+	return t
+}
+
+// skipNewlines drops newlines unconditionally — used in operand position after a
+// token that cannot end an expression (GRAMMAR.md §7c clause 1).
+func (p *parser) skipNewlines() {
+	for p.toks[p.pos].Kind == token.NEWLINE {
+		p.pos++
+	}
+}
+
+// nextAfterNewlines returns the first non-NEWLINE token at or after the cursor,
+// used to test §7c clause 2 continuation.
+func (p *parser) nextAfterNewlines() token.Token {
+	i := p.pos
+	for i < len(p.toks) && p.toks[i].Kind == token.NEWLINE {
+		i++
+	}
+	return p.toks[i]
+}
+
+func (p *parser) errorf(pos token.Pos, format string, args ...any) {
+	p.bag.Add(diag.Diagnostic{Pos: pos, Severity: diag.Error, Msg: fmt.Sprintf(format, args...)})
+}
+
+func desc(t token.Token) string {
+	if t.Lit != "" {
+		return fmt.Sprintf("%s %q", t.Kind, t.Lit)
+	}
+	return t.Kind.String()
+}
+
+// ---------------------------------------------------------------------------
+// Module and declarations (GRAMMAR.md §9.1)
+// ---------------------------------------------------------------------------
+
+func (p *parser) parseModule() *ast.Module {
+	start := p.at().Pos
+	m := &ast.Module{}
+	p.skipNewlines()
+	for p.is(token.IMPORT) {
+		m.Imports = append(m.Imports, p.parseImport())
+		p.endStmt()
+	}
+	for !p.is(token.EOF) {
+		before := p.pos
+		d := p.parseDecl()
+		if d != nil {
+			m.Decls = append(m.Decls, d)
+		}
+		p.endStmt()
+		if p.pos == before { // no progress: force-advance to avoid a loop
+			p.advance()
+		}
+	}
+	m.NewSpanInto(start, p.at().Pos)
+	return m
+}
+
+func (p *parser) parseImport() *ast.Import {
+	kw := p.expect(token.IMPORT)
+	path := p.expect(token.STRING)
+	imp := &ast.Import{Path: path.Lit}
+	if _, ok := p.accept(token.AS); ok {
+		alias := p.expect(token.IDENT)
+		imp.Alias = alias.Lit
+	}
+	imp.NewSpanInto(kw.Pos, p.prevEnd())
+	return imp
+}
+
+func (p *parser) parseDecl() ast.Decl {
+	start := p.at().Pos
+	pub := false
+	if _, ok := p.accept(token.PUB); ok {
+		pub = true
+	}
+	switch p.at().Kind {
+	case token.FN:
+		return p.parseFnDecl(pub, start)
+	case token.TYPE:
+		return p.parseTypeDecl(pub, start)
+	case token.INTERFACE:
+		return p.parseInterfaceDecl(pub, start)
+	case token.IMPL:
+		return p.parseImplDecl(pub, start)
+	default:
+		t := p.at()
+		if t.Kind.IsReserved() {
+			p.errorf(t.Pos, "%q is reserved for a future version of rei", t.Kind.String())
+		} else {
+			p.errorf(t.Pos, "expected a declaration (fn, type, interface, impl), found %s", desc(t))
+		}
+		p.syncDecl()
+		return nil
+	}
+}
+
+func (p *parser) parseFnDecl(pub bool, start token.Pos) *ast.FnDecl {
+	p.expect(token.FN)
+	name := p.expect(token.IDENT)
+	fn := &ast.FnDecl{Pub: pub, Name: name.Lit}
+	fn.Params = p.parseParamList()
+	p.expect(token.ARROW)
+	p.skipNewlines()
+	fn.Result = p.parseType()
+	fn.Where = p.parseOptWhere()
+	fn.Body = p.parseBlock()
+	fn.NewSpanInto(start, p.prevEnd())
+	return fn
+}
+
+// parseParamList parses `( name: T, … )`.
+func (p *parser) parseParamList() []*ast.Param {
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	defer p.popSuppress()
+	var params []*ast.Param
+	for !p.is(token.RPAREN) && !p.is(token.EOF) {
+		ps := p.at().Pos
+		name := p.expect(token.IDENT)
+		p.expect(token.COLON)
+		ty := p.parseType()
+		prm := &ast.Param{Name: name.Lit, Type: ty}
+		prm.NewSpanInto(ps, p.prevEnd())
+		params = append(params, prm)
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	return params
+}
+
+func (p *parser) parseOptWhere() []*ast.Bound {
+	if _, ok := p.accept(token.WHERE); !ok {
+		return nil
+	}
+	var bounds []*ast.Bound
+	for {
+		bs := p.at().Pos
+		v := p.expect(token.IDENT)
+		p.expect(token.COLON)
+		b := &ast.Bound{Var: v.Lit}
+		b.Constraints = append(b.Constraints, p.parseTypeName())
+		for {
+			if _, ok := p.accept(token.PLUS); !ok {
+				break
+			}
+			b.Constraints = append(b.Constraints, p.parseTypeName())
+		}
+		b.NewSpanInto(bs, p.prevEnd())
+		bounds = append(bounds, b)
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	return bounds
+}
+
+func (p *parser) parseTypeDecl(pub bool, start token.Pos) *ast.TypeDecl {
+	p.expect(token.TYPE)
+	name := p.expect(token.UIDENT)
+	td := &ast.TypeDecl{Pub: pub, Name: name.Lit}
+	td.Params = p.parseOptTypeParams()
+	td.Where = p.parseOptWhere()
+	p.expect(token.ASSIGN)
+	p.skipNewlines()
+	td.Body = p.parseTypeBody()
+	if _, ok := p.accept(token.DERIVE); ok {
+		p.expect(token.LPAREN)
+		p.pushSuppress(true)
+		for !p.is(token.RPAREN) && !p.is(token.EOF) {
+			td.Derives = append(td.Derives, p.expect(token.UIDENT).Lit)
+			if _, ok := p.accept(token.COMMA); !ok {
+				break
+			}
+		}
+		p.popSuppress()
+		p.expect(token.RPAREN)
+	}
+	td.NewSpanInto(start, p.prevEnd())
+	return td
+}
+
+func (p *parser) parseOptTypeParams() []string {
+	if _, ok := p.accept(token.LT); !ok {
+		return nil
+	}
+	var params []string
+	for {
+		params = append(params, p.expect(token.IDENT).Lit)
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.closeAngle()
+	return params
+}
+
+func (p *parser) parseTypeBody() ast.TypeBody {
+	start := p.at().Pos
+	switch {
+	case p.is(token.LBRACE):
+		return p.parseRecordBody(start)
+	case p.is(token.PIPE) || p.is(token.UIDENT) && p.looksLikeSum():
+		return p.parseSumBody(start)
+	default:
+		// A type alias: `type Name = Type`.
+		ty := p.parseType()
+		body := &ast.AliasBody{Type: ty}
+		s, e := ty.Span()
+		body.NewSpanInto(s, e)
+		return body
+	}
+}
+
+// looksLikeSum reports whether the upcoming UIDENT begins a variant list rather
+// than a bare alias to a named type. A variant is followed by `(` or `|` or the
+// end of the declaration; an alias `= Foo<...>` is followed by `<`, `.`, EOF, a
+// newline, or `derive`. We treat a leading UIDENT as a sum only when a `|`
+// appears before the statement ends or a `(` immediately follows.
+func (p *parser) looksLikeSum() bool {
+	// Scan ahead at the raw token level until a statement-ending token.
+	depth := 0
+	for i := p.pos; i < len(p.toks); i++ {
+		k := p.toks[i].Kind
+		switch k {
+		case token.LPAREN, token.LBRACK, token.LT:
+			depth++
+		case token.RPAREN, token.RBRACK, token.GT, token.SHR:
+			depth--
+		case token.PIPE:
+			if depth == 0 {
+				return true
+			}
+		case token.NEWLINE, token.SEMI, token.EOF, token.DERIVE, token.RBRACE:
+			if depth <= 0 {
+				return false
+			}
+		case token.DOT:
+			if depth == 0 {
+				return false // qualified alias like json.Value
+			}
+		}
+	}
+	return false
+}
+
+func (p *parser) parseSumBody(start token.Pos) *ast.SumBody {
+	body := &ast.SumBody{}
+	p.accept(token.PIPE) // optional leading |
+	for {
+		body.Variants = append(body.Variants, p.parseVariant())
+		// A `|` may continue across a newline.
+		if p.is(token.NEWLINE) && p.nextAfterNewlines().Kind == token.PIPE {
+			p.skipNewlines()
+		}
+		if _, ok := p.accept(token.PIPE); !ok {
+			break
+		}
+	}
+	body.NewSpanInto(start, p.prevEnd())
+	return body
+}
+
+func (p *parser) parseVariant() *ast.Variant {
+	start := p.at().Pos
+	name := p.expect(token.UIDENT)
+	v := &ast.Variant{Name: name.Lit}
+	if p.is(token.LPAREN) {
+		v.Fields = p.parseFieldList()
+	}
+	v.NewSpanInto(start, p.prevEnd())
+	return v
+}
+
+func (p *parser) parseRecordBody(start token.Pos) *ast.RecordBody {
+	body := &ast.RecordBody{}
+	p.expect(token.LBRACE)
+	p.pushSuppress(true)
+	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+		fs := p.at().Pos
+		name := p.expect(token.IDENT)
+		p.expect(token.COLON)
+		ty := p.parseType()
+		f := &ast.Field{Name: name.Lit, Type: ty}
+		f.NewSpanInto(fs, p.prevEnd())
+		body.Fields = append(body.Fields, f)
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.popSuppress()
+	p.expect(token.RBRACE)
+	body.NewSpanInto(start, p.prevEnd())
+	return body
+}
+
+// parseFieldList parses `( name: T, … )` for variant payloads.
+func (p *parser) parseFieldList() []*ast.Field {
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	defer p.popSuppress()
+	var fields []*ast.Field
+	for !p.is(token.RPAREN) && !p.is(token.EOF) {
+		fs := p.at().Pos
+		name := p.expect(token.IDENT)
+		p.expect(token.COLON)
+		ty := p.parseType()
+		f := &ast.Field{Name: name.Lit, Type: ty}
+		f.NewSpanInto(fs, p.prevEnd())
+		fields = append(fields, f)
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	return fields
+}
+
+func (p *parser) parseInterfaceDecl(pub bool, start token.Pos) *ast.InterfaceDecl {
+	p.expect(token.INTERFACE)
+	name := p.expect(token.UIDENT)
+	id := &ast.InterfaceDecl{Pub: pub, Name: name.Lit}
+	id.Params = p.parseOptTypeParams()
+	p.expect(token.LBRACE)
+	p.pushSuppress(false)
+	p.skipNewlines()
+	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+		id.Methods = append(id.Methods, p.parseMethodSig())
+		p.endStmt()
+	}
+	p.popSuppress()
+	p.expect(token.RBRACE)
+	id.NewSpanInto(start, p.prevEnd())
+	return id
+}
+
+func (p *parser) parseReceiver() ast.Receiver {
+	if _, ok := p.accept(token.AMP); ok {
+		if _, ok := p.accept(token.MUT); ok {
+			p.expect(token.SELF)
+			return ast.RecvRefMut
+		}
+		p.expect(token.SELF)
+		return ast.RecvRef
+	}
+	p.expect(token.SELF)
+	return ast.RecvValue
+}
+
+func (p *parser) parseMethodSig() *ast.MethodSig {
+	start := p.at().Pos
+	p.expect(token.FN)
+	name := p.expect(token.IDENT)
+	sig := &ast.MethodSig{Name: name.Lit}
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	sig.Recv = p.parseReceiver()
+	for {
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+		if p.is(token.RPAREN) {
+			break
+		}
+		ps := p.at().Pos
+		pname := p.expect(token.IDENT)
+		p.expect(token.COLON)
+		ty := p.parseType()
+		prm := &ast.Param{Name: pname.Lit, Type: ty}
+		prm.NewSpanInto(ps, p.prevEnd())
+		sig.Params = append(sig.Params, prm)
+	}
+	p.popSuppress()
+	p.expect(token.RPAREN)
+	p.expect(token.ARROW)
+	p.skipNewlines()
+	sig.Result = p.parseType()
+	sig.NewSpanInto(start, p.prevEnd())
+	return sig
+}
+
+func (p *parser) parseImplDecl(pub bool, start token.Pos) *ast.ImplDecl {
+	_ = pub // `pub impl` is accepted by the grammar but carries no meaning
+	p.expect(token.IMPL)
+	id := &ast.ImplDecl{}
+	first := p.parseTypeName()
+	if _, ok := p.accept(token.FOR); ok {
+		second := p.parseTypeName()
+		id.Iface = &first
+		id.Type = &second
+	} else {
+		id.Type = &first
+	}
+	p.expect(token.LBRACE)
+	p.pushSuppress(false)
+	p.skipNewlines()
+	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+		id.Methods = append(id.Methods, p.parseMethod())
+		p.endStmt()
+	}
+	p.popSuppress()
+	p.expect(token.RBRACE)
+	id.NewSpanInto(start, p.prevEnd())
+	return id
+}
+
+func (p *parser) parseMethod() *ast.Method {
+	start := p.at().Pos
+	pub := false
+	if _, ok := p.accept(token.PUB); ok {
+		pub = true
+	}
+	p.expect(token.FN)
+	name := p.expect(token.IDENT)
+	m := &ast.Method{Pub: pub, Name: name.Lit}
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	m.Recv = p.parseReceiver()
+	for {
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+		if p.is(token.RPAREN) {
+			break
+		}
+		ps := p.at().Pos
+		pname := p.expect(token.IDENT)
+		p.expect(token.COLON)
+		ty := p.parseType()
+		prm := &ast.Param{Name: pname.Lit, Type: ty}
+		prm.NewSpanInto(ps, p.prevEnd())
+		m.Params = append(m.Params, prm)
+	}
+	p.popSuppress()
+	p.expect(token.RPAREN)
+	p.expect(token.ARROW)
+	p.skipNewlines()
+	m.Result = p.parseType()
+	m.Where = p.parseOptWhere()
+	m.Body = p.parseBlock()
+	m.NewSpanInto(start, p.prevEnd())
+	return m
+}
+
+// ---------------------------------------------------------------------------
+// Types (GRAMMAR.md §9.2), including §7a closeAngle
+// ---------------------------------------------------------------------------
+
+func (p *parser) parseType() ast.Type {
+	start := p.at().Pos
+	switch p.at().Kind {
+	case token.AMP:
+		p.advance()
+		mut := false
+		if _, ok := p.accept(token.MUT); ok {
+			mut = true
+		}
+		elem := p.parseType()
+		t := &ast.RefType{Mut: mut, Elem: elem}
+		t.NewSpanInto(start, p.prevEnd())
+		return t
+	case token.FN:
+		return p.parseFnType(start)
+	case token.LPAREN:
+		return p.parseParenType(start)
+	case token.IDENT:
+		// A lowerIdent is either a type variable or a module qualifier `mod.Name`.
+		id := p.advance()
+		if p.is(token.DOT) {
+			p.advance()
+			name := p.expect(token.UIDENT)
+			return p.parseNamedTail(start, id.Lit, name.Lit)
+		}
+		t := &ast.VarType{Name: id.Lit}
+		t.NewSpanInto(start, id.End)
+		return t
+	case token.UIDENT:
+		name := p.advance()
+		return p.parseNamedTail(start, "", name.Lit)
+	default:
+		t := p.at()
+		p.errorf(t.Pos, "expected a type, found %s", desc(t))
+		bad := &ast.NamedType{Name: "?"}
+		bad.NewSpanInto(start, t.End)
+		return bad
+	}
+}
+
+func (p *parser) parseNamedTail(start token.Pos, module, name string) ast.Type {
+	nt := &ast.NamedType{Module: module, Name: name}
+	if _, ok := p.accept(token.LT); ok {
+		for {
+			nt.Args = append(nt.Args, p.parseType())
+			if _, ok := p.accept(token.COMMA); !ok {
+				break
+			}
+		}
+		p.closeAngle()
+	}
+	nt.NewSpanInto(start, p.prevEnd())
+	return nt
+}
+
+func (p *parser) parseFnType(start token.Pos) ast.Type {
+	p.expect(token.FN)
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	ft := &ast.FnType{}
+	for !p.is(token.RPAREN) && !p.is(token.EOF) {
+		ft.Params = append(ft.Params, p.parseType())
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.popSuppress()
+	p.expect(token.RPAREN)
+	p.expect(token.ARROW)
+	ft.Result = p.parseType()
+	ft.NewSpanInto(start, p.prevEnd())
+	return ft
+}
+
+// parseParenType handles `( T )` grouping and `( T1, T2, … )` tuples.
+func (p *parser) parseParenType(start token.Pos) ast.Type {
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	defer p.popSuppress()
+	first := p.parseType()
+	if _, ok := p.accept(token.COMMA); !ok {
+		p.expect(token.RPAREN)
+		return first // grouping
+	}
+	tt := &ast.TupleType{Elems: []ast.Type{first}}
+	for !p.is(token.RPAREN) && !p.is(token.EOF) {
+		tt.Elems = append(tt.Elems, p.parseType())
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	tt.NewSpanInto(start, p.prevEnd())
+	return tt
+}
+
+func (p *parser) parseTypeName() ast.TypeName {
+	start := p.at().Pos
+	module := ""
+	if p.is(token.IDENT) {
+		module = p.advance().Lit
+		p.expect(token.DOT)
+	}
+	name := p.expect(token.UIDENT)
+	tn := ast.TypeName{Module: module, Name: name.Lit}
+	tn.NewSpanInto(start, name.End)
+	return tn
+}
+
+// closeAngle consumes one closing `>`, splitting a glued `>>`/`>=`/`>>=` per
+// GRAMMAR.md §7a by re-emitting the remainder into the token stream.
+func (p *parser) closeAngle() {
+	t := p.at()
+	switch t.Kind {
+	case token.GT:
+		p.advance()
+	case token.SHR: // >> → consume one >, leave >
+		p.toks[p.pos] = splitAngle(t, token.GT)
+	case token.GE: // >= → consume >, leave =
+		p.toks[p.pos] = splitAngle(t, token.ASSIGN)
+	case token.SHREQ: // >>= → consume >, leave >=
+		p.toks[p.pos] = splitAngle(t, token.GE)
+	default:
+		p.errorf(t.Pos, "expected '>' to close type arguments, found %s", desc(t))
+	}
+}
+
+// splitAngle turns a glued closing token into its remainder after one `>` is
+// consumed, advancing the start position by one column.
+func splitAngle(t token.Token, rest token.Kind) token.Token {
+	np := t.Pos
+	np.Offset++
+	np.Col++
+	return token.Token{Kind: rest, Pos: np, End: t.End}
+}
+
+// ---------------------------------------------------------------------------
+// Statements and blocks (GRAMMAR.md §9.3)
+// ---------------------------------------------------------------------------
+
+func (p *parser) parseBlock() *ast.Block {
+	start := p.at().Pos
+	p.expect(token.LBRACE)
+	p.pushSuppress(false) // newlines are significant inside a block
+	defer p.popSuppress()
+	saveNL := p.newlineEndsExpr // statements continue per §7c regardless of any
+	p.newlineEndsExpr = false   // enclosing match-arm context
+	defer func() { p.newlineEndsExpr = saveNL }()
+	b := &ast.Block{}
+	p.skipNewlines()
+	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+		before := p.pos
+		s := p.parseStmt()
+		if s != nil {
+			b.Stmts = append(b.Stmts, s)
+		}
+		if p.is(token.RBRACE) {
+			break
+		}
+		if !p.endStmtIn() {
+			// No separator and not a close: recover to the next newline/} so we
+			// do not loop.
+			p.syncStmt()
+		}
+		if p.pos == before {
+			p.advance()
+		}
+	}
+	p.expect(token.RBRACE)
+	b.NewSpanInto(start, p.prevEnd())
+	return b
+}
+
+func (p *parser) parseStmt() ast.Stmt {
+	start := p.at().Pos
+	switch p.at().Kind {
+	case token.LET:
+		return p.parseLet(start)
+	case token.USE:
+		return p.parseUse(start)
+	default:
+		e := p.parseExpr()
+		// Assignment: an l-value followed by an assignment operator.
+		if op := p.at().Kind; isAssignOp(op) {
+			p.advance()
+			p.skipNewlines()
+			val := p.parseExpr()
+			as := &ast.AssignStmt{LValue: e, Op: op, Value: val}
+			as.NewSpanInto(start, p.prevEnd())
+			return as
+		}
+		es := &ast.ExprStmt{X: e}
+		s, en := e.Span()
+		es.NewSpanInto(s, en)
+		_ = en
+		_ = s
+		return es
+	}
+}
+
+func (p *parser) parseLet(start token.Pos) ast.Stmt {
+	p.expect(token.LET)
+	mut := false
+	if _, ok := p.accept(token.MUT); ok {
+		mut = true
+	}
+	pat := p.parsePattern()
+	ls := &ast.LetStmt{Mut: mut, Pat: pat}
+	if _, ok := p.accept(token.COLON); ok {
+		ls.Type = p.parseType()
+	}
+	p.expect(token.ASSIGN)
+	p.skipNewlines()
+	ls.Init = p.parseExpr()
+	ls.NewSpanInto(start, p.prevEnd())
+	return ls
+}
+
+func (p *parser) parseUse(start token.Pos) ast.Stmt {
+	p.expect(token.USE)
+	us := &ast.UseStmt{}
+	us.Pats = append(us.Pats, p.parsePattern())
+	for {
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+		us.Pats = append(us.Pats, p.parsePattern())
+	}
+	p.expect(token.LARROW)
+	p.skipNewlines()
+	us.Call = p.parseExpr()
+	us.NewSpanInto(start, p.prevEnd())
+	return us
+}
+
+// endStmt consumes a run of separators (NEWLINE/;) at top level or after a decl.
+func (p *parser) endStmt() {
+	for p.is(token.NEWLINE) || p.is(token.SEMI) {
+		p.advance()
+	}
+}
+
+// endStmtIn consumes at least one separator inside a block, reporting whether
+// one was present.
+func (p *parser) endStmtIn() bool {
+	if !p.is(token.NEWLINE) && !p.is(token.SEMI) {
+		return false
+	}
+	for p.is(token.NEWLINE) || p.is(token.SEMI) {
+		p.advance()
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Patterns (GRAMMAR.md §9.5)
+// ---------------------------------------------------------------------------
+
+func (p *parser) parsePattern() ast.Pattern {
+	left := p.parsePatternPrimary()
+	if !p.is(token.PIPE) {
+		return left
+	}
+	or := &ast.OrPat{Alts: []ast.Pattern{left}}
+	s, _ := left.Span()
+	for {
+		if _, ok := p.accept(token.PIPE); !ok {
+			break
+		}
+		or.Alts = append(or.Alts, p.parsePatternPrimary())
+	}
+	or.NewSpanInto(s, p.prevEnd())
+	return or
+}
+
+func (p *parser) parsePatternPrimary() ast.Pattern {
+	start := p.at().Pos
+	switch p.at().Kind {
+	case token.IDENT:
+		id := p.advance()
+		if id.Lit == "_" {
+			w := &ast.WildcardPat{}
+			w.NewSpanInto(start, id.End)
+			return w
+		}
+		// as-pattern: name @ pat
+		if _, ok := p.accept(token.AT); ok {
+			inner := p.parsePatternPrimary()
+			as := &ast.AsPat{Name: id.Lit, Pat: inner}
+			as.NewSpanInto(start, p.prevEnd())
+			return as
+		}
+		b := &ast.BindPat{Name: id.Lit}
+		b.NewSpanInto(start, id.End)
+		return b
+	case token.INT, token.FLOAT, token.STRING, token.BYTE, token.TRUE, token.FALSE:
+		return p.parseLitPattern(start)
+	case token.MINUS:
+		// negative numeric literal pattern
+		p.advance()
+		t := p.at()
+		if t.Kind == token.INT || t.Kind == token.FLOAT {
+			p.advance()
+			lp := &ast.LitPat{Kind: t.Kind, Lit: "-" + t.Lit}
+			lp.NewSpanInto(start, t.End)
+			return lp
+		}
+		p.errorf(t.Pos, "expected a numeric literal after '-' in a pattern")
+		bad := &ast.WildcardPat{}
+		bad.NewSpanInto(start, t.End)
+		return bad
+	case token.DOT, token.UIDENT:
+		return p.parseConPattern(start)
+	case token.LPAREN:
+		return p.parseTuplePattern(start)
+	case token.LBRACK:
+		return p.parseListPattern(start)
+	default:
+		t := p.at()
+		p.errorf(t.Pos, "expected a pattern, found %s", desc(t))
+		w := &ast.WildcardPat{}
+		w.NewSpanInto(start, t.End)
+		return w
+	}
+}
+
+func (p *parser) parseLitPattern(start token.Pos) ast.Pattern {
+	t := p.advance()
+	lp := &ast.LitPat{Kind: t.Kind, Lit: litText(t)}
+	lp.NewSpanInto(start, t.End)
+	return lp
+}
+
+func (p *parser) parseConPattern(start token.Pos) ast.Pattern {
+	con := p.parseConPath(start)
+	cp := &ast.ConPat{Con: con}
+	if p.is(token.LPAREN) {
+		p.expect(token.LPAREN)
+		p.pushSuppress(true)
+		for !p.is(token.RPAREN) && !p.is(token.EOF) {
+			cp.Args = append(cp.Args, p.parsePattern())
+			if _, ok := p.accept(token.COMMA); !ok {
+				break
+			}
+		}
+		p.popSuppress()
+		p.expect(token.RPAREN)
+	}
+	cp.NewSpanInto(start, p.prevEnd())
+	return cp
+}
+
+func (p *parser) parseConPath(start token.Pos) ast.ConPath {
+	cp := ast.ConPath{}
+	if _, ok := p.accept(token.DOT); ok {
+		cp.Leading = true
+		cp.Name = p.expect(token.UIDENT).Lit
+		cp.NewSpanInto(start, p.prevEnd())
+		return cp
+	}
+	first := p.expect(token.UIDENT)
+	if _, ok := p.accept(token.DOT); ok {
+		// Qualified: Type.Variant (Type may itself be module-qualified — but the
+		// grammar's TypeName allows `mod.Type`; here the common case is Type.C).
+		tn := ast.TypeName{Name: first.Lit}
+		tn.NewSpanInto(first.Pos, first.End)
+		cp.Type = &tn
+		cp.Name = p.expect(token.UIDENT).Lit
+	} else {
+		cp.Name = first.Lit // bare (prelude) constructor
+	}
+	cp.NewSpanInto(start, p.prevEnd())
+	return cp
+}
+
+func (p *parser) parseTuplePattern(start token.Pos) ast.Pattern {
+	p.expect(token.LPAREN)
+	p.pushSuppress(true)
+	defer p.popSuppress()
+	first := p.parsePattern()
+	if _, ok := p.accept(token.COMMA); !ok {
+		p.expect(token.RPAREN)
+		return first // grouping
+	}
+	tp := &ast.TuplePat{Elems: []ast.Pattern{first}}
+	for !p.is(token.RPAREN) && !p.is(token.EOF) {
+		tp.Elems = append(tp.Elems, p.parsePattern())
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	tp.NewSpanInto(start, p.prevEnd())
+	return tp
+}
+
+func (p *parser) parseListPattern(start token.Pos) ast.Pattern {
+	p.expect(token.LBRACK)
+	p.pushSuppress(true)
+	defer p.popSuppress()
+	lp := &ast.ListPat{}
+	for !p.is(token.RBRACK) && !p.is(token.EOF) {
+		if _, ok := p.accept(token.DOTDOT); ok {
+			lp.HasRest = true
+			if p.is(token.IDENT) {
+				lp.Rest = p.advance().Lit
+			}
+			break
+		}
+		lp.Elems = append(lp.Elems, p.parsePattern())
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.expect(token.RBRACK)
+	lp.NewSpanInto(start, p.prevEnd())
+	return lp
+}
+
+// ---------------------------------------------------------------------------
+// Recovery helpers
+// ---------------------------------------------------------------------------
+
+func (p *parser) syncDecl() {
+	for !p.is(token.EOF) {
+		switch p.at().Kind {
+		case token.PUB, token.FN, token.TYPE, token.INTERFACE, token.IMPL, token.IMPORT:
+			return
+		}
+		p.advance()
+	}
+}
+
+func (p *parser) syncStmt() {
+	for !p.is(token.EOF) && !p.is(token.RBRACE) {
+		if p.is(token.NEWLINE) || p.is(token.SEMI) {
+			return
+		}
+		p.advance()
+	}
+}
+
+// prevEnd returns the end position of the most recently consumed token.
+func (p *parser) prevEnd() token.Pos {
+	if p.pos == 0 {
+		return p.toks[0].Pos
+	}
+	return p.toks[p.pos-1].End
+}
+
+func isAssignOp(k token.Kind) bool {
+	switch k {
+	case token.ASSIGN, token.PLUSEQ, token.MINUSEQ, token.STAREQ, token.SLASHEQ,
+		token.PERCENTEQ, token.AMPEQ, token.PIPEEQ, token.CARETEQ, token.SHLEQ, token.SHREQ:
+		return true
+	}
+	return false
+}
+
+func litText(t token.Token) string {
+	if t.Kind == token.TRUE {
+		return "true"
+	}
+	if t.Kind == token.FALSE {
+		return "false"
+	}
+	return t.Lit
+}
