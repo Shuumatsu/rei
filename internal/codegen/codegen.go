@@ -28,11 +28,14 @@ type emitter struct {
 	b        strings.Builder
 	imports  map[string]bool
 	fns            map[string]*ast.FnDecl  // for resolving function references
-	variants       map[string]*ast.Variant // "ADT.Variant" -> variant (field names/order)
-	typeParamNames map[string][]string     // type name -> its parameter names
+	variants       map[string]*ast.Variant   // "ADT.Variant" -> variant (field names/order)
+	adtVariants    map[string][]*ast.Variant // ADT name -> variants in declaration order
+	typeParamNames map[string][]string       // type name -> its parameter names
 	implements     map[string][]string     // type name -> interfaces it implements
 	indent         int
-	tmp            int // counter for generated temporaries
+	tmp            int                 // counter for generated temporaries
+	scopes         []map[string]string // shadow-renaming scope stack (DYNAMICS.md §5)
+	shadowN        int
 
 	// Runtime usage tracking, to emit only the prelude the program needs.
 	usedOption  bool
@@ -56,6 +59,7 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 		imports:        map[string]bool{},
 		fns:            map[string]*ast.FnDecl{},
 		variants:       map[string]*ast.Variant{},
+		adtVariants:    map[string][]*ast.Variant{},
 		typeParamNames: map[string][]string{},
 		implements:     map[string][]string{},
 		usedTuples:     map[int]bool{},
@@ -73,6 +77,7 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 		case *ast.TypeDecl:
 			e.typeParamNames[d.Name] = d.Params
 			if sum, ok := d.Body.(*ast.SumBody); ok {
+				e.adtVariants[d.Name] = sum.Variants
 				for _, v := range sum.Variants {
 					e.variants[d.Name+"."+v.Name] = v
 				}
@@ -203,6 +208,11 @@ func (e *emitter) implDecl(id *ast.ImplDecl) {
 	clause := typeParamClause(e.typeParamNames[owner])
 	args := typeParamArgs(e.typeParamNames[owner])
 	for _, m := range id.Methods {
+		e.pushScope()
+		e.declare("self")
+		for _, p := range m.Params {
+			e.declare(p.Name)
+		}
 		e.lineDirective(m)
 		recv := "self " + recvGoType(m.Recv, owner+args)
 		sig := "func (" + recv + ") " + clause + exported(m.Name) + "(" + e.methodParams(m) + ")"
@@ -214,6 +224,7 @@ func (e *emitter) implDecl(id *ast.ImplDecl) {
 		e.blockAST(m.Body, m.Result)
 		e.indent--
 		e.w("}\n\n")
+		e.popScope()
 	}
 }
 
@@ -235,14 +246,17 @@ func (e *emitter) implDeclADT(id *ast.ImplDecl, owner string) {
 		}
 		e.w("func " + shared + clause + "(" + params + ")" + ret + " {\n")
 		e.indent++
+		e.pushScope()
+		e.declare("self")
+		for _, p := range m.Params {
+			e.declare(p.Name)
+		}
 		e.blockAST(m.Body, m.Result)
+		e.popScope()
 		e.indent--
 		e.w("}\n")
-		// Per-variant delegating methods.
-		for k, v := range e.variants {
-			if !strings.HasPrefix(k, owner+".") {
-				continue
-			}
+		// Per-variant delegating methods (sorted for deterministic output).
+		for _, v := range e.ownerVariants(owner) {
 			fwd := make([]string, len(m.Params))
 			for i, p := range m.Params {
 				fwd[i] = goSafe(p.Name)
@@ -273,6 +287,11 @@ func (e *emitter) methodParams(m *ast.Method) string {
 	return strings.Join(params, ", ")
 }
 
+// ownerVariants returns an ADT's variants in declaration order.
+func (e *emitter) ownerVariants(owner string) []*ast.Variant {
+	return e.adtVariants[owner]
+}
+
 func (e *emitter) isADTName(name string) bool {
 	for k := range e.variants {
 		if strings.HasPrefix(k, name+".") {
@@ -299,6 +318,8 @@ func recvGoType(r ast.Receiver, owner string) string {
 
 // blockAST emits a method/function body block using the declared (surface) result
 // type, since impl methods are not in info.FnScheme.
+// blockAST emits a method body (the caller owns the param+body scope), using the
+// declared surface result type since impl methods are not in info.FnScheme.
 func (e *emitter) blockAST(b *ast.Block, result ast.Type) {
 	last := len(b.Stmts) - 1
 	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
@@ -464,9 +485,11 @@ func (e *emitter) fn(fn *ast.FnDecl) {
 	sch := e.info.FnScheme[fn.Name]
 	result := sch.Type.(*types.Fn)
 
+	e.pushScope()
+	defer e.popScope()
 	params := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
-		params[i] = goSafe(p.Name) + " " + e.goType(result.Params[i])
+		params[i] = e.declare(p.Name) + " " + e.goType(result.Params[i])
 	}
 	ret := e.goType(result.Result)
 	if types.IsUnit(result.Result) {
@@ -478,7 +501,7 @@ func (e *emitter) fn(fn *ast.FnDecl) {
 	}
 	e.w(sig + " {\n")
 	e.indent++
-	e.block(fn.Body, result.Result)
+	e.blockStmts(fn.Body, result.Result) // body shares the parameter scope
 	e.indent--
 	e.w("}\n\n")
 }
@@ -486,10 +509,23 @@ func (e *emitter) fn(fn *ast.FnDecl) {
 // block emits a block by result-placement (DYNAMICS.md §4): every statement but
 // the trailing expression is a Go statement; the trailing expression becomes a
 // `return` (or a bare statement when the function returns Unit).
+// block emits a nested block, which is its own Go scope.
 func (e *emitter) block(b *ast.Block, expected types.Type) {
+	e.pushScope()
+	defer e.popScope()
+	e.blockStmts(b, expected)
+}
+
+// blockStmts emits a block's statements without opening a new scope — used for a
+// function/method body, which in Go shares the parameters' scope.
+func (e *emitter) blockStmts(b *ast.Block, expected types.Type) {
 	last := len(b.Stmts) - 1
 	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
 	for i, s := range b.Stmts {
+		if u, ok := s.(*ast.UseStmt); ok {
+			e.useStmt(u, expected)
+			return // the use (and its continuation) is the block's tail
+		}
 		if i == last && hasValue {
 			x := s.(*ast.ExprStmt).X
 			if types.IsUnit(expected) {
@@ -503,6 +539,26 @@ func (e *emitter) block(b *ast.Block, expected types.Type) {
 	}
 }
 
+// useStmt emits a `use`. The recognized Result/Option combinators become an
+// early return (DYNAMICS.md §5); any other callback uses the general desugaring
+// (a trailing closure), which is semantically identical (DYNAMICS.md §8.4).
+func (e *emitter) useStmt(u *ast.UseStmt, expected types.Type) {
+	info := e.info.Uses[u]
+	if info == nil {
+		e.line("// use: unresolved")
+		return
+	}
+	if info.Module != "" {
+		e.useEarlyReturn(info, expected)
+		return
+	}
+	if types.IsUnit(expected) {
+		e.line(e.expr(info.Call))
+	} else {
+		e.line("return " + e.expr(info.Call))
+	}
+}
+
 // stmt emits one statement; rest is the statements that follow it in the block,
 // used to detect (and discard) unused `let` bindings, which Go rejects.
 func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) {
@@ -510,9 +566,11 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) {
 	case *ast.LetStmt:
 		switch p := s.Pat.(type) {
 		case *ast.BindPat:
-			e.line(goSafe(p.Name) + " := " + e.expr(s.Init))
+			rhs := e.expr(s.Init) // evaluate before declaring, so a shadowing
+			goName := e.declare(p.Name) // RHS reference resolves to the old binding
+			e.line(goName + " := " + rhs)
 			if !mentionsAny(p.Name, rest) {
-				e.line("_ = " + goSafe(p.Name)) // rei allows unused bindings; Go does not
+				e.line("_ = " + goName) // rei allows unused bindings; Go does not
 			}
 		case *ast.WildcardPat:
 			e.line("_ = " + e.expr(s.Init))
@@ -710,7 +768,7 @@ func (e *emitter) recordLit(x *ast.RecordLit) string {
 		if fi.Value != nil {
 			sb.WriteString(e.expr(fi.Value))
 		} else {
-			sb.WriteString(goSafe(fi.Name)) // field-punning shorthand
+			sb.WriteString(e.resolve(fi.Name)) // field-punning shorthand
 		}
 	}
 	sb.WriteByte('}')
@@ -725,7 +783,7 @@ func (e *emitter) recordUpd(x *ast.RecordUpd) string {
 	for _, fi := range x.Fields {
 		val := e.expr(fi.Value)
 		if fi.Value == nil {
-			val = goSafe(fi.Name)
+			val = e.resolve(fi.Name)
 		}
 		fmt.Fprintf(&sb, "__u.%s = %s; ", exported(fi.Name), val)
 	}
@@ -748,6 +806,11 @@ func (e *emitter) typeArgsOf(x ast.Expr) string {
 }
 
 func (e *emitter) ident(name string) string {
+	for i := len(e.scopes) - 1; i >= 0; i-- {
+		if g, ok := e.scopes[i][name]; ok {
+			return g // a local binding shadows a function of the same name
+		}
+	}
 	if _, ok := e.fns[name]; ok {
 		return goFuncName(e.fns[name])
 	}

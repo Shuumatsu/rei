@@ -2,10 +2,12 @@ package codegen
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
 	"rei/internal/ast"
+	"rei/internal/sema"
 	"rei/internal/types"
 )
 
@@ -19,9 +21,11 @@ func (e *emitter) closure(x *ast.Closure) string {
 	if !ok {
 		return "/* untyped closure */"
 	}
+	e.pushScope()
+	defer e.popScope()
 	params := make([]string, len(x.Params))
 	for i, cp := range x.Params {
-		params[i] = closureParamName(cp.Pat) + " " + e.goType(ft.Params[i])
+		params[i] = e.closureParam(cp.Pat) + " " + e.goType(ft.Params[i])
 	}
 	ret := ""
 	if !types.IsUnit(ft.Result) {
@@ -39,10 +43,10 @@ func (e *emitter) closure(x *ast.Closure) string {
 	return "func(" + strings.Join(params, ", ") + ")" + ret + " {\n" + inner + "}"
 }
 
-func closureParamName(p ast.Pattern) string {
+func (e *emitter) closureParam(p ast.Pattern) string {
 	switch p := p.(type) {
 	case *ast.BindPat:
-		return goSafe(p.Name)
+		return e.declare(p.Name)
 	default:
 		return "_"
 	}
@@ -96,8 +100,9 @@ func (e *emitter) bindTuplePat(p *ast.TuplePat, path string) {
 		field := path + ".F" + strconv.Itoa(i)
 		switch sp := sub.(type) {
 		case *ast.BindPat:
-			e.line(goSafe(sp.Name) + " := " + field)
-			e.line("_ = " + goSafe(sp.Name))
+			g := e.declare(sp.Name)
+			e.line(g + " := " + field)
+			e.line("_ = " + g)
 		case *ast.WildcardPat:
 			// nothing to bind
 		case *ast.TuplePat:
@@ -106,6 +111,51 @@ func (e *emitter) bindTuplePat(p *ast.TuplePat, path string) {
 			e.line("// let: unsupported tuple sub-pattern (codegen)")
 		}
 	}
+}
+
+// useEarlyReturn emits the specialized early-return form of a recognized `use`
+// (DYNAMICS.md §5). The propagated error/None re-wraps at the enclosing result
+// type; the continuation is emitted inline.
+func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) {
+	argT, _ := types.Force(e.info.Types[info.ArgExpr]).(*types.Con)
+	resT, _ := types.Force(expected).(*types.Con)
+	tmp := e.freshTmp()
+	e.line(tmp + " := " + e.expr(info.ArgExpr))
+
+	bind := func(goExpr string) {
+		if len(info.Pats) == 1 {
+			if bp, ok := info.Pats[0].(*ast.BindPat); ok {
+				g := e.declare(bp.Name)
+				e.line(g + " := " + goExpr)
+				e.line("_ = " + g)
+				return
+			}
+		}
+		e.line("_ = " + goExpr)
+	}
+
+	switch info.Module + "." + info.Fn {
+	case "result.try":
+		aA, aE := e.goType(argT.Args[0]), e.goType(argT.Args[1])
+		rB, rE := e.goType(resT.Args[0]), e.goType(resT.Args[1])
+		errv := e.freshTmp()
+		e.line("if " + errv + ", __is := " + tmp + ".(ResultErr[" + aA + ", " + aE + "]); __is {")
+		e.indent++
+		e.line("return ResultErr[" + rB + ", " + rE + "]{" + errv + ".Error}")
+		e.indent--
+		e.line("}")
+		bind(tmp + ".(ResultOk[" + aA + ", " + aE + "]).Value")
+	case "option.then":
+		aA := e.goType(argT.Args[0])
+		rB := e.goType(resT.Args[0])
+		e.line("if _, __is := " + tmp + ".(OptionNone[" + aA + "]); __is {")
+		e.indent++
+		e.line("return OptionNone[" + rB + "]{}")
+		e.indent--
+		e.line("}")
+		bind(tmp + ".(OptionSome[" + aA + "]).Value")
+	}
+	e.block(info.Rest, expected) // the continuation, inline
 }
 
 func isPreludeModuleName(name string) bool {
@@ -135,10 +185,21 @@ func (e *emitter) runtime() string {
 	if e.usedResult {
 		b.WriteString(resultRuntime)
 	}
+	// Emit in a deterministic order so output is reproducible.
+	arities := make([]int, 0, len(e.usedTuples))
 	for n := range e.usedTuples {
+		arities = append(arities, n)
+	}
+	sort.Ints(arities)
+	for _, n := range arities {
 		b.WriteString(e.tupleRuntime(n))
 	}
+	fns := make([]string, 0, len(e.usedModuleF))
 	for k := range e.usedModuleF {
+		fns = append(fns, k)
+	}
+	sort.Strings(fns)
+	for _, k := range fns {
 		if impl, ok := combinatorRuntime[k]; ok {
 			b.WriteString(impl)
 		}

@@ -1,0 +1,62 @@
+# `use` with the recognized result.try compiles to early-return Go and runs.
+exec rei build use_result.rei
+stdout '__is :='
+stdout 'return ResultErr'
+! stderr .
+
+exec rei run use_result.rei
+stdout '^-88$'
+! stderr .
+
+exec rei run use_option.rei
+stdout '^33$'
+! stderr .
+
+# Shadowing renames within a scope.
+exec rei build shadow.rei
+stdout 'x__1'
+exec rei run shadow.rei
+stdout '^112$'
+
+-- use_result.rei --
+fn safe_div(a: Int, b: Int) -> Result<Int, String> {
+  if b == 0 { Err("div by zero") } else { Ok(a / b) }
+}
+fn compute(a: Int, b: Int, c: Int) -> Result<Int, String> {
+  use x <- result.try(safe_div(a, b))
+  use y <- result.try(safe_div(x, c))
+  Ok(y + 1)
+}
+fn main() -> Unit {
+  let r = match compute(100, 5, 2) { Ok(v) -> v, Err(_) -> -1 }
+  let bad = match compute(100, 0, 2) { Ok(v) -> v, Err(_) -> -99 }
+  print_int(r + bad)
+}
+
+-- use_option.rei --
+fn half(n: Int) -> Option<Int> {
+  if n % 2 == 0 { Some(n / 2) } else { None }
+}
+fn chain(n: Int) -> Option<Int> {
+  use a <- option.then(half(n))
+  use b <- option.then(half(a))
+  Some(b + 1)
+}
+fn with_cb(x: Int, k: fn(Int) -> Int) -> Int { k(x + 10) }
+fn general(n: Int) -> Int {
+  use v <- with_cb(n)
+  v * 2
+}
+fn main() -> Unit {
+  let r = match chain(8) { Some(v) -> v, None -> -1 }
+  print_int(r + general(5))
+}
+
+-- shadow.rei --
+fn f(x: Int) -> Int {
+  let x = x + 1
+  let x = x * 2
+  let x = x + 100
+  x
+}
+fn main() -> Unit { print_int(f(5)) }

@@ -30,6 +30,20 @@ type Info struct {
 	// Pipes maps each `x |> f(…)` to its desugared application `f(x, …)`, so
 	// codegen emits the call directly (DYNAMICS.md §1).
 	Pipes map[*ast.Pipe]ast.Expr
+	// Uses maps each `use p̄ <- f(ā)` to its desugared call `f(ā, |p̄| { rest })`
+	// (GRAMMAR.md §10), which codegen emits either directly or — for a recognized
+	// Result/Option combinator — as an early return (DYNAMICS.md §5).
+	Uses map[*ast.UseStmt]*UseInfo
+}
+
+// UseInfo is the elaboration of a `use` statement.
+type UseInfo struct {
+	Call    ast.Expr   // the desugared call f(ā, |p̄| { rest })
+	Module  string     // recognized combinator module ("result"/"option"), or ""
+	Fn      string     // recognized combinator name ("try"/"then"), or ""
+	Pats    []ast.Pattern
+	Rest    *ast.Block // the continuation block
+	ArgExpr ast.Expr   // the first call argument (the scrutinee), for early-return
 }
 
 // ConRef is the resolved owner/variant of a constructor occurrence.
@@ -56,6 +70,7 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 			Records:  map[string]bool{},
 			Cons:     map[ast.Node]*ConRef{},
 			Pipes:    map[*ast.Pipe]ast.Expr{},
+			Uses:     map[*ast.UseStmt]*UseInfo{},
 		},
 	}
 	c.registerPrelude() // built-in Option/Result before user declarations
@@ -926,6 +941,11 @@ func (c *checker) checkBlock(b *ast.Block, expected types.Type) {
 	last := len(b.Stmts) - 1
 	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
 	for i, s := range b.Stmts {
+		if u, ok := s.(*ast.UseStmt); ok {
+			c.checkUseTail(u, b.Stmts[i+1:], expected) // the use + its continuation is the block's value
+			c.record(b, expected)
+			return
+		}
 		if i == last && hasValue {
 			c.checkExpr(s.(*ast.ExprStmt).X, expected)
 		} else {
@@ -948,6 +968,10 @@ func (c *checker) synthBlock(b *ast.Block) types.Type {
 	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
 	var result types.Type = types.Unit
 	for i, s := range b.Stmts {
+		if u, ok := s.(*ast.UseStmt); ok {
+			result = c.synthUseTail(u, b.Stmts[i+1:])
+			return c.record(b, result)
+		}
 		if i == last && hasValue {
 			result = c.synthExpr(s.(*ast.ExprStmt).X)
 		} else {

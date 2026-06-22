@@ -18,22 +18,22 @@ type ResultErr[A any, E any] struct{ Error E }
 func (ResultOk[A, E]) isResult()  {}
 func (ResultErr[A, E]) isResult() {}
 
-func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
-	out := make([]B, len(xs))
-	for i, x := range xs {
-		out[i] = f(x)
-	}
-	return out
-}
-
-func reilib_list_len[A any](xs []A) int { return len(xs) }
-
 func reilib_list_filter[A any](xs []A, f func(A) bool) []A {
 	var out []A
 	for _, x := range xs {
 		if f(x) {
 			out = append(out, x)
 		}
+	}
+	return out
+}
+
+func reilib_list_len[A any](xs []A) int { return len(xs) }
+
+func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
+	out := make([]B, len(xs))
+	for i, x := range xs {
+		out[i] = f(x)
 	}
 	return out
 }

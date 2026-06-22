@@ -114,7 +114,7 @@ func (e *emitter) emitTypeSwitch(x *ast.MatchExpr, con *types.Con, rt types.Type
 			hasDefault = true
 			e.line("default:")
 			e.indent++
-			e.line(goSafe(p.Name) + " := " + tmp)
+			e.line(e.declare(p.Name) + " := " + tmp)
 			e.armBody(arm, rt)
 			e.indent--
 		default:
@@ -144,7 +144,7 @@ func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) {
 		field := exported(v.Fields[i].Name)
 		switch sp := sub.(type) {
 		case *ast.BindPat:
-			e.line(goSafe(sp.Name) + " := " + tmp + "." + field)
+			e.line(e.declare(sp.Name) + " := " + tmp + "." + field)
 		case *ast.WildcardPat:
 			// nothing to bind
 		default:
@@ -174,7 +174,7 @@ func (e *emitter) emitValueSwitch(x *ast.MatchExpr, rt types.Type) {
 			hasDefault = true
 			e.line("default:")
 			e.indent++
-			e.line(goSafe(p.Name) + " := " + tmp)
+			e.line(e.declare(p.Name) + " := " + tmp)
 			e.armBody(arm, rt)
 			e.indent--
 		default:
@@ -278,7 +278,7 @@ func (e *emitter) emitIfLet(x *ast.IfExpr, rt types.Type) {
 		e.line("}")
 	case *ast.BindPat:
 		// A plain binder always matches; the else branch is unreachable.
-		e.line(goSafe(p.Name) + " := " + scrut)
+		e.line(e.declare(p.Name) + " := " + scrut)
 		e.block(x.Then, rt)
 	default:
 		// Value (literal) pattern: compare directly.
