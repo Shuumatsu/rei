@@ -27,6 +27,13 @@ func (c *checker) loadImports(m *ast.Module) {
 				name = name[i+1:]
 			}
 		}
+		// A rei-module import (resolved by the project builder) surfaces that
+		// module's exported schemes; everything else is a Go FFI package.
+		if iface, ok := c.reiDeps[path]; ok {
+			c.reiModules[name] = iface
+			c.info.ReiModules[name] = iface
+			continue
+		}
 		pkg, err := ffi.Load(path)
 		if err != nil {
 			c.bag.Errorf(posOf(imp), "cannot import %q: %v", path, err)

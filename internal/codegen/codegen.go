@@ -40,6 +40,7 @@ type emitter struct {
 	// Runtime usage tracking, to emit only the prelude the program needs.
 	usedOption  bool
 	usedResult  bool
+	usedShow    bool // the program uses debug.print/printf, so emit reiShow
 	usedTuples  map[int]bool
 	usedModuleF map[string]bool // "option.then", "list.map", …
 }
@@ -53,6 +54,13 @@ func (e *emitter) freshTmp() string {
 // is formatted; on a formatting failure the unformatted source is returned with
 // the error so the caller can show what was generated.
 func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
+	return EmitPackage(file, m, info, packageName(m))
+}
+
+// EmitPackage is Emit with an explicit Go package name. The project builder uses
+// it so each rei module emits its own Go package (named after the module) while
+// the entry module stays `package main`.
+func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (string, error) {
 	e := &emitter{
 		info:           info,
 		file:           file,
@@ -107,7 +115,7 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 	runtime := e.runtime() // computes usage; must run before assembling
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "package %s\n\n", packageName(m))
+	fmt.Fprintf(&out, "package %s\n\n", pkgName)
 	if len(e.imports) > 0 {
 		out.WriteString("import (\n")
 		for imp := range e.imports {
@@ -369,8 +377,19 @@ func (e *emitter) deriveMethods(td *ast.TypeDecl) {
 // explicit wrapping here.
 func (e *emitter) methodCall(x *ast.MethodCall) string {
 	if id, ok := x.Recv.(*ast.Ident); ok {
+		if id.Name == "debug" {
+			return e.debugCall(x)
+		}
 		if isPreludeModuleName(id.Name) {
 			return e.moduleCall(id.Name, x)
+		}
+		if mod := e.info.ReiModules[id.Name]; mod != nil {
+			e.imports[mod.GoImportPath] = true
+			args := make([]string, len(x.Args))
+			for i, a := range x.Args {
+				args[i] = e.expr(a)
+			}
+			return mod.GoPkgName + "." + exported(x.Name) + "(" + strings.Join(args, ", ") + ")"
 		}
 		if pkg := e.info.FFI[id.Name]; pkg != nil {
 			return e.ffiCall(pkg, x)

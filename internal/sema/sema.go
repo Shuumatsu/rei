@@ -38,6 +38,10 @@ type Info struct {
 	// FFI maps an imported module name to its loaded Go package (DYNAMICS.md §6),
 	// so codegen can emit the real call with boundary marshaling.
 	FFI map[string]*ffi.Package
+	// ReiModules maps an imported rei-module local name to its interface (the Go
+	// binding plus exported schemes), so cross-module `mod.fn(…)` calls resolve and
+	// codegen can emit the qualified Go call and its import.
+	ReiModules map[string]*ModuleIface
 }
 
 // UseInfo is the elaboration of a `use` statement.
@@ -56,10 +60,30 @@ type ConRef struct {
 	Variant string
 }
 
-// Check builds Σ and checks the module, returning decorations and diagnostics.
+// Check builds Σ and checks a standalone module, returning decorations and
+// diagnostics. It is CheckModule with no rei-module dependencies.
 func Check(m *ast.Module) (*Info, *diag.Bag) {
+	info, _, bag := CheckModule(m, nil)
+	return info, bag
+}
+
+// CheckModule checks m as one module of a project. reiDeps maps each rei-module
+// import path (as written, unquoted) to that module's already-computed interface,
+// so cross-module `mod.fn(…)` calls resolve; pass nil for a standalone module. It
+// returns the decorations codegen consumes, the module's own exported interface,
+// and diagnostics.
+func CheckModule(m *ast.Module, reiDeps map[string]*ModuleIface) (*Info, *ModuleIface, *diag.Bag) {
 	bag := &diag.Bag{}
-	c := &checker{
+	c := newChecker(bag, reiDeps)
+	c.registerPrelude() // built-in Option/Result before user declarations
+	c.loadImports(m)    // surface Go packages and rei modules (DYNAMICS.md §6)
+	c.collect(m)        // pass 1
+	c.check(m)          // pass 2
+	return c.info, c.exportedIface(m), bag
+}
+
+func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
+	return &checker{
 		bag:        bag,
 		sigma:      map[string]*types.Scheme{},
 		records:    map[string]*recordDef{},
@@ -69,21 +93,19 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 		implements: map[string]map[string]bool{},
 		derives:    map[string]map[string]bool{},
 		imports:    map[string]*ffi.Package{},
+		reiDeps:    reiDeps,
+		reiModules: map[string]*ModuleIface{},
 		info: &Info{
-			Types:    map[ast.Expr]types.Type{},
-			FnScheme: map[string]*types.Scheme{},
-			Records:  map[string]bool{},
-			Cons:     map[ast.Node]*ConRef{},
-			Pipes:    map[*ast.Pipe]ast.Expr{},
-			Uses:     map[*ast.UseStmt]*UseInfo{},
-			FFI:      map[string]*ffi.Package{},
+			Types:      map[ast.Expr]types.Type{},
+			FnScheme:   map[string]*types.Scheme{},
+			Records:    map[string]bool{},
+			Cons:       map[ast.Node]*ConRef{},
+			Pipes:      map[*ast.Pipe]ast.Expr{},
+			Uses:       map[*ast.UseStmt]*UseInfo{},
+			FFI:        map[string]*ffi.Package{},
+			ReiModules: map[string]*ModuleIface{},
 		},
 	}
-	c.registerPrelude() // built-in Option/Result before user declarations
-	c.loadImports(m)    // surface Go packages (DYNAMICS.md §6)
-	c.collect(m)        // pass 1
-	c.check(m)          // pass 2
-	return c.info, bag
 }
 
 type binding struct {
@@ -101,6 +123,8 @@ type checker struct {
 	implements map[string]map[string]bool        // type -> interface it implements
 	derives    map[string]map[string]bool        // type -> derived capability
 	imports    map[string]*ffi.Package           // imported module name -> Go package
+	reiDeps    map[string]*ModuleIface           // import path -> dependency interface (project build)
+	reiModules map[string]*ModuleIface           // local import name -> rei module interface
 	info       *Info
 	metaID     int
 	scopes     []map[string]binding

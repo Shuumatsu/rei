@@ -95,6 +95,14 @@ func checkCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
+			if driver.IsDir(path) {
+				pr := driver.BuildProject(path)
+				fmt.Fprint(os.Stderr, driver.RenderProjectDiagnostics(pr))
+				if driver.ProjectHasErrors(pr) {
+					return cli.Exit("", 1)
+				}
+				return nil
+			}
 			res := driver.Check(path)
 			fmt.Fprint(os.Stderr, driver.RenderDiagnostics(res))
 			if res.Bag.HasErrors() {
@@ -114,6 +122,17 @@ func buildCommand() *cli.Command {
 			path, err := oneFileArg(cmd, "build")
 			if err != nil {
 				return err
+			}
+			if driver.IsDir(path) {
+				pr := driver.BuildProject(path)
+				fmt.Fprint(os.Stderr, driver.RenderProjectDiagnostics(pr))
+				if driver.ProjectHasErrors(pr) {
+					return cli.Exit("", 1)
+				}
+				for _, m := range pr.Modules {
+					fmt.Printf("// === %s ===\n%s", m.GoPath, m.Go)
+				}
+				return nil
 			}
 			res := driver.Build(path)
 			fmt.Fprint(os.Stderr, driver.RenderDiagnostics(res))
@@ -135,6 +154,17 @@ func runCommand() *cli.Command {
 			path, err := oneFileArg(cmd, "run")
 			if err != nil {
 				return err
+			}
+			if driver.IsDir(path) {
+				code, pr, runErr := driver.RunProject(path)
+				fmt.Fprint(os.Stderr, driver.RenderProjectDiagnostics(pr))
+				if runErr != nil {
+					return cli.Exit(runErr.Error(), 1)
+				}
+				if code != 0 {
+					return cli.Exit("", code)
+				}
+				return nil
 			}
 			code, res, runErr := driver.Run(path)
 			fmt.Fprint(os.Stderr, driver.RenderDiagnostics(res))

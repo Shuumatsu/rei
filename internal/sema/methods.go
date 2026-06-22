@@ -227,6 +227,9 @@ func (c *checker) synthMethodCall(e *ast.MethodCall) types.Type {
 			if isModule(id.Name) {
 				return c.synthModuleCall(id.Name, e)
 			}
+			if iface := c.reiModules[id.Name]; iface != nil {
+				return c.synthReiModuleCall(iface, e)
+			}
 			if pkg := c.imports[id.Name]; pkg != nil {
 				return c.synthFFICall(pkg, e)
 			}

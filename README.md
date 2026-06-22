@@ -109,9 +109,11 @@ fn main() -> Unit {
 }
 ```
 
-See [`examples/`](examples/) for runnable programs — every file there builds and
-runs (`rei run examples/shape.rei`, `rei run examples/tree.rei`). The full
-language is documented in [`docs/spec/`](docs/spec/); highlights:
+See [`examples/`](examples/) for runnable programs — every single-file program
+there builds and runs (`rei run examples/shape.rei`, `rei run examples/tree.rei`),
+and [`examples/modules/`](examples/modules/) is a multi-module project run by
+directory (`rei run examples/modules`). The full language is documented in
+[`docs/spec/`](docs/spec/); highlights:
 
 - **Records and ADTs** with pattern matching and **exhaustiveness checking**.
 - **Generics** with declared `where` bounds (`Comparable`, `Ord`, `Eq`, `Hash`,
@@ -120,6 +122,9 @@ language is documented in [`docs/spec/`](docs/spec/); highlights:
 - `&` / `&mut` references with mutability checking.
 - `|>` pipelines, `if let`, and `use` (with idiomatic early-return for
   `result.try` / `option.then`).
+- **Modules**: a directory is a project and each `.rei` file is a module
+  compiling to its own Go package; `import "mod"` of a sibling surfaces its
+  `pub` functions for cross-module calls.
 - **Go interop**: `import "pkg"` surfaces a package's exported functions;
   `(T, error)` results marshal to `Result<T, Error>`.
 
@@ -163,7 +168,7 @@ internal/
   ffi/                Go package introspection via go/packages + go/types
   driver/             orchestrates parse → check → codegen → run
 docs/spec/            the normative language specification (source of truth)
-examples/             sample .rei programs
+examples/             sample .rei programs (+ modules/, a multi-module project)
 ```
 
 The compile pipeline is a left-to-right dependency chain:

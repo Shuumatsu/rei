@@ -1,0 +1,72 @@
+# Module system (M-A): each .rei file in a project directory is a module that
+# compiles to its own Go package; the module defining `main` becomes package
+# main, and a rei `import "mod"` of a sibling surfaces its `pub` functions.
+
+# build emits one Go package per module, with cross-module calls qualified and
+# imported.
+exec rei build proj
+stdout 'package mathx'
+stdout 'func Double\(n int\) int'
+stdout '"reimain/mathx"'
+stdout 'mathx\.Double\(21\)'
+! stderr .
+
+# run executes the entry module against the compiled sibling package.
+exec rei run proj
+stdout '^42$'
+stdout '^41$'
+! stderr .
+
+# A private (non-pub) function is not visible across modules.
+! exec rei run vis
+stderr 'has no exported function "secret"'
+
+# Cross-module calls are type-checked against the imported signature.
+! exec rei run badtype
+stderr 'expected Int, found String'
+
+# Import cycles are reported.
+! exec rei check cycle
+stderr 'import cycle'
+
+-- proj/mathx.rei --
+pub fn double(n: Int) -> Int {
+  n * 2
+}
+
+pub fn inc(n: Int) -> Int {
+  n + 1
+}
+-- proj/main.rei --
+import "mathx"
+
+fn main() -> Unit {
+  print_int(mathx.double(21))
+  print_int(mathx.inc(mathx.double(20)))
+}
+-- vis/lib.rei --
+fn secret(n: Int) -> Int { n }
+
+pub fn ok(n: Int) -> Int { secret(n) }
+-- vis/main.rei --
+import "lib"
+
+fn main() -> Unit {
+  print_int(lib.secret(1))
+}
+-- badtype/mathx.rei --
+pub fn double(n: Int) -> Int { n * 2 }
+-- badtype/main.rei --
+import "mathx"
+
+fn main() -> Unit {
+  print_int(mathx.double("hi"))
+}
+-- cycle/a.rei --
+import "b"
+
+pub fn fa(n: Int) -> Int { b.fb(n) }
+-- cycle/b.rei --
+import "a"
+
+pub fn fb(n: Int) -> Int { a.fa(n) }
