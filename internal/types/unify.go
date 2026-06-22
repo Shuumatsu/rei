@@ -1,0 +1,133 @@
+package types
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Force follows a chain of bound unification variables to the representative
+// type (the algorithmic realization of STATICS.md §12).
+func Force(t Type) Type {
+	for {
+		m, ok := t.(*Meta)
+		if !ok || m.bound == nil {
+			return t
+		}
+		t = m.bound
+	}
+}
+
+// Fresh creates a new unbound unification variable with the given id.
+func Fresh(id int) *Meta { return &Meta{ID: id} }
+
+// Unify makes a and b equal, filling in unification variables. Equality is
+// structural identity (STATICS.md §6, C-Refl); the algorithm is first-order with
+// an occurs check (STATICS.md §12). It returns a descriptive error on mismatch.
+func Unify(a, b Type) error {
+	a, b = Force(a), Force(b)
+	if a == b {
+		return nil
+	}
+	if am, ok := a.(*Meta); ok {
+		return bindMeta(am, b)
+	}
+	if bm, ok := b.(*Meta); ok {
+		return bindMeta(bm, a)
+	}
+
+	switch a := a.(type) {
+	case *Con:
+		b, ok := b.(*Con)
+		if !ok || a.Name != b.Name || len(a.Args) != len(b.Args) {
+			return mismatch(a, b)
+		}
+		for i := range a.Args {
+			if err := Unify(a.Args[i], b.Args[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *Fn:
+		b, ok := b.(*Fn)
+		if !ok || len(a.Params) != len(b.Params) {
+			return mismatch(a, b)
+		}
+		for i := range a.Params {
+			if err := Unify(a.Params[i], b.Params[i]); err != nil {
+				return err
+			}
+		}
+		return Unify(a.Result, b.Result)
+	case *Ref:
+		b, ok := b.(*Ref)
+		if !ok || a.Mut != b.Mut {
+			return mismatch(a, b)
+		}
+		return Unify(a.Elem, b.Elem)
+	case *Tuple:
+		b, ok := b.(*Tuple)
+		if !ok || len(a.Elems) != len(b.Elems) {
+			return mismatch(a, b)
+		}
+		for i := range a.Elems {
+			if err := Unify(a.Elems[i], b.Elems[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *Var:
+		// Rigid variables unify only with the identical variable.
+		if a != b {
+			return mismatch(a, b)
+		}
+		return nil
+	default:
+		return mismatch(a, b)
+	}
+}
+
+func bindMeta(m *Meta, t Type) error {
+	if occurs(m, t) {
+		return fmt.Errorf("infinite type: %s occurs in %s", m, t)
+	}
+	m.bound = t
+	return nil
+}
+
+// occurs reports whether m appears within t (the occurs check).
+func occurs(m *Meta, t Type) bool {
+	t = Force(t)
+	switch t := t.(type) {
+	case *Meta:
+		return t == m
+	case *Con:
+		for _, a := range t.Args {
+			if occurs(m, a) {
+				return true
+			}
+		}
+	case *Fn:
+		for _, p := range t.Params {
+			if occurs(m, p) {
+				return true
+			}
+		}
+		return occurs(m, t.Result)
+	case *Ref:
+		return occurs(m, t.Elem)
+	case *Tuple:
+		for _, e := range t.Elems {
+			if occurs(m, e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mismatch(a, b Type) error {
+	return fmt.Errorf("type mismatch: expected %s, found %s", a, b)
+}
+
+// ErrMismatch is returned (wrapped) on a unification failure.
+var ErrMismatch = errors.New("type mismatch")

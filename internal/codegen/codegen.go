@@ -1,0 +1,459 @@
+// Package codegen translates checked rei (the decorated surface AST plus
+// sema.Info) into Go source text, which the driver then runs through
+// go/format.Source (DYNAMICS.md). Emitting text — rather than building a go/ast —
+// is what lets us interleave `//line file.rei:NN:CC` directives so Go compiler
+// errors and panics map back to rei source positions (DYNAMICS.md §7).
+//
+// M3 covers functions over base types: blocks via result-placement (§4), `let`,
+// fully-parenthesized operators (rei's precedence table differs from Go's, so we
+// parenthesize to preserve meaning), and a temporary print built-in. Records,
+// ADTs, generics, tuples, references, and `use` arrive in later milestones.
+package codegen
+
+import (
+	"fmt"
+	"go/format"
+	"strings"
+	"unicode"
+
+	"rei/internal/ast"
+	"rei/internal/sema"
+	"rei/internal/types"
+)
+
+type emitter struct {
+	info    *sema.Info
+	file    string
+	b       strings.Builder
+	imports map[string]bool
+	fns     map[string]*ast.FnDecl // for resolving function references
+	indent  int
+}
+
+// Emit produces gofmt-clean Go source for a checked module. The returned string
+// is formatted; on a formatting failure the unformatted source is returned with
+// the error so the caller can show what was generated.
+func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
+	e := &emitter{
+		info:    info,
+		file:    file,
+		imports: map[string]bool{},
+		fns:     map[string]*ast.FnDecl{},
+	}
+	for _, d := range m.Decls {
+		if fn, ok := d.(*ast.FnDecl); ok {
+			e.fns[fn.Name] = fn
+		}
+	}
+
+	var body strings.Builder
+	for _, d := range m.Decls {
+		switch d := d.(type) {
+		case *ast.TypeDecl:
+			e.typeDecl(d)
+		case *ast.FnDecl:
+			e.fn(d)
+		}
+	}
+	body.WriteString(e.b.String())
+
+	var out strings.Builder
+	fmt.Fprintf(&out, "package %s\n\n", packageName(m))
+	if len(e.imports) > 0 {
+		out.WriteString("import (\n")
+		for imp := range e.imports {
+			fmt.Fprintf(&out, "\t%q\n", imp)
+		}
+		out.WriteString(")\n\n")
+	}
+	out.WriteString(body.String())
+
+	src := out.String()
+	formatted, err := format.Source([]byte(src))
+	if err != nil {
+		return src, fmt.Errorf("internal error: generated Go did not parse: %w", err)
+	}
+	return string(formatted), nil
+}
+
+// packageName is `main` when the module defines a `main` function, else a library
+// package so that a main-less module still builds.
+func packageName(m *ast.Module) string {
+	for _, d := range m.Decls {
+		if fn, ok := d.(*ast.FnDecl); ok && fn.Name == "main" {
+			return "main"
+		}
+	}
+	return "reiout"
+}
+
+func (e *emitter) w(s string) { e.b.WriteString(s) }
+
+func (e *emitter) line(s string) {
+	e.b.WriteString(strings.Repeat("\t", e.indent))
+	e.b.WriteString(s)
+	e.b.WriteByte('\n')
+}
+
+// lineDirective emits a //line comment mapping the next emitted line back to the
+// rei source position (DYNAMICS.md §7).
+func (e *emitter) lineDirective(n ast.Node) {
+	start, _ := n.Span()
+	fmt.Fprintf(&e.b, "//line %s:%d:%d\n", e.file, start.Line, start.Col)
+}
+
+// typeDecl emits a record type as a Go struct (DYNAMICS.md §3). ADTs and aliases
+// are handled in their milestones.
+func (e *emitter) typeDecl(td *ast.TypeDecl) {
+	rec, ok := td.Body.(*ast.RecordBody)
+	if !ok {
+		return
+	}
+	e.lineDirective(td)
+	e.w("type " + td.Name + typeParamClause(td.Params) + " struct {\n")
+	e.indent++
+	for _, f := range rec.Fields {
+		e.line(exported(f.Name) + " " + goTypeAST(f.Type))
+	}
+	e.indent--
+	e.w("}\n\n")
+}
+
+// typeParamClause renders `[A any, B any]` for a record/ADT's parameters.
+func typeParamClause(params []string) string {
+	if len(params) == 0 {
+		return ""
+	}
+	parts := make([]string, len(params))
+	for i, p := range params {
+		parts[i] = exported(p) + " any"
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func (e *emitter) fn(fn *ast.FnDecl) {
+	e.lineDirective(fn)
+	result := e.info.FnScheme[fn.Name].Type.(*types.Fn)
+
+	params := make([]string, len(fn.Params))
+	for i, p := range fn.Params {
+		params[i] = goSafe(p.Name) + " " + goType(result.Params[i])
+	}
+	ret := goType(result.Result)
+	if types.IsUnit(result.Result) {
+		ret = ""
+	}
+	sig := fmt.Sprintf("func %s(%s)", goFuncName(fn), strings.Join(params, ", "))
+	if ret != "" {
+		sig += " " + ret
+	}
+	e.w(sig + " {\n")
+	e.indent++
+	e.block(fn.Body, result.Result)
+	e.indent--
+	e.w("}\n\n")
+}
+
+// block emits a block by result-placement (DYNAMICS.md §4): every statement but
+// the trailing expression is a Go statement; the trailing expression becomes a
+// `return` (or a bare statement when the function returns Unit).
+func (e *emitter) block(b *ast.Block, expected types.Type) {
+	last := len(b.Stmts) - 1
+	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	for i, s := range b.Stmts {
+		if i == last && hasValue {
+			x := s.(*ast.ExprStmt).X
+			if types.IsUnit(expected) {
+				e.line(e.expr(x))
+			} else {
+				e.line("return " + e.expr(x))
+			}
+			continue
+		}
+		e.stmt(s)
+	}
+}
+
+func (e *emitter) stmt(s ast.Stmt) {
+	switch s := s.(type) {
+	case *ast.LetStmt:
+		switch p := s.Pat.(type) {
+		case *ast.BindPat:
+			e.line(goSafe(p.Name) + " := " + e.expr(s.Init))
+		case *ast.WildcardPat:
+			e.line("_ = " + e.expr(s.Init))
+		default:
+			e.line("/* unsupported let pattern */")
+		}
+	case *ast.ExprStmt:
+		e.line(e.expr(s.X))
+	case *ast.AssignStmt:
+		e.line(e.expr(s.LValue) + " " + s.Op.String() + " " + e.expr(s.Value))
+	default:
+		e.line("/* unsupported statement */")
+	}
+}
+
+func (e *emitter) expr(x ast.Expr) string {
+	switch x := x.(type) {
+	case *ast.Literal:
+		return literalGo(x)
+	case *ast.Ident:
+		return e.ident(x.Name)
+	case *ast.Paren:
+		return e.expr(x.X)
+	case *ast.Ascription:
+		return e.expr(x.X)
+	case *ast.Binary:
+		return "(" + e.expr(x.Left) + " " + x.Op.String() + " " + e.expr(x.Right) + ")"
+	case *ast.Unary:
+		op := x.Op.String()
+		return "(" + op + e.expr(x.X) + ")"
+	case *ast.Call:
+		return e.call(x)
+	case *ast.FieldAccess:
+		return e.expr(x.Recv) + "." + exported(x.Name)
+	case *ast.RecordLit:
+		return e.recordLit(x)
+	case *ast.RecordUpd:
+		return e.recordUpd(x)
+	default:
+		return "/* unsupported expr */"
+	}
+}
+
+// recordLit emits `D[args]{ Field: v, … }` (DYNAMICS.md §3); type arguments come
+// from the type the checker inferred for the literal.
+func (e *emitter) recordLit(x *ast.RecordLit) string {
+	var sb strings.Builder
+	sb.WriteString(x.Type.Name)
+	sb.WriteString(e.typeArgsOf(x))
+	sb.WriteByte('{')
+	for i, fi := range x.Fields {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(exported(fi.Name) + ": ")
+		if fi.Value != nil {
+			sb.WriteString(e.expr(fi.Value))
+		} else {
+			sb.WriteString(goSafe(fi.Name)) // field-punning shorthand
+		}
+	}
+	sb.WriteByte('}')
+	return sb.String()
+}
+
+// recordUpd emits a copy-and-override IIFE, since Go has no struct-update syntax.
+func (e *emitter) recordUpd(x *ast.RecordUpd) string {
+	goT := goType(e.info.Types[x])
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "func() %s { __u := %s; ", goT, e.expr(x.Base))
+	for _, fi := range x.Fields {
+		val := e.expr(fi.Value)
+		if fi.Value == nil {
+			val = goSafe(fi.Name)
+		}
+		fmt.Fprintf(&sb, "__u.%s = %s; ", exported(fi.Name), val)
+	}
+	sb.WriteString("return __u }()")
+	return sb.String()
+}
+
+// typeArgsOf renders the `[T, …]` instantiation for a record literal from the
+// type the checker recorded, or "" when the record is non-generic.
+func (e *emitter) typeArgsOf(x ast.Expr) string {
+	con, ok := types.Force(e.info.Types[x]).(*types.Con)
+	if !ok || len(con.Args) == 0 {
+		return ""
+	}
+	args := make([]string, len(con.Args))
+	for i, a := range con.Args {
+		args[i] = goType(a)
+	}
+	return "[" + strings.Join(args, ", ") + "]"
+}
+
+func (e *emitter) ident(name string) string {
+	if _, ok := e.fns[name]; ok {
+		return goFuncName(e.fns[name])
+	}
+	return goSafe(name)
+}
+
+func (e *emitter) call(c *ast.Call) string {
+	if id, ok := c.Fn.(*ast.Ident); ok {
+		if goCall, ok := e.builtinCall(id.Name, c.Args); ok {
+			return goCall
+		}
+	}
+	args := make([]string, len(c.Args))
+	for i, a := range c.Args {
+		args[i] = e.expr(a)
+	}
+	return e.expr(c.Fn) + "(" + strings.Join(args, ", ") + ")"
+}
+
+// builtinCall maps the temporary M3 prelude built-ins to Go (replaced in M9).
+func (e *emitter) builtinCall(name string, reiArgs []ast.Expr) (string, bool) {
+	switch name {
+	case "print_int", "print_string":
+		e.imports["fmt"] = true
+		args := make([]string, len(reiArgs))
+		for i, a := range reiArgs {
+			args[i] = e.expr(a)
+		}
+		return "fmt.Println(" + strings.Join(args, ", ") + ")", true
+	}
+	return "", false
+}
+
+func isExprStmt(s ast.Stmt) bool {
+	_, ok := s.(*ast.ExprStmt)
+	return ok
+}
+
+// goFuncName maps a rei function to its Go name: `main` stays `main`; a `pub`
+// function is exported (capitalized); a private one keeps its lower-case name.
+func goFuncName(fn *ast.FnDecl) string {
+	if fn.Name == "main" {
+		return "main"
+	}
+	if fn.Pub {
+		return exported(fn.Name)
+	}
+	return goSafe(fn.Name)
+}
+
+func exported(name string) string {
+	if name == "" {
+		return name
+	}
+	r := []rune(name)
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
+}
+
+// goType translates a rei type to Go (DYNAMICS.md §2).
+func goType(t types.Type) string {
+	switch t := types.Force(t).(type) {
+	case *types.Con:
+		switch t.Name {
+		case "Int":
+			return "int"
+		case "Float":
+			return "float64"
+		case "String":
+			return "string"
+		case "Bool":
+			return "bool"
+		case "Byte":
+			return "byte"
+		case "Unit":
+			return "struct{}"
+		case "List":
+			return "[]" + goType(t.Args[0])
+		case "Map":
+			return "map[" + goType(t.Args[0]) + "]" + goType(t.Args[1])
+		default:
+			return t.Name // user-defined type (M4+)
+		}
+	case *types.Ref:
+		return "*" + goType(t.Elem)
+	case *types.Fn:
+		params := make([]string, len(t.Params))
+		for i, p := range t.Params {
+			params[i] = goType(p)
+		}
+		ret := goType(t.Result)
+		if types.IsUnit(t.Result) {
+			return fmt.Sprintf("func(%s)", strings.Join(params, ", "))
+		}
+		return fmt.Sprintf("func(%s) %s", strings.Join(params, ", "), ret)
+	case *types.Var:
+		return exported(t.Name) // Go type parameter (M6)
+	default:
+		return "any"
+	}
+}
+
+// goTypeAST renders a surface type directly to Go, used for struct field types
+// where the checker's resolved type is not threaded through.
+func goTypeAST(t ast.Type) string {
+	switch t := t.(type) {
+	case *ast.NamedType:
+		if t.Module == "" && len(t.Args) == 0 {
+			switch t.Name {
+			case "Int":
+				return "int"
+			case "Float":
+				return "float64"
+			case "String":
+				return "string"
+			case "Bool":
+				return "bool"
+			case "Byte":
+				return "byte"
+			case "Unit":
+				return "struct{}"
+			}
+		}
+		switch t.Name {
+		case "List":
+			return "[]" + goTypeAST(t.Args[0])
+		case "Map":
+			return "map[" + goTypeAST(t.Args[0]) + "]" + goTypeAST(t.Args[1])
+		}
+		if len(t.Args) == 0 {
+			return t.Name
+		}
+		args := make([]string, len(t.Args))
+		for i, a := range t.Args {
+			args[i] = goTypeAST(a)
+		}
+		return t.Name + "[" + strings.Join(args, ", ") + "]"
+	case *ast.VarType:
+		return exported(t.Name)
+	case *ast.RefType:
+		return "*" + goTypeAST(t.Elem)
+	case *ast.FnType:
+		params := make([]string, len(t.Params))
+		for i, p := range t.Params {
+			params[i] = goTypeAST(p)
+		}
+		return "func(" + strings.Join(params, ", ") + ") " + goTypeAST(t.Result)
+	default:
+		return "any"
+	}
+}
+
+func literalGo(l *ast.Literal) string {
+	switch l.Kind.String() {
+	case "true":
+		return "true"
+	case "false":
+		return "false"
+	default:
+		if l.Lit == "()" {
+			return "struct{}{}"
+		}
+		return l.Lit // int/float/string literals share Go's syntax for the M3 subset
+	}
+}
+
+// goKeywords are Go reserved words; a rei identifier colliding with one is
+// suffixed with '_' so the output is valid Go.
+var goKeywords = map[string]bool{
+	"break": true, "case": true, "chan": true, "const": true, "continue": true,
+	"default": true, "defer": true, "else": true, "fallthrough": true, "for": true,
+	"func": true, "go": true, "goto": true, "if": true, "import": true,
+	"interface": true, "map": true, "package": true, "range": true, "return": true,
+	"select": true, "struct": true, "switch": true, "type": true, "var": true,
+}
+
+func goSafe(name string) string {
+	if goKeywords[name] {
+		return name + "_"
+	}
+	return name
+}
