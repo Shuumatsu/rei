@@ -468,15 +468,54 @@ func (c *checker) bindPattern(p ast.Pattern, t types.Type, mut bool) {
 }
 
 func (c *checker) checkAssign(s *ast.AssignStmt) {
-	// M3: assignment to a simple mutable local; full places arrive in M7.
 	lt := c.synthExpr(s.LValue)
-	c.checkExpr(s.Value, lt)
-	if id, ok := s.LValue.(*ast.Ident); ok {
-		if b, found := c.lookup(id.Name); found && !b.mut {
-			start, _ := s.Span()
-			c.bag.Errorf(start, "cannot assign to immutable binding %q (declare it with `let mut`)", id.Name)
+	mutable, isPlace := c.placeMut(s.LValue)
+	start, _ := s.Span()
+	if !isPlace {
+		c.bag.Errorf(start, "the left-hand side of an assignment must be an assignable place")
+	} else if !mutable {
+		c.bag.Errorf(start, "cannot assign to an immutable location (declare the binding `let mut`, or assign through a `&mut`)")
+	}
+	c.checkExpr(s.Value, lt) // `lv op= e` is checked as `lv = lv op e` (DYNAMICS.md §1)
+}
+
+// placeMut reports whether lv denotes an l-value place and, if so, whether that
+// place is mutable (STATICS.md §10). Mutability flows through field/index
+// projections and is granted by deref of a &mut.
+func (c *checker) placeMut(lv ast.Expr) (mutable, isPlace bool) {
+	switch lv := lv.(type) {
+	case *ast.Ident:
+		if b, ok := c.lookup(lv.Name); ok {
+			return b.mut, true // Pl-Var
+		}
+		return false, false
+	case *ast.Paren:
+		return c.placeMut(lv.X)
+	case *ast.FieldAccess:
+		return c.projMut(lv.Recv) // Pl-Fld (with auto-deref through a reference)
+	case *ast.TupleField:
+		return c.projMut(lv.Recv)
+	case *ast.Index:
+		return c.projMut(lv.Recv)
+	case *ast.Unary:
+		if lv.Op == token.STAR { // *lv: mutable iff ty(lv) = &mut τ (Pl-Deref)
+			if ref, ok := types.Force(c.info.Types[lv.X]).(*types.Ref); ok {
+				return ref.Mut, true
+			}
+			return false, true
 		}
 	}
+	return false, false
+}
+
+// projMut gives the mutability of a projection's receiver, accounting for the
+// implicit deref of a reference: a field/index reached through a &mut is mutable,
+// through a shared & is not, and otherwise it inherits the receiver's mutability.
+func (c *checker) projMut(recv ast.Expr) (mutable, isPlace bool) {
+	if ref, ok := types.Force(c.info.Types[recv]).(*types.Ref); ok {
+		return ref.Mut, true
+	}
+	return c.placeMut(recv)
 }
 
 // ---------------------------------------------------------------------------
@@ -544,6 +583,8 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		return c.synthMatch(e)
 	case *ast.IfExpr:
 		return c.synthIf(e)
+	case *ast.Pipe:
+		return c.synthPipe(e)
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "this expression form is not yet supported")
@@ -728,6 +769,42 @@ func (c *checker) synthCall(e *ast.Call) types.Type {
 	return fn.Result
 }
 
+// pipeParts splits `x |> rhs` into the function being applied and the extra
+// arguments, so the piped value is prepended (DYNAMICS.md §1).
+func pipeParts(p *ast.Pipe) (fn ast.Expr, extra []ast.Expr) {
+	if call, ok := p.Right.(*ast.Call); ok {
+		return call.Fn, call.Args
+	}
+	return p.Right, nil
+}
+
+// synthPipe types `x |> f(ā)` as the application `f(x, ā)`.
+func (c *checker) synthPipe(p *ast.Pipe) types.Type {
+	fnExpr, extra := pipeParts(p)
+	ft := types.Force(c.synthExpr(fnExpr))
+	fn, ok := ft.(*types.Fn)
+	if !ok {
+		start, _ := fnExpr.Span()
+		c.bag.Errorf(start, "the right-hand side of `|>` is not callable (type %s)", ft)
+		return c.fresh()
+	}
+	if 1+len(extra) != len(fn.Params) {
+		start, _ := p.Span()
+		c.bag.Errorf(start, "piped call expects %d argument(s), found %d", len(fn.Params), 1+len(extra))
+	}
+	if len(fn.Params) > 0 {
+		c.checkExpr(p.Left, fn.Params[0])
+	}
+	for i, a := range extra {
+		if i+1 < len(fn.Params) {
+			c.checkExpr(a, fn.Params[i+1])
+		} else {
+			c.synthExpr(a)
+		}
+	}
+	return c.record(p, fn.Result)
+}
+
 func (c *checker) synthBinary(e *ast.Binary) types.Type {
 	switch e.Op {
 	case token.PLUS, token.MINUS, token.STAR, token.SLASH, token.PERCENT:
@@ -783,7 +860,15 @@ func (c *checker) synthUnary(e *ast.Unary) types.Type {
 		c.bag.Errorf(start, "cannot dereference a non-reference (type %s)", t)
 		return c.fresh()
 	case token.AMP:
-		return &types.Ref{Mut: e.Mut, Elem: c.synthExpr(e.X)}
+		et := c.synthExpr(e.X)
+		if e.Mut { // &mut requires a mutable place (S-RefMut)
+			mutable, isPlace := c.placeMut(e.X)
+			if !isPlace || !mutable {
+				start, _ := e.Span()
+				c.bag.Errorf(start, "`&mut` requires a mutable place (a `let mut` binding or a field/deref of one)")
+			}
+		}
+		return &types.Ref{Mut: e.Mut, Elem: et}
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "unsupported unary operator %s", e.Op)

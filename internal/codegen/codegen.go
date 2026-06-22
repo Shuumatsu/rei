@@ -442,6 +442,8 @@ func (e *emitter) expr(x ast.Expr) string {
 		return e.matchExpr(x)
 	case *ast.IfExpr:
 		return e.ifExpr(x)
+	case *ast.Pipe:
+		return e.pipe(x)
 	case *ast.Block:
 		return e.blockValue(x)
 	default:
@@ -508,17 +510,29 @@ func (e *emitter) ident(name string) string {
 	return goSafe(name)
 }
 
-func (e *emitter) call(c *ast.Call) string {
-	if id, ok := c.Fn.(*ast.Ident); ok {
-		if goCall, ok := e.builtinCall(id.Name, c.Args); ok {
+func (e *emitter) call(c *ast.Call) string { return e.callParts(c.Fn, c.Args) }
+
+// callParts emits an application of fn to args, used by both call and pipe.
+func (e *emitter) callParts(fn ast.Expr, args []ast.Expr) string {
+	if id, ok := fn.(*ast.Ident); ok {
+		if goCall, ok := e.builtinCall(id.Name, args); ok {
 			return goCall
 		}
 	}
-	args := make([]string, len(c.Args))
-	for i, a := range c.Args {
-		args[i] = e.expr(a)
+	parts := make([]string, len(args))
+	for i, a := range args {
+		parts[i] = e.expr(a)
 	}
-	return e.expr(c.Fn) + "(" + strings.Join(args, ", ") + ")"
+	return e.expr(fn) + "(" + strings.Join(parts, ", ") + ")"
+}
+
+// pipe emits `x |> f(ā)` as the Go call `f(x, ā)` (DYNAMICS.md §1).
+func (e *emitter) pipe(p *ast.Pipe) string {
+	if call, ok := p.Right.(*ast.Call); ok {
+		args := append([]ast.Expr{p.Left}, call.Args...)
+		return e.callParts(call.Fn, args)
+	}
+	return e.callParts(p.Right, []ast.Expr{p.Left})
 }
 
 // builtinCall maps the temporary M3 prelude built-ins to Go (replaced in M9).

@@ -208,8 +208,8 @@ func (e *emitter) ifExpr(x *ast.IfExpr) string {
 
 func (e *emitter) emitIf(x *ast.IfExpr, rt types.Type) {
 	if x.LetExpr != nil {
-		// if let p = e { … } else { … } is sugar for a match; emit a small switch.
-		e.line("// if let")
+		e.emitIfLet(x, rt)
+		return
 	}
 	cond := "true"
 	if x.Cond != nil {
@@ -235,6 +235,83 @@ func (e *emitter) emitIf(x *ast.IfExpr, rt types.Type) {
 	default:
 		e.line("}")
 	}
+}
+
+// emitIfLet lowers `if let p = e { … } else { … }` to a switch (DYNAMICS.md §1).
+func (e *emitter) emitIfLet(x *ast.IfExpr, rt types.Type) {
+	scrut := e.expr(x.LetExpr)
+	switch p := x.LetPat.(type) {
+	case *ast.ConPat:
+		ref := e.info.Cons[p]
+		if ref == nil {
+			e.line("// if let: unresolved constructor")
+			return
+		}
+		con, _ := types.Force(e.info.Types[x.LetExpr]).(*types.Con)
+		targs := ""
+		if con != nil {
+			targs = goTypeArgs(con.Args)
+		}
+		binds := false
+		for _, a := range p.Args {
+			if _, ok := a.(*ast.BindPat); ok {
+				binds = true
+			}
+		}
+		tmp := e.freshTmp()
+		if binds {
+			e.line("switch " + tmp + " := " + scrut + ".(type) {")
+		} else {
+			e.line("switch " + scrut + ".(type) {")
+		}
+		e.line("case " + ref.ADT + ref.Variant + targs + ":")
+		e.indent++
+		if binds {
+			e.bindConFields(tmp, ref, p)
+		}
+		e.block(x.Then, rt)
+		e.indent--
+		e.line("default:")
+		e.indent++
+		e.emitElse(x.Else, rt)
+		e.indent--
+		e.line("}")
+	case *ast.BindPat:
+		// A plain binder always matches; the else branch is unreachable.
+		e.line(goSafe(p.Name) + " := " + scrut)
+		e.block(x.Then, rt)
+	default:
+		// Value (literal) pattern: compare directly.
+		e.line("if " + scrut + " == " + e.expr(litPatExpr(p)) + " {")
+		e.indent++
+		e.block(x.Then, rt)
+		e.indent--
+		e.line("} else {")
+		e.indent++
+		e.emitElse(x.Else, rt)
+		e.indent--
+		e.line("}")
+	}
+}
+
+// emitElse emits the else branch of an if/if-let (a block, a nested if, or
+// nothing for a Unit-typed if without else).
+func (e *emitter) emitElse(els ast.Expr, rt types.Type) {
+	switch els := els.(type) {
+	case *ast.Block:
+		e.block(els, rt)
+	case nil:
+		// no else: Unit-typed, nothing to emit
+	default:
+		e.armReturn(els, rt)
+	}
+}
+
+func litPatExpr(p ast.Pattern) ast.Expr {
+	if lp, ok := p.(*ast.LitPat); ok {
+		return &ast.Literal{Kind: lp.Kind, Lit: lp.Lit}
+	}
+	return &ast.Literal{Lit: "nil"}
 }
 
 func (e *emitter) armReturn(x ast.Expr, rt types.Type) {

@@ -124,6 +124,7 @@ func (c *checker) checkIf(e *ast.IfExpr, expected types.Type) {
 			c.bag.Errorf(posOf(e), "`if` without `else` has type Unit, but %s was expected", expected)
 		}
 	}
+	c.record(e, expected)
 }
 
 // ---------------------------------------------------------------------------
