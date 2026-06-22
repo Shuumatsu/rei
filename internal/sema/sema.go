@@ -27,6 +27,9 @@ type Info struct {
 	// owning ADT and variant, so codegen can emit the right struct / type-switch
 	// case (needed especially for contextual `.C`, whose owner comes from typing).
 	Cons map[ast.Node]*ConRef
+	// Pipes maps each `x |> f(…)` to its desugared application `f(x, …)`, so
+	// codegen emits the call directly (DYNAMICS.md §1).
+	Pipes map[*ast.Pipe]ast.Expr
 }
 
 // ConRef is the resolved owner/variant of a constructor occurrence.
@@ -52,10 +55,12 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 			FnScheme: map[string]*types.Scheme{},
 			Records:  map[string]bool{},
 			Cons:     map[ast.Node]*ConRef{},
+			Pipes:    map[*ast.Pipe]ast.Expr{},
 		},
 	}
-	c.collect(m) // pass 1
-	c.check(m)   // pass 2
+	c.registerPrelude() // built-in Option/Result before user declarations
+	c.collect(m)        // pass 1
+	c.check(m)          // pass 2
 	return c.info, bag
 }
 
@@ -481,8 +486,9 @@ func (c *checker) bindPattern(p ast.Pattern, t types.Type, mut bool) {
 	case *ast.WildcardPat:
 		// binds nothing
 	default:
-		start, _ := p.Span()
-		c.bag.Errorf(start, "this pattern form is not yet supported in a binding")
+		// Tuple / constructor / list patterns in a `let` bind their sub-patterns
+		// (mutability does not propagate through a destructuring bind in v1).
+		c.checkPattern(p, t)
 	}
 }
 
@@ -557,6 +563,9 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 	case *ast.IfExpr:
 		c.checkIf(e, expected)
 		return
+	case *ast.Closure:
+		c.checkClosure(e, expected)
+		return
 	case *ast.Constructor:
 		if e.Con.Leading { // contextual .C resolves its owner from `expected` (C-DotCon)
 			c.checkConstructorDot(e, expected)
@@ -606,6 +615,16 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		return c.synthPipe(e)
 	case *ast.MethodCall:
 		return c.synthMethodCall(e)
+	case *ast.Closure:
+		return c.synthClosure(e)
+	case *ast.TupleLit:
+		return c.synthTuple(e)
+	case *ast.TupleField:
+		return c.synthTupleField(e)
+	case *ast.ListLit:
+		return c.synthList(e)
+	case *ast.Index:
+		return c.synthIndex(e)
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "this expression form is not yet supported")
@@ -790,40 +809,40 @@ func (c *checker) synthCall(e *ast.Call) types.Type {
 	return fn.Result
 }
 
-// pipeParts splits `x |> rhs` into the function being applied and the extra
-// arguments, so the piped value is prepended (DYNAMICS.md §1).
-func pipeParts(p *ast.Pipe) (fn ast.Expr, extra []ast.Expr) {
-	if call, ok := p.Right.(*ast.Call); ok {
-		return call.Fn, call.Args
+// pipeDesugar rewrites `x |> rhs` into a plain application with x prepended
+// (DYNAMICS.md §1): `x |> f(ā) ⇝ f(x, ā)`, `x |> r.m(ā) ⇝ r.m(x, ā)`,
+// `x |> f ⇝ f(x)`.
+func pipeDesugar(p *ast.Pipe) ast.Expr {
+	start, end := p.Span()
+	prepend := func(args []ast.Expr) []ast.Expr {
+		return append([]ast.Expr{p.Left}, args...)
 	}
-	return p.Right, nil
+	switch r := p.Right.(type) {
+	case *ast.Call:
+		n := &ast.Call{Fn: r.Fn, Args: prepend(r.Args)}
+		n.NewSpanInto(start, end)
+		return n
+	case *ast.MethodCall:
+		n := &ast.MethodCall{Recv: r.Recv, Name: r.Name, Args: prepend(r.Args)}
+		n.NewSpanInto(start, end)
+		return n
+	case *ast.FieldAccess:
+		// `x |> recv.name` (point-free) ⇝ `recv.name(x)`.
+		n := &ast.MethodCall{Recv: r.Recv, Name: r.Name, Args: []ast.Expr{p.Left}}
+		n.NewSpanInto(start, end)
+		return n
+	default:
+		n := &ast.Call{Fn: r, Args: []ast.Expr{p.Left}}
+		n.NewSpanInto(start, end)
+		return n
+	}
 }
 
-// synthPipe types `x |> f(ā)` as the application `f(x, ā)`.
+// synthPipe types `x |> f(ā)` as its desugaring `f(x, ā)`.
 func (c *checker) synthPipe(p *ast.Pipe) types.Type {
-	fnExpr, extra := pipeParts(p)
-	ft := types.Force(c.synthExpr(fnExpr))
-	fn, ok := ft.(*types.Fn)
-	if !ok {
-		start, _ := fnExpr.Span()
-		c.bag.Errorf(start, "the right-hand side of `|>` is not callable (type %s)", ft)
-		return c.fresh()
-	}
-	if 1+len(extra) != len(fn.Params) {
-		start, _ := p.Span()
-		c.bag.Errorf(start, "piped call expects %d argument(s), found %d", len(fn.Params), 1+len(extra))
-	}
-	if len(fn.Params) > 0 {
-		c.checkExpr(p.Left, fn.Params[0])
-	}
-	for i, a := range extra {
-		if i+1 < len(fn.Params) {
-			c.checkExpr(a, fn.Params[i+1])
-		} else {
-			c.synthExpr(a)
-		}
-	}
-	return c.record(p, fn.Result)
+	eff := pipeDesugar(p)
+	c.info.Pipes[p] = eff
+	return c.record(p, c.synthExpr(eff))
 }
 
 func (c *checker) synthBinary(e *ast.Binary) types.Type {

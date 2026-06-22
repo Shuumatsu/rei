@@ -21,6 +21,12 @@ func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
 		return c.fresh()
 	}
 	if e.Con.Type == nil {
+		// Bare constructors are reserved for the prelude (Some/None/Ok/Err).
+		if bc, ok := bareConstructors[e.Con.Name]; ok {
+			adt := c.adts[bc.adt]
+			vd, _ := adt.variant(bc.variant)
+			return c.applyConstructor(e, adt, vd, nil)
+		}
 		c.bag.Errorf(posOf(e), "unknown constructor %s (bare constructors are reserved for the prelude; write Type.%s)", e.Con.Name, e.Con.Name)
 		return c.fresh()
 	}

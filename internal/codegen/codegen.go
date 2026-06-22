@@ -13,6 +13,7 @@ package codegen
 import (
 	"fmt"
 	"go/format"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -32,6 +33,12 @@ type emitter struct {
 	implements     map[string][]string     // type name -> interfaces it implements
 	indent         int
 	tmp            int // counter for generated temporaries
+
+	// Runtime usage tracking, to emit only the prelude the program needs.
+	usedOption  bool
+	usedResult  bool
+	usedTuples  map[int]bool
+	usedModuleF map[string]bool // "option.then", "list.map", …
 }
 
 func (e *emitter) freshTmp() string {
@@ -51,7 +58,14 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 		variants:       map[string]*ast.Variant{},
 		typeParamNames: map[string][]string{},
 		implements:     map[string][]string{},
+		usedTuples:     map[int]bool{},
+		usedModuleF:    map[string]bool{},
 	}
+	// Built-in ADT variants, so constructor/match codegen resolves Option/Result.
+	e.variants["Option.Some"] = &ast.Variant{Name: "Some", Fields: []*ast.Field{{Name: "value"}}}
+	e.variants["Option.None"] = &ast.Variant{Name: "None"}
+	e.variants["Result.Ok"] = &ast.Variant{Name: "Ok", Fields: []*ast.Field{{Name: "value"}}}
+	e.variants["Result.Err"] = &ast.Variant{Name: "Err", Fields: []*ast.Field{{Name: "error"}}}
 	for _, d := range m.Decls {
 		switch d := d.(type) {
 		case *ast.FnDecl:
@@ -85,6 +99,8 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 	}
 	body.WriteString(e.b.String())
 
+	runtime := e.runtime() // computes usage; must run before assembling
+
 	var out strings.Builder
 	fmt.Fprintf(&out, "package %s\n\n", packageName(m))
 	if len(e.imports) > 0 {
@@ -94,6 +110,7 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 		}
 		out.WriteString(")\n\n")
 	}
+	out.WriteString(runtime)
 	out.WriteString(body.String())
 
 	src := out.String()
@@ -330,6 +347,9 @@ func (e *emitter) deriveMethods(td *ast.TypeDecl) {
 // pointer-receiver methods, so the auto-&/&mut of STATICS.md §10 needs no
 // explicit wrapping here.
 func (e *emitter) methodCall(x *ast.MethodCall) string {
+	if id, ok := x.Recv.(*ast.Ident); ok && isPreludeModuleName(id.Name) {
+		return e.moduleCall(id.Name, x)
+	}
 	args := make([]string, len(x.Args))
 	for i, a := range x.Args {
 		args[i] = e.expr(a)
@@ -446,9 +466,9 @@ func (e *emitter) fn(fn *ast.FnDecl) {
 
 	params := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
-		params[i] = goSafe(p.Name) + " " + goType(result.Params[i])
+		params[i] = goSafe(p.Name) + " " + e.goType(result.Params[i])
 	}
-	ret := goType(result.Result)
+	ret := e.goType(result.Result)
 	if types.IsUnit(result.Result) {
 		ret = ""
 	}
@@ -496,6 +516,10 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) {
 			}
 		case *ast.WildcardPat:
 			e.line("_ = " + e.expr(s.Init))
+		case *ast.TuplePat:
+			tmp := e.freshTmp()
+			e.line(tmp + " := " + e.expr(s.Init))
+			e.bindTuplePat(p, tmp)
 		default:
 			e.line("/* unsupported let pattern */")
 		}
@@ -654,6 +678,16 @@ func (e *emitter) expr(x ast.Expr) string {
 		return e.pipe(x)
 	case *ast.MethodCall:
 		return e.methodCall(x)
+	case *ast.Closure:
+		return e.closure(x)
+	case *ast.TupleLit:
+		return e.tupleLit(x)
+	case *ast.TupleField:
+		return e.expr(x.Recv) + ".F" + strconv.Itoa(x.Index)
+	case *ast.ListLit:
+		return e.listLit(x)
+	case *ast.Index:
+		return e.expr(x.Recv) + "[" + e.expr(x.Index) + "]"
 	case *ast.Block:
 		return e.blockValue(x)
 	default:
@@ -685,7 +719,7 @@ func (e *emitter) recordLit(x *ast.RecordLit) string {
 
 // recordUpd emits a copy-and-override IIFE, since Go has no struct-update syntax.
 func (e *emitter) recordUpd(x *ast.RecordUpd) string {
-	goT := goType(e.info.Types[x])
+	goT := e.goType(e.info.Types[x])
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "func() %s { __u := %s; ", goT, e.expr(x.Base))
 	for _, fi := range x.Fields {
@@ -708,7 +742,7 @@ func (e *emitter) typeArgsOf(x ast.Expr) string {
 	}
 	args := make([]string, len(con.Args))
 	for i, a := range con.Args {
-		args[i] = goType(a)
+		args[i] = e.goType(a)
 	}
 	return "[" + strings.Join(args, ", ") + "]"
 }
@@ -736,13 +770,12 @@ func (e *emitter) callParts(fn ast.Expr, args []ast.Expr) string {
 	return e.expr(fn) + "(" + strings.Join(parts, ", ") + ")"
 }
 
-// pipe emits `x |> f(ā)` as the Go call `f(x, ā)` (DYNAMICS.md §1).
+// pipe emits the desugared application the checker recorded for `x |> f(ā)`.
 func (e *emitter) pipe(p *ast.Pipe) string {
-	if call, ok := p.Right.(*ast.Call); ok {
-		args := append([]ast.Expr{p.Left}, call.Args...)
-		return e.callParts(call.Fn, args)
+	if eff, ok := e.info.Pipes[p]; ok {
+		return e.expr(eff)
 	}
-	return e.callParts(p.Right, []ast.Expr{p.Left})
+	return e.callParts(p.Right, []ast.Expr{p.Left}) // fallback
 }
 
 // builtinCall maps the temporary M3 prelude built-ins to Go (replaced in M9).
@@ -785,8 +818,10 @@ func exported(name string) string {
 	return string(r)
 }
 
-// goType translates a rei type to Go (DYNAMICS.md §2).
-func goType(t types.Type) string {
+// goType translates a rei type to Go (DYNAMICS.md §2), tracking which runtime
+// types (Option/Result/TupleN) the program uses so the prelude can be emitted
+// on demand.
+func (e *emitter) goType(t types.Type) string {
 	switch t := types.Force(t).(type) {
 	case *types.Con:
 		switch t.Name {
@@ -803,20 +838,29 @@ func goType(t types.Type) string {
 		case "Unit":
 			return "struct{}"
 		case "List":
-			return "[]" + goType(t.Args[0])
+			return "[]" + e.goType(t.Args[0])
 		case "Map":
-			return "map[" + goType(t.Args[0]) + "]" + goType(t.Args[1])
+			return "map[" + e.goType(t.Args[0]) + "]" + e.goType(t.Args[1])
+		case "Option":
+			e.usedOption = true
+			return "Option" + e.goTypeArgs(t.Args)
+		case "Result":
+			e.usedResult = true
+			return "Result" + e.goTypeArgs(t.Args)
 		default:
-			return t.Name // user-defined type (M4+)
+			return t.Name + e.goTypeArgs(t.Args) // user-defined (possibly generic) type
 		}
+	case *types.Tuple:
+		e.usedTuples[len(t.Elems)] = true
+		return tupleName(len(t.Elems)) + e.goTypeArgs(t.Elems)
 	case *types.Ref:
-		return "*" + goType(t.Elem)
+		return "*" + e.goType(t.Elem)
 	case *types.Fn:
 		params := make([]string, len(t.Params))
 		for i, p := range t.Params {
-			params[i] = goType(p)
+			params[i] = e.goType(p)
 		}
-		ret := goType(t.Result)
+		ret := e.goType(t.Result)
 		if types.IsUnit(t.Result) {
 			return fmt.Sprintf("func(%s)", strings.Join(params, ", "))
 		}
@@ -827,6 +871,9 @@ func goType(t types.Type) string {
 		return "any"
 	}
 }
+
+// tupleName is the generated struct name for an n-ary tuple.
+func tupleName(n int) string { return fmt.Sprintf("Tuple%d", n) }
 
 // goTypeAST renders a surface type directly to Go, used for struct field types
 // where the checker's resolved type is not threaded through.

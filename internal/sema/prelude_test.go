@@ -1,0 +1,63 @@
+package sema
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestOptionResultConstructors(t *testing.T) {
+	if got := checkSrc(t, "fn f() -> Option<Int> { Some(5) }"); got != "" {
+		t.Errorf("Some(5) errored: %s", got)
+	}
+	if got := checkSrc(t, "fn f() -> Result<Int, String> { Ok(5) }"); got != "" {
+		t.Errorf("Ok(5) errored: %s", got)
+	}
+	if got := checkSrc(t, "fn f() -> Result<Int, String> { Err(\"bad\") }"); got != "" {
+		t.Errorf("Err errored: %s", got)
+	}
+	// Matching an Option is exhaustive with Some + None.
+	if got := checkSrc(t, "fn f(o: Option<Int>) -> Int { match o { Some(x) -> x, None -> 0 } }"); got != "" {
+		t.Errorf("Option match errored: %s", got)
+	}
+	if got := checkSrc(t, "fn f(o: Option<Int>) -> Int { match o { Some(x) -> x } }"); !strings.Contains(got, "non-exhaustive") {
+		t.Errorf("expected a non-exhaustive Option match, got: %q", got)
+	}
+}
+
+func TestClosures(t *testing.T) {
+	// A closure checked against an expected function type.
+	if got := checkSrc(t, "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\nfn g() -> Int { apply(|n| n + 1, 5) }"); got != "" {
+		t.Errorf("closure argument errored: %s", got)
+	}
+	// An annotated closure synthesizes its type.
+	if got := checkSrc(t, "fn g() -> Int { let f = |n: Int| n * 2\n f(21) }"); got != "" {
+		t.Errorf("annotated closure errored: %s", got)
+	}
+}
+
+func TestTuples(t *testing.T) {
+	if got := checkSrc(t, "fn f() -> (Int, Bool) { (1, true) }"); got != "" {
+		t.Errorf("tuple literal errored: %s", got)
+	}
+	// Destructuring let and tuple projection.
+	if got := checkSrc(t, "fn f(t: (Int, Int)) -> Int { let (a, b) = t\n a + b + t.0 }"); got != "" {
+		t.Errorf("tuple destructuring errored: %s", got)
+	}
+}
+
+func TestListsAndCombinators(t *testing.T) {
+	if got := checkSrc(t, "fn f() -> List<Int> { [1, 2, 3] }"); got != "" {
+		t.Errorf("list literal errored: %s", got)
+	}
+	prog := "fn f(xs: List<Int>) -> Int { xs |> list.map(|n| n * 2) |> list.len }"
+	if got := checkSrc(t, prog); got != "" {
+		t.Errorf("list pipeline errored: %s", got)
+	}
+	if got := checkSrc(t, "fn f(o: Option<Int>) -> Option<Int> { option.map(o, |n| n + 1) }"); got != "" {
+		t.Errorf("option.map errored: %s", got)
+	}
+	// Type errors propagate through combinators.
+	if got := checkSrc(t, "fn f(xs: List<Int>) -> List<Bool> { xs |> list.map(|n| n * 2) }"); !strings.Contains(got, "mismatch") {
+		t.Errorf("expected a result mismatch from list.map, got: %q", got)
+	}
+}

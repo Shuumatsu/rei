@@ -58,7 +58,7 @@ func (e *emitter) iife(rt types.Type, body string) string {
 	if types.IsUnit(rt) || rt == nil {
 		return "func() {\n" + body + "}()"
 	}
-	return "func() " + goType(rt) + " {\n" + body + "}()"
+	return "func() " + e.goType(rt) + " {\n" + body + "}()"
 }
 
 // emitSwitch writes the Go switch for a match. ADT scrutinees become a
@@ -83,7 +83,7 @@ func (e *emitter) isADT(con *types.Con) bool {
 
 func (e *emitter) emitTypeSwitch(x *ast.MatchExpr, con *types.Con, rt types.Type) {
 	tmp := e.freshTmp()
-	targs := goTypeArgs(con.Args)
+	targs := e.goTypeArgs(con.Args)
 	// Go rejects an unused type-switch binding, so use the blank form unless some
 	// arm actually binds a field (or the whole value).
 	if typeSwitchBinds(x) {
@@ -250,7 +250,7 @@ func (e *emitter) emitIfLet(x *ast.IfExpr, rt types.Type) {
 		con, _ := types.Force(e.info.Types[x.LetExpr]).(*types.Con)
 		targs := ""
 		if con != nil {
-			targs = goTypeArgs(con.Args)
+			targs = e.goTypeArgs(con.Args)
 		}
 		binds := false
 		for _, a := range p.Args {
@@ -330,13 +330,13 @@ func (e *emitter) blockValue(x *ast.Block) string {
 }
 
 // goTypeArgs renders `[T, …]` from a slice of type arguments, or "".
-func goTypeArgs(args []types.Type) string {
+func (e *emitter) goTypeArgs(args []types.Type) string {
 	if len(args) == 0 {
 		return ""
 	}
 	parts := make([]string, len(args))
 	for i, a := range args {
-		parts[i] = goType(a)
+		parts[i] = e.goType(a)
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
 }

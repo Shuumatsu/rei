@@ -1,0 +1,42 @@
+# Prelude: Option/Result, closures, lists, tuples, combinators compile and run.
+exec rei build prelude.rei
+stdout 'type Option\[A any\]'
+stdout 'type Result\[A any, E any\]'
+stdout 'func reilib_list_map'
+! stderr .
+
+exec rei run prelude.rei
+stdout '^108$'
+! stderr .
+
+exec rei run tuples.rei
+stdout '^305$'
+! stderr .
+
+-- prelude.rei --
+fn safe_div(a: Int, b: Int) -> Result<Int, String> {
+  if b == 0 { Err("divide by zero") } else { Ok(a / b) }
+}
+
+fn describe(o: Option<Int>) -> Int {
+  match o { Some(x) -> x, None -> -1 }
+}
+
+fn main() -> Unit {
+  let xs = [1, 2, 3, 4]
+  let total = xs |> list.map(|n| n * 2) |> list.filter(|n| n > 4) |> list.len
+  let v = match safe_div(20, 4) { Ok(n) -> n, Err(_) -> 0 }
+  let opt = Some(100) |> option.map(|n| n + 1)
+  print_int(total + v + describe(opt))
+}
+
+-- tuples.rei --
+fn divmod(a: Int, b: Int) -> (Int, Int) {
+  (a / b, a % b)
+}
+
+fn main() -> Unit {
+  let t = divmod(17, 5)
+  let (q, r) = t
+  print_int(q * 100 + r + t.0)
+}
