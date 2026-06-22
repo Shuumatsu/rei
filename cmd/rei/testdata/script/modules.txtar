@@ -1,6 +1,7 @@
 # Module system (M-A): each .rei file in a project directory is a module that
 # compiles to its own Go package; the module defining `main` becomes package
-# main, and a rei `import "mod"` of a sibling surfaces its `pub` functions.
+# main, and a rei `import "mod"` of a sibling surfaces its `pub` functions and
+# `pub` types (usable across modules as `mod.T`).
 
 # build emits one Go package per module, with cross-module calls qualified and
 # imported.
@@ -28,6 +29,22 @@ stderr 'expected Int, found String'
 # Import cycles are reported.
 ! exec rei check cycle
 stderr 'import cycle'
+
+# Cross-module types: a `pub type` is usable from another module — named in a
+# signature (geom.Shape), constructed contextually (.Circle), and matched.
+exec rei build types
+stdout 'package shapes'
+stdout 'type Shape interface'
+stdout '"reimain/shapes"'
+stdout 'shapes\.ShapeCircle\{5\}'
+stdout 'case shapes\.ShapeCircle'
+! stderr .
+
+exec rei run types
+stdout '^75$'
+stdout '^12$'
+stdout '^5$'
+! stderr .
 
 -- proj/mathx.rei --
 pub fn double(n: Int) -> Int {
@@ -70,3 +87,29 @@ pub fn fa(n: Int) -> Int { b.fb(n) }
 import "a"
 
 pub fn fb(n: Int) -> Int { a.fa(n) }
+-- types/shapes.rei --
+pub type Shape = Circle(radius: Int) | Rect(width: Int, height: Int)
+
+pub fn area(s: Shape) -> Int {
+  match s {
+    .Circle(r)  -> 3 * r * r
+    .Rect(w, h) -> w * h
+  }
+}
+-- types/main.rei --
+import "shapes"
+
+fn describe(s: shapes.Shape) -> Int {
+  match s {
+    .Circle(r)  -> r
+    .Rect(w, h) -> w * h
+  }
+}
+
+fn main() -> Unit {
+  let c: shapes.Shape = .Circle(5)
+  let r: shapes.Shape = .Rect(3, 4)
+  print_int(shapes.area(c))
+  print_int(shapes.area(r))
+  print_int(describe(c))
+}

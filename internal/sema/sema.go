@@ -387,6 +387,18 @@ func posOf(n ast.Node) token.Pos {
 func (c *checker) resolveType(t ast.Type) types.Type {
 	switch t := t.(type) {
 	case *ast.NamedType:
+		// A module-qualified type `mod.T` from an imported rei module resolves to
+		// its Go-qualified name (e.g. "geom.Shape"), which the foreign type was
+		// registered under in loadImports.
+		if t.Module != "" {
+			if iface := c.reiModules[t.Module]; iface != nil {
+				args := make([]types.Type, len(t.Args))
+				for i, a := range t.Args {
+					args[i] = c.resolveType(a)
+				}
+				return &types.Con{Name: iface.GoPkgName + "." + t.Name, Args: args}
+			}
+		}
 		if t.Module == "" && len(t.Args) == 0 {
 			if base, ok := types.LookupBase(t.Name); ok {
 				return base

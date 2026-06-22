@@ -28,10 +28,35 @@ func (c *checker) loadImports(m *ast.Module) {
 			}
 		}
 		// A rei-module import (resolved by the project builder) surfaces that
-		// module's exported schemes; everything else is a Go FFI package.
+		// module's exported functions and types; everything else is a Go FFI
+		// package. Exported types are registered under their Go-qualified name
+		// (e.g. "geom.Shape") so resolution, construction, and matching flow
+		// through the ordinary c.adts/c.records lookups and codegen emits the
+		// right `pkg.Type`.
 		if iface, ok := c.reiDeps[path]; ok {
 			c.reiModules[name] = iface
 			c.info.ReiModules[name] = iface
+			local, pkg := iface.localTypeNames(), iface.GoPkgName
+			for tn, a := range iface.ADTs {
+				q := pkg + "." + tn
+				vs := make([]*variantDef, len(a.variants))
+				for i, v := range a.variants {
+					fields := make([]types.Type, len(v.fields))
+					for j, ft := range v.fields {
+						fields[j] = qualifyType(ft, local, pkg)
+					}
+					vs[i] = &variantDef{name: v.name, fields: fields}
+				}
+				c.adts[q] = &adtDef{name: q, params: a.params, paramBounds: a.paramBounds, variants: vs}
+			}
+			for tn, r := range iface.Records {
+				q := pkg + "." + tn
+				fields := make([]fieldDef, len(r.fields))
+				for i, f := range r.fields {
+					fields[i] = fieldDef{name: f.name, typ: qualifyType(f.typ, local, pkg)}
+				}
+				c.records[q] = &recordDef{name: q, params: r.params, paramBounds: r.paramBounds, fields: fields}
+			}
 			continue
 		}
 		pkg, err := ffi.Load(path)

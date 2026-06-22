@@ -124,7 +124,8 @@ directory (`rei run examples/modules`). The full language is documented in
   `result.try` / `option.then`).
 - **Modules**: a directory is a project and each `.rei` file is a module
   compiling to its own Go package; `import "mod"` of a sibling surfaces its
-  `pub` functions for cross-module calls.
+  `pub` functions and `pub` types — `mod.fn(…)` calls and `mod.T` types
+  (constructed and pattern-matched) across modules, in topological order.
 - **Go interop**: `import "pkg"` surfaces a package's exported functions;
   `(T, error)` results marshal to `Result<T, Error>`.
 

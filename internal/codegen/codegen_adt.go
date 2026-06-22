@@ -40,6 +40,7 @@ func (e *emitter) constructor(x *ast.Constructor) string {
 	case "Result":
 		e.usedResult = true
 	}
+	e.noteForeign(ref.ADT) // cross-module constructor: pull in the owning package
 	structName := ref.ADT + ref.Variant
 	var sb strings.Builder
 	sb.WriteString(structName)
@@ -107,6 +108,7 @@ func (e *emitter) emitTypeSwitch(x *ast.MatchExpr, con *types.Con, rt types.Type
 			if ref == nil {
 				continue
 			}
+			e.noteForeign(ref.ADT) // cross-module match arm
 			e.line("case " + ref.ADT + ref.Variant + targs + ":")
 			e.indent++
 			e.bindConFields(tmp, ref, p)
@@ -272,6 +274,7 @@ func (e *emitter) emitIfLet(x *ast.IfExpr, rt types.Type) {
 		} else {
 			e.line("switch " + scrut + ".(type) {")
 		}
+		e.noteForeign(ref.ADT) // cross-module `if let` arm
 		e.line("case " + ref.ADT + ref.Variant + targs + ":")
 		e.indent++
 		if binds {

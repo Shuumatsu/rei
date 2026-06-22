@@ -1,12 +1,8 @@
-// mathx is a leaf module: a directory project (examples/modules) holds one
-// module per .rei file, and each `pub fn` here is callable from a sibling module
-// as `mathx.<fn>`. `cube` calls `square` within the module without a qualifier.
+// mathx is a leaf module: small integer helpers. In a directory project each
+// .rei file is a module, and every `pub fn` here is callable from a sibling
+// module as `mathx.<fn>`.
 pub fn square(n: Int) -> Int {
   n * n
-}
-
-pub fn cube(n: Int) -> Int {
-  n * square(n)
 }
 
 pub fn max2(a: Int, b: Int) -> Int {

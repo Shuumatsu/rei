@@ -12,6 +12,18 @@ import (
 // Constructors (S-Con, C-DotCon)
 // ---------------------------------------------------------------------------
 
+// adtKey is the table key for a (possibly module-qualified) type name: an
+// imported rei type `mod.T` is registered under its Go package name (e.g.
+// "geom.Shape"), matching how loadImports and codegen qualify it.
+func (c *checker) adtKey(tn *ast.TypeName) string {
+	if tn.Module != "" {
+		if iface := c.reiModules[tn.Module]; iface != nil {
+			return iface.GoPkgName + "." + tn.Name
+		}
+	}
+	return tn.Name
+}
+
 // synthConstructor types a qualified `D.C(ē)` or a bare prelude constructor.
 // A contextual `.C` has no synthesizable type and is an error here (it is typed
 // in checking mode against an expected type).
@@ -30,7 +42,7 @@ func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
 		c.bag.Errorf(posOf(e), "unknown constructor %s (bare constructors are reserved for the prelude; write Type.%s)", e.Con.Name, e.Con.Name)
 		return c.fresh()
 	}
-	adt, ok := c.adts[e.Con.Type.Name]
+	adt, ok := c.adts[c.adtKey(e.Con.Type)]
 	if !ok {
 		c.bag.Errorf(posOf(e), "unknown type %q", e.Con.Type.Name)
 		return c.fresh()
@@ -216,7 +228,7 @@ func (c *checker) checkConPattern(p *ast.ConPat, t types.Type) {
 		c.bag.Errorf(posOf(p), "type %s is not an ADT", con.Name)
 		return
 	}
-	if p.Con.Type != nil && p.Con.Type.Name != adt.name {
+	if p.Con.Type != nil && c.adtKey(p.Con.Type) != adt.name {
 		c.bag.Errorf(posOf(p), "constructor %s.%s does not belong to %s", p.Con.Type.Name, p.Con.Name, adt.name)
 	}
 	vd, ok := adt.variant(p.Con.Name)

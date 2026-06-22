@@ -32,6 +32,7 @@ type emitter struct {
 	adtVariants    map[string][]*ast.Variant // ADT name -> variants in declaration order
 	typeParamNames map[string][]string       // type name -> its parameter names
 	implements     map[string][]string       // type name -> interfaces it implements
+	foreignImport  map[string]string         // imported rei module's Go pkg name -> import path
 	indent         int
 	tmp            int                 // counter for generated temporaries
 	scopes         []map[string]string // shadow-renaming scope stack (DYNAMICS.md §5)
@@ -70,6 +71,7 @@ func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (s
 		adtVariants:    map[string][]*ast.Variant{},
 		typeParamNames: map[string][]string{},
 		implements:     map[string][]string{},
+		foreignImport:  map[string]string{},
 		usedTuples:     map[int]bool{},
 		usedModuleF:    map[string]bool{},
 	}
@@ -93,6 +95,23 @@ func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (s
 		case *ast.ImplDecl:
 			if d.Iface != nil {
 				e.implements[d.Type.Name] = append(e.implements[d.Type.Name], d.Iface.Name)
+			}
+		}
+	}
+	// Imported rei modules: register their exported types under Go-qualified
+	// names (e.g. "geom.Shape") so cross-module construction and matching resolve
+	// variant/field names, and record each module's import path so a qualified
+	// reference can pull in its package on demand.
+	for _, mod := range info.ReiModules {
+		e.foreignImport[mod.GoPkgName] = mod.GoImportPath
+		for _, td := range mod.TypeDecls {
+			q := mod.GoPkgName + "." + td.Name
+			e.typeParamNames[q] = td.Params
+			if sum, ok := td.Body.(*ast.SumBody); ok {
+				e.adtVariants[q] = sum.Variants
+				for _, v := range sum.Variants {
+					e.variants[q+"."+v.Name] = v
+				}
 			}
 		}
 	}
@@ -937,7 +956,8 @@ func (e *emitter) goType(t types.Type) string {
 		case "Error":
 			return "error" // the prelude Error interface is Go's error (DYNAMICS.md §6)
 		default:
-			return t.Name + e.goTypeArgs(t.Args) // user-defined (possibly generic) type
+			e.noteForeign(t.Name) // a "pkg.Type" from an imported rei module
+			return t.Name + e.goTypeArgs(t.Args)
 		}
 	case *types.Tuple:
 		e.usedTuples[len(t.Elems)] = true
@@ -958,6 +978,17 @@ func (e *emitter) goType(t types.Type) string {
 		return exported(t.Name) // Go type parameter (M6)
 	default:
 		return "any"
+	}
+}
+
+// noteForeign registers the Go import for a qualified name like "geom.Shape"
+// that refers to an imported rei module, so the package selector resolves. It is
+// a no-op for unqualified (local) names.
+func (e *emitter) noteForeign(qualified string) {
+	if i := strings.IndexByte(qualified, '.'); i > 0 {
+		if imp, ok := e.foreignImport[qualified[:i]]; ok {
+			e.imports[imp] = true
+		}
 	}
 }
 

@@ -1,12 +1,18 @@
-// geom builds on a sibling module: importing `mathx` makes its exported
-// functions available as `mathx.<fn>`. The project builder compiles `mathx`
-// first (topological order) so these calls resolve and type-check.
+// geom imports a sibling module (mathx) and exports a type of its own. A `pub
+// type` is usable from other modules as `geom.Shape` — including construction
+// and pattern matching. The project builder compiles mathx first (topological
+// order), so the cross-module calls into it resolve and type-check.
 import "mathx"
 
-pub fn square_area(side: Int) -> Int {
-  mathx.square(side)
+pub type Shape = Circle(radius: Int) | Rect(width: Int, height: Int)
+
+pub fn area(s: Shape) -> Int {
+  match s {
+    .Circle(r)  -> 3 * mathx.square(r)
+    .Rect(w, h) -> w * h
+  }
 }
 
-pub fn larger_area(a: Int, b: Int) -> Int {
-  mathx.max2(square_area(a), square_area(b))
+pub fn larger(a: Shape, b: Shape) -> Int {
+  mathx.max2(area(a), area(b))
 }
