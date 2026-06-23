@@ -111,8 +111,12 @@ fn main() -> Unit {
 
 See [`examples/`](examples/) for runnable programs — every single-file program
 there builds and runs (`rei run examples/shape.rei`, `rei run examples/tree.rei`),
-and [`examples/modules/`](examples/modules/) is a multi-module project run by
-directory (`rei run examples/modules`). The full language is documented in
+and the directory projects run the same way: [`examples/modules/`](examples/modules/)
+is a multi-module project, and [`examples/showcase/`](examples/showcase/) is one
+project exercising the whole module system at once — a sibling module's `pub`
+type, the rei-sourced prelude (`Option`/`option.map`), and an external rei library
+consumed through its `.d.rei` (`rei run examples/showcase`). The full language is
+documented in
 [`docs/spec/`](docs/spec/); highlights:
 
 - **Records and ADTs** with pattern matching and **exhaustiveness checking**.
@@ -169,7 +173,7 @@ internal/
   ffi/                Go package introspection via go/packages + go/types
   driver/             orchestrates parse → check → codegen → run
 docs/spec/            the normative language specification (source of truth)
-examples/             sample .rei programs (+ modules/, a multi-module project)
+examples/             sample .rei programs (+ modules/ and showcase/, directory projects)
 ```
 
 The compile pipeline is a left-to-right dependency chain:

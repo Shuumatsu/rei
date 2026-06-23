@@ -9,6 +9,7 @@ package driver
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -354,7 +355,7 @@ func RunProject(dir string) (int, *ProjectResult, error) {
 			return 1, pr, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte("module "+projModulePath+"\n\ngo 1.26\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(scratchGoMod(dir)), 0o644); err != nil {
 		return 1, pr, err
 	}
 
@@ -371,6 +372,44 @@ func RunProject(dir string) (int, *ProjectResult, error) {
 		return 1, pr, err
 	}
 	return 0, pr, nil
+}
+
+// scratchGoMod builds the go.mod for the run scratch module: the project's
+// module path plus its require/replace directives (so external rei dependencies
+// resolve), with relative replace targets rewritten to absolute paths since the
+// scratch module lives elsewhere. For a project with no go.mod it is just the
+// default module line.
+func scratchGoMod(dir string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "module %s\n\ngo 1.26\n", projectModulePath(dir))
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return b.String()
+	}
+	mf, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return b.String()
+	}
+	for _, r := range mf.Require {
+		fmt.Fprintf(&b, "\nrequire %s %s\n", r.Mod.Path, r.Mod.Version)
+	}
+	for _, r := range mf.Replace {
+		target := r.New.Path
+		if modfile.IsDirectoryPath(target) {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(dir, target)
+			}
+			if abs, err := filepath.Abs(target); err == nil {
+				target = abs // Go requires a replace directory to be rooted
+			}
+		}
+		if r.New.Version != "" {
+			fmt.Fprintf(&b, "\nreplace %s => %s %s\n", r.Old.Path, target, r.New.Version)
+		} else {
+			fmt.Fprintf(&b, "\nreplace %s => %s\n", r.Old.Path, target)
+		}
+	}
+	return b.String()
 }
 
 // ProjectHasErrors reports whether any project-level or per-module diagnostics
