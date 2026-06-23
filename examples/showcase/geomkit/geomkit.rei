@@ -4,3 +4,4 @@
 pub fn scale(n: Int, factor: Int) -> Int {
   n * factor
 }
+

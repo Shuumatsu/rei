@@ -16,7 +16,7 @@ import "shapes"
 import "rei.example/geomkit"
 
 fn safe_div(a: Int, b: Int) -> Option<Int> {
-  if b == 0 { None } else { Some(a / b) }
+  if b == 0 { None } else { option.then(Some(a / b), |n| Some(n)) }
 }
 
 fn main() -> Unit {
