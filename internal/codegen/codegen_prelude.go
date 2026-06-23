@@ -5,12 +5,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	"rei/internal/ast"
 	"rei/internal/ffi"
 	"rei/internal/sema"
-	"rei/internal/stdlib"
 	"rei/internal/token"
 	"rei/internal/types"
 )
@@ -86,13 +84,18 @@ func (e *emitter) listLit(x *ast.ListLit) string {
 	return lit
 }
 
-// moduleCall emits a prelude module-function call as `reilib_<mod>_<fn>(args)`.
+// moduleCall emits a prelude module-function call. option/result combinators are
+// calls into the shared rei standard-library package (`option.Map(…)`), imported
+// on demand; list/map stay inlined compiler primitives (`reilib_list_map(…)`).
 func (e *emitter) moduleCall(mod string, x *ast.MethodCall) string {
-	key := mod + "." + x.Name
-	e.usedModuleF[key] = true
+	e.usedModuleF[mod+"."+x.Name] = true
 	args := make([]string, len(x.Args))
 	for i, a := range x.Args {
 		args[i] = e.expr(a)
+	}
+	if mod == "option" || mod == "result" {
+		e.imports[stdModulePath+"/"+mod] = true
+		return mod + "." + exported(x.Name) + "(" + strings.Join(args, ", ") + ")"
 	}
 	return "reilib_" + mod + "_" + x.Name + "(" + strings.Join(args, ", ") + ")"
 }
@@ -214,15 +217,16 @@ func (e *emitter) runtime() string {
 		}
 	}
 
-	// Option/Result and their combinators are generated from the rei standard
-	// library (internal/stdlib); list combinators stay compiler primitives.
-	pieces := preludePieces()
 	var b strings.Builder
-	if e.usedOption {
-		b.WriteString(pieces["Option"])
+	// Option/Result resolve to the shared rei standard-library package via type
+	// aliases, so a value of `Option` is the *same* Go type across every compiled
+	// rei package (cross-library interoperability). A module that declares the type
+	// itself (the stdlib source) keeps its own definition.
+	if e.usedOption && !e.declaresType("Option") {
+		b.WriteString(e.preludeAlias("option", optionAliases))
 	}
-	if e.usedResult {
-		b.WriteString(pieces["Result"])
+	if e.usedResult && !e.declaresType("Result") {
+		b.WriteString(e.preludeAlias("result", resultAliases))
 	}
 	// Emit in a deterministic order so output is reproducible.
 	arities := make([]int, 0, len(e.usedTuples))
@@ -233,15 +237,15 @@ func (e *emitter) runtime() string {
 	for _, n := range arities {
 		b.WriteString(e.tupleRuntime(n))
 	}
+	// list/map combinators stay inlined primitives; option/result are calls into
+	// the shared package and emit no runtime here.
 	fns := make([]string, 0, len(e.usedModuleF))
 	for k := range e.usedModuleF {
 		fns = append(fns, k)
 	}
 	sort.Strings(fns)
 	for _, k := range fns {
-		if impl, ok := pieces[k]; ok {
-			b.WriteString(impl)
-		} else if impl, ok := combinatorRuntime[k]; ok {
+		if impl, ok := combinatorRuntime[k]; ok {
 			b.WriteString(impl)
 		}
 	}
@@ -267,39 +271,33 @@ func (e *emitter) tupleRuntime(n int) string {
 	return "type Tuple" + strconv.Itoa(n) + "[" + strings.Join(tps, ", ") + "] struct { " + strings.Join(fields, "; ") + " }\n\n"
 }
 
-var (
-	preludeOnce  sync.Once
-	preludePiece map[string]string
-)
+// stdModulePath is the Go module path of the shared rei standard library, whose
+// packages (option, result, …) are imported by every compiled rei program so the
+// prelude types are a single shared Go type across packages and libraries. The
+// driver materializes it for `rei run`/`rei build`.
+const stdModulePath = "rei.dev/std"
 
-// preludePieces generates, once, the Go runtime for the rei-authored prelude
-// (Option, Result, and their combinators) by compiling the internal/stdlib
-// modules. Keys are type names ("Option"/"Result") or combinator keys
-// ("option.map"); combinator functions are mangled to reilib_<module>_<fn> to
-// match the call sites moduleCall emits. This is the M-B source of truth: the
-// prelude runtime comes from rei, not hand-written Go.
-func preludePieces() map[string]string {
-	preludeOnce.Do(func() {
-		preludePiece = map[string]string{}
-		for _, m := range stdlib.Modules() {
-			info, _, bag := sema.CheckBootstrap(m.AST, nil)
-			if bag.HasErrors() {
-				panic("codegen: stdlib module " + m.Name + " failed to type-check")
-			}
-			e := newEmitter(m.Name+".rei", m.AST, info)
-			e.manglePrefix = "reilib_" + m.Name + "_"
-			e.noLines = true
-			for _, d := range m.AST.Decls {
-				switch d := d.(type) {
-				case *ast.TypeDecl:
-					preludePiece[d.Name] = e.capture(func() { e.typeDecl(d) })
-				case *ast.FnDecl:
-					preludePiece[m.Name+"."+d.Name] = e.capture(func() { e.fn(d) })
-				}
-			}
-		}
-	})
-	return preludePiece
+// Type aliases bind a package's bare prelude names to the shared package, so
+// `Option` is identical to rei.dev/std/option.Option everywhere (and constructor,
+// match, and `use` codegen need no qualification — the bare names are aliases).
+const optionAliases = "type Option[A any] = option.Option[A]\n" +
+	"type OptionSome[A any] = option.OptionSome[A]\n" +
+	"type OptionNone[A any] = option.OptionNone[A]\n\n"
+const resultAliases = "type Result[A any, E any] = result.Result[A, E]\n" +
+	"type ResultOk[A any, E any] = result.ResultOk[A, E]\n" +
+	"type ResultErr[A any, E any] = result.ResultErr[A, E]\n\n"
+
+// preludeAlias registers the shared package import and returns its alias block.
+func (e *emitter) preludeAlias(pkg, aliases string) string {
+	e.imports[stdModulePath+"/"+pkg] = true
+	return aliases
+}
+
+// declaresType reports whether this module declares the named type itself (the
+// stdlib modules declare Option/Result, so they must not alias to themselves).
+func (e *emitter) declaresType(name string) bool {
+	_, ok := e.adtVariants[name]
+	return ok
 }
 
 var combinatorRuntime = map[string]string{

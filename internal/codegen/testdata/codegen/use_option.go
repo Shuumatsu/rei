@@ -2,20 +2,12 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/option"
 )
 
-type Option[A any] interface{ isOption() }
-
-type OptionSome[A any] struct {
-	Value A
-}
-
-func (OptionSome[A]) isOption() {}
-
-type OptionNone[A any] struct {
-}
-
-func (OptionNone[A]) isOption() {}
+type Option[A any] = option.Option[A]
+type OptionSome[A any] = option.OptionSome[A]
+type OptionNone[A any] = option.OptionNone[A]
 
 //line use_option.rei:1:1
 func half(n int) Option[int] {

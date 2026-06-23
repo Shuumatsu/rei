@@ -4,24 +4,16 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"rei.dev/std/option"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
-type Option[A any] interface{ isOption() }
-
-type OptionSome[A any] struct {
-	Value A
-}
-
-func (OptionSome[A]) isOption() {}
-
-type OptionNone[A any] struct {
-}
-
-func (OptionNone[A]) isOption() {}
+type Option[A any] = option.Option[A]
+type OptionSome[A any] = option.OptionSome[A]
+type OptionNone[A any] = option.OptionNone[A]
 
 type Tuple2[T0 any, T1 any] struct {
 	F0 T0

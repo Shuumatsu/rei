@@ -2,21 +2,12 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/result"
 )
 
-type Result[A any, E any] interface{ isResult() }
-
-type ResultOk[A any, E any] struct {
-	Value A
-}
-
-func (ResultOk[A, E]) isResult() {}
-
-type ResultErr[A any, E any] struct {
-	Error E
-}
-
-func (ResultErr[A, E]) isResult() {}
+type Result[A any, E any] = result.Result[A, E]
+type ResultOk[A any, E any] = result.ResultOk[A, E]
+type ResultErr[A any, E any] = result.ResultErr[A, E]
 
 //line use_result.rei:1:1
 func safe_div(a int, b int) Result[int, string] {

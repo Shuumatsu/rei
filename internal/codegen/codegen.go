@@ -34,8 +34,6 @@ type emitter struct {
 	implements     map[string][]string       // type name -> interfaces it implements
 	foreignImport  map[string]string         // imported rei module's Go pkg name -> import path
 	indent         int
-	manglePrefix   string              // when set, top-level fn names become manglePrefix+name (prelude runtime)
-	noLines        bool                // suppress //line directives (for generated prelude pieces)
 	tmp            int                 // counter for generated temporaries
 	scopes         []map[string]string // shadow-renaming scope stack (DYNAMICS.md §5)
 	shadowN        int
@@ -185,9 +183,6 @@ func (e *emitter) line(s string) {
 // lineDirective emits a //line comment mapping the next emitted line back to the
 // rei source position (DYNAMICS.md §7).
 func (e *emitter) lineDirective(n ast.Node) {
-	if e.noLines {
-		return
-	}
 	start, _ := n.Span()
 	fmt.Fprintf(&e.b, "//line %s:%d:%d\n", e.file, start.Line, start.Col)
 }
@@ -551,7 +546,7 @@ func (e *emitter) fn(fn *ast.FnDecl) {
 	if types.IsUnit(result.Result) {
 		ret = ""
 	}
-	sig := fmt.Sprintf("func %s%s(%s)", e.fnName(fn), e.typeParams(sch), strings.Join(params, ", "))
+	sig := fmt.Sprintf("func %s%s(%s)", goFuncName(fn), e.typeParams(sch), strings.Join(params, ", "))
 	if ret != "" {
 		sig += " " + ret
 	}
@@ -914,16 +909,6 @@ func (e *emitter) builtinCall(name string, reiArgs []ast.Expr) (string, bool) {
 func isExprStmt(s ast.Stmt) bool {
 	_, ok := s.(*ast.ExprStmt)
 	return ok
-}
-
-// fnName is the Go name for a top-level function. The prelude runtime generator
-// sets manglePrefix so a stdlib `pub fn map` in module `option` becomes
-// `reilib_option_map`, matching what moduleCall emits at call sites.
-func (e *emitter) fnName(fn *ast.FnDecl) string {
-	if e.manglePrefix != "" {
-		return e.manglePrefix + fn.Name
-	}
-	return goFuncName(fn)
 }
 
 // goFuncName maps a rei function to its Go name: `main` stays `main`; a `pub`

@@ -85,7 +85,14 @@ func Run(path string) (int, *Result, error) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(res.Go), 0o644); err != nil {
 		return 1, res, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module reimain\n\ngo 1.26\n"), 0o644); err != nil {
+	gomod := "module reimain\n\ngo 1.26\n"
+	if usesStd(res.Go) { // program uses the prelude → wire in the shared std module
+		if err := materializeStd(filepath.Join(dir, ".reistd")); err != nil {
+			return 1, res, err
+		}
+		gomod = withStdReplace(gomod)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
 		return 1, res, err
 	}
 

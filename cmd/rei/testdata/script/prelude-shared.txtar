@@ -1,0 +1,32 @@
+# The prelude is a shared package, not inlined per module: Option/Result resolve
+# to rei.dev/std via type aliases, so a value produced in one module is the SAME
+# Go type in another. An Option made in boxa flows into boxb — which would not
+# compile if each module inlined its own distinct Option type.
+exec rei run interop
+stdout '^6$'
+! stderr .
+
+# The generated Go references the shared package and aliases the bare names.
+exec rei build interop
+stdout '"rei.dev/std/option"'
+stdout 'type Option\[A any\] = option\.Option\[A\]'
+! stderr .
+
+-- interop/boxa.rei --
+pub fn make(n: Int) -> Option<Int> {
+  Some(n)
+}
+-- interop/boxb.rei --
+pub fn bump(o: Option<Int>) -> Int {
+  match o {
+    .Some(v) -> v + 1
+    .None    -> 0
+  }
+}
+-- interop/main.rei --
+import "boxa"
+import "boxb"
+
+fn main() -> Unit {
+  print_int(boxb.bump(boxa.make(5)))
+}

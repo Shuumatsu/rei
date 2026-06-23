@@ -2,34 +2,17 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/option"
+	"rei.dev/std/result"
 )
 
-type Option[A any] interface{ isOption() }
+type Option[A any] = option.Option[A]
+type OptionSome[A any] = option.OptionSome[A]
+type OptionNone[A any] = option.OptionNone[A]
 
-type OptionSome[A any] struct {
-	Value A
-}
-
-func (OptionSome[A]) isOption() {}
-
-type OptionNone[A any] struct {
-}
-
-func (OptionNone[A]) isOption() {}
-
-type Result[A any, E any] interface{ isResult() }
-
-type ResultOk[A any, E any] struct {
-	Value A
-}
-
-func (ResultOk[A, E]) isResult() {}
-
-type ResultErr[A any, E any] struct {
-	Error E
-}
-
-func (ResultErr[A, E]) isResult() {}
+type Result[A any, E any] = result.Result[A, E]
+type ResultOk[A any, E any] = result.ResultOk[A, E]
+type ResultErr[A any, E any] = result.ResultErr[A, E]
 
 func reilib_list_filter[A any](xs []A, f func(A) bool) []A {
 	var out []A
@@ -49,20 +32,6 @@ func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
 		out[i] = f(x)
 	}
 	return out
-}
-
-func reilib_option_map[A any, B any](o Option[A], f func(A) B) Option[B] {
-	return func() Option[B] {
-		switch __m1 := o.(type) {
-		case OptionSome[A]:
-			x := __m1.Value
-			return OptionSome[B]{f(x)}
-		case OptionNone[A]:
-			return OptionNone[B]{}
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
 }
 
 //line prelude.rei:1:1
@@ -112,7 +81,7 @@ func main() {
 			panic("unreachable: non-exhaustive match")
 		}
 	}()
-	opt := reilib_option_map(OptionSome[int]{100}, func(n int) int {
+	opt := option.Map(OptionSome[int]{100}, func(n int) int {
 		return (n + 1)
 	})
 	fmt.Println(((total + v) + describe(opt)))

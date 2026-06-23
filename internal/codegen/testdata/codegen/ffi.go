@@ -2,23 +2,14 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/result"
 	"strconv"
 	"strings"
 )
 
-type Result[A any, E any] interface{ isResult() }
-
-type ResultOk[A any, E any] struct {
-	Value A
-}
-
-func (ResultOk[A, E]) isResult() {}
-
-type ResultErr[A any, E any] struct {
-	Error E
-}
-
-func (ResultErr[A, E]) isResult() {}
+type Result[A any, E any] = result.Result[A, E]
+type ResultOk[A any, E any] = result.ResultOk[A, E]
+type ResultErr[A any, E any] = result.ResultErr[A, E]
 
 //line ffi.rei:4:1
 func parse_and_double(s string) Result[int, error] {

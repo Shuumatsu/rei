@@ -355,7 +355,18 @@ func RunProject(dir string) (int, *ProjectResult, error) {
 			return 1, pr, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(scratchGoMod(dir)), 0o644); err != nil {
+	gomod := scratchGoMod(dir)
+	srcs := make([]string, 0, len(pr.Modules))
+	for _, m := range pr.Modules {
+		srcs = append(srcs, m.Go)
+	}
+	if usesStd(srcs...) {
+		if err := materializeStd(filepath.Join(tmp, ".reistd")); err != nil {
+			return 1, pr, err
+		}
+		gomod = withStdReplace(gomod)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(gomod), 0o644); err != nil {
 		return 1, pr, err
 	}
 
