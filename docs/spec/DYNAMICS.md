@@ -246,11 +246,13 @@ in both directions.
 
 ---
 
-## 7. `//line` directives and readability
+## 7. Readability
 
-Every emitted construct is preceded by `//line file.rei:NN:CC`, so that Go compiler errors
-and runtime panics report rei source positions. Output is run through
-`go/format.Source`, so it is `gofmt`-clean.
+Code generation builds a Go syntax tree (`go/ast`) and prints it through
+`go/format`, so the output is `gofmt`-clean. The generated Go does not carry
+`//line` directives, so Go compiler errors and runtime panics report positions in
+the generated `.go` rather than the originating `.rei`. Front-end diagnostics
+(parse, type, exhaustiveness, nil-safety) still report `.rei` positions directly.
 
 ---
 

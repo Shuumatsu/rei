@@ -115,29 +115,30 @@ func reiLowerFirst(s string) string {
 	return string(r)
 }
 
-//line debug.rei:1:1
 type Point struct {
 	X int
 	Y int
 }
 
-//line debug.rei:3:1
-type Shape interface{ isShape() }
+type Shape interface {
+	isShape()
+}
 
 type ShapeCircle struct {
 	Radius float64
 }
 
-func (ShapeCircle) isShape() {}
+func (ShapeCircle) isShape() {
+}
 
 type ShapeRect struct {
 	W float64
 	H float64
 }
 
-func (ShapeRect) isShape() {}
+func (ShapeRect) isShape() {
+}
 
-//line debug.rei:5:1
 func main() {
 	p := Point{X: 1, Y: 2}
 	s := ShapeRect{3.0, 4.0}

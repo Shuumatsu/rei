@@ -2,6 +2,8 @@ package codegen
 
 import (
 	"fmt"
+	goast "go/ast"
+	gotoken "go/token"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,31 +20,28 @@ import (
 // emitted on demand per program (DYNAMICS.md §2/§3).
 
 // closure emits a Go function literal.
-func (e *emitter) closure(x *ast.Closure) string {
+func (e *emitter) closure(x *ast.Closure) goast.Expr {
 	ft, ok := types.Force(e.info.Types[x]).(*types.Fn)
 	if !ok {
-		return "/* untyped closure */"
+		return rawExpr("/* untyped closure */")
 	}
 	e.pushScope()
 	defer e.popScope()
-	params := make([]string, len(x.Params))
+	params := &goast.FieldList{}
 	for i, cp := range x.Params {
-		params[i] = e.closureParam(cp.Pat) + " " + e.goType(ft.Params[i])
+		params.List = append(params.List, field(e.closureParam(cp.Pat), e.goType(ft.Params[i])))
 	}
-	ret := ""
+	fnType := &goast.FuncType{Params: params}
 	if !types.IsUnit(ft.Result) {
-		ret = " " + e.goType(ft.Result)
+		fnType.Results = results(e.goType(ft.Result))
 	}
-	inner := e.capture(func() {
-		if x.Result != nil {
-			if blk, ok := x.Body.(*ast.Block); ok {
-				e.block(blk, ft.Result)
-				return
-			}
-		}
-		e.armReturn(x.Body, ft.Result)
-	})
-	return "func(" + strings.Join(params, ", ") + ")" + ret + " {\n" + inner + "}"
+	var body []goast.Stmt
+	if blk, ok := x.Body.(*ast.Block); ok && x.Result != nil {
+		body = e.block(blk, ft.Result)
+	} else {
+		body = e.tailStmt(x.Body, ft.Result)
+	}
+	return &goast.FuncLit{Type: fnType, Body: &goast.BlockStmt{List: body}}
 }
 
 func (e *emitter) closureParam(p ast.Pattern) string {
@@ -54,32 +53,27 @@ func (e *emitter) closureParam(p ast.Pattern) string {
 	}
 }
 
-func (e *emitter) tupleLit(x *ast.TupleLit) string {
+func (e *emitter) tupleLit(x *ast.TupleLit) goast.Expr {
 	tt, ok := types.Force(e.info.Types[x]).(*types.Tuple)
 	if !ok {
-		return "/* untyped tuple */"
+		return rawExpr("/* untyped tuple */")
 	}
 	e.usedTuples[len(tt.Elems)] = true
-	parts := make([]string, len(x.Elems))
-	for i, el := range x.Elems {
-		parts[i] = e.expr(el)
+	return &goast.CompositeLit{
+		Type: instantiate(ident(tupleName(len(tt.Elems))), e.goTypeArgs(tt.Elems)),
+		Elts: e.exprs(x.Elems),
 	}
-	return tupleName(len(tt.Elems)) + e.goTypeArgs(tt.Elems) + "{" + strings.Join(parts, ", ") + "}"
 }
 
-func (e *emitter) listLit(x *ast.ListLit) string {
+func (e *emitter) listLit(x *ast.ListLit) goast.Expr {
 	ct, ok := types.Force(e.info.Types[x]).(*types.Con)
-	elemGo := "any"
+	var elemGo goast.Expr = ident("any")
 	if ok && len(ct.Args) == 1 {
 		elemGo = e.goType(ct.Args[0])
 	}
-	parts := make([]string, len(x.Elems))
-	for i, el := range x.Elems {
-		parts[i] = e.expr(el)
-	}
-	lit := "[]" + elemGo + "{" + strings.Join(parts, ", ") + "}"
+	lit := &goast.CompositeLit{Type: &goast.ArrayType{Elt: elemGo}, Elts: e.exprs(x.Elems)}
 	if x.HasTail {
-		return "append(" + lit + ", " + e.expr(x.Tail) + "...)"
+		return &goast.CallExpr{Fun: ident("append"), Args: []goast.Expr{lit, e.expr(x.Tail)}, Ellipsis: 1}
 	}
 	return lit
 }
@@ -87,58 +81,54 @@ func (e *emitter) listLit(x *ast.ListLit) string {
 // moduleCall emits a prelude module-function call. option/result combinators are
 // calls into the shared rei standard-library package (`option.Map(…)`), imported
 // on demand; list/map stay inlined compiler primitives (`reilib_list_map(…)`).
-func (e *emitter) moduleCall(mod string, x *ast.MethodCall) string {
+func (e *emitter) moduleCall(mod string, x *ast.MethodCall) goast.Expr {
 	e.usedModuleF[mod+"."+x.Name] = true
-	args := make([]string, len(x.Args))
-	for i, a := range x.Args {
-		args[i] = e.expr(a)
-	}
+	args := e.exprs(x.Args)
 	if mod == "option" || mod == "result" {
 		e.imports[stdModulePath+"/"+mod] = true
-		return mod + "." + exported(x.Name) + "(" + strings.Join(args, ", ") + ")"
+		return call(qualified(mod, exported(x.Name)), args...)
 	}
-	return "reilib_" + mod + "_" + x.Name + "(" + strings.Join(args, ", ") + ")"
+	return call(ident("reilib_"+mod+"_"+x.Name), args...)
 }
 
 // bindTuplePat binds the elements of a tuple pattern from a path expression
-// (e.g. `__t` or `__t.F0`), recursing into nested tuples.
-func (e *emitter) bindTuplePat(p *ast.TuplePat, path string) {
+// (e.g. `__m1` or `__m1.F0`), recursing into nested tuples.
+func (e *emitter) bindTuplePat(p *ast.TuplePat, path goast.Expr) []goast.Stmt {
+	var out []goast.Stmt
 	for i, sub := range p.Elems {
-		field := path + ".F" + strconv.Itoa(i)
+		field := sel(path, "F"+strconv.Itoa(i))
 		switch sp := sub.(type) {
 		case *ast.BindPat:
 			g := e.declare(sp.Name)
-			e.line(g + " := " + field)
-			e.line("_ = " + g)
+			out = append(out, define(ident(g), field), blank(ident(g)))
 		case *ast.WildcardPat:
 			// nothing to bind
 		case *ast.TuplePat:
-			e.bindTuplePat(sp, field)
+			out = append(out, e.bindTuplePat(sp, field)...)
 		default:
-			e.line("// let: unsupported tuple sub-pattern (codegen)")
+			out = append(out, rawStmt("// let: unsupported tuple sub-pattern (codegen)"))
 		}
 	}
+	return out
 }
 
 // useEarlyReturn emits the specialized early-return form of a recognized `use`
 // (DYNAMICS.md §5). The propagated error/None re-wraps at the enclosing result
 // type; the continuation is emitted inline.
-func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) {
+func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goast.Stmt {
 	argT, _ := types.Force(e.info.Types[info.ArgExpr]).(*types.Con)
 	resT, _ := types.Force(expected).(*types.Con)
 	tmp := e.freshTmp()
-	e.line(tmp + " := " + e.expr(info.ArgExpr))
+	out := []goast.Stmt{define(ident(tmp), e.expr(info.ArgExpr))}
 
-	bind := func(goExpr string) {
+	bind := func(goExpr goast.Expr) []goast.Stmt {
 		if len(info.Pats) == 1 {
 			if bp, ok := info.Pats[0].(*ast.BindPat); ok {
 				g := e.declare(bp.Name)
-				e.line(g + " := " + goExpr)
-				e.line("_ = " + g)
-				return
+				return []goast.Stmt{define(ident(g), goExpr), blank(ident(g))}
 			}
 		}
-		e.line("_ = " + goExpr)
+		return []goast.Stmt{blank(goExpr)}
 	}
 
 	switch info.Module + "." + info.Fn {
@@ -146,55 +136,84 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) {
 		aA, aE := e.goType(argT.Args[0]), e.goType(argT.Args[1])
 		rB, rE := e.goType(resT.Args[0]), e.goType(resT.Args[1])
 		errv := e.freshTmp()
-		e.line("if " + errv + ", __is := " + tmp + ".(ResultErr[" + aA + ", " + aE + "]); __is {")
-		e.indent++
-		e.line("return ResultErr[" + rB + ", " + rE + "]{" + errv + ".Error}")
-		e.indent--
-		e.line("}")
-		bind(tmp + ".(ResultOk[" + aA + ", " + aE + "]).Value")
+		// if errv, __is := tmp.(ResultErr[aA, aE]); __is { return ResultErr[rB, rE]{errv.Error} }
+		out = append(out, &goast.IfStmt{
+			Init: &goast.AssignStmt{
+				Lhs: []goast.Expr{ident(errv), ident("__is")},
+				Tok: gotoken.DEFINE,
+				Rhs: []goast.Expr{&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("ResultErr"), []goast.Expr{aA, aE})}},
+			},
+			Cond: ident("__is"),
+			Body: &goast.BlockStmt{List: []goast.Stmt{ret(&goast.CompositeLit{
+				Type: instantiate(ident("ResultErr"), []goast.Expr{rB, rE}),
+				Elts: []goast.Expr{sel(ident(errv), "Error")},
+			})}},
+		})
+		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("ResultOk"), []goast.Expr{aA, aE})}, "Value"))...)
 	case "option.then":
 		aA := e.goType(argT.Args[0])
 		rB := e.goType(resT.Args[0])
-		e.line("if _, __is := " + tmp + ".(OptionNone[" + aA + "]); __is {")
-		e.indent++
-		e.line("return OptionNone[" + rB + "]{}")
-		e.indent--
-		e.line("}")
-		bind(tmp + ".(OptionSome[" + aA + "]).Value")
+		// if _, __is := tmp.(OptionNone[aA]); __is { return OptionNone[rB]{} }
+		out = append(out, &goast.IfStmt{
+			Init: &goast.AssignStmt{
+				Lhs: []goast.Expr{ident("_"), ident("__is")},
+				Tok: gotoken.DEFINE,
+				Rhs: []goast.Expr{&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("OptionNone"), []goast.Expr{aA})}},
+			},
+			Cond: ident("__is"),
+			Body: &goast.BlockStmt{List: []goast.Stmt{ret(&goast.CompositeLit{Type: instantiate(ident("OptionNone"), []goast.Expr{rB})})}},
+		})
+		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("OptionSome"), []goast.Expr{aA})}, "Value"))...)
 	}
-	e.block(info.Rest, expected) // the continuation, inline
+	return append(out, e.block(info.Rest, expected)...) // the continuation, inline
 }
 
 // ffiCall emits a call to an imported Go function, with (T, error) → Result
 // boundary marshaling (DYNAMICS.md §6).
-func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) string {
+func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 	sig := pkg.Funcs[x.Name]
 	if sig == nil {
-		return "/* unknown foreign function */"
+		return rawExpr("/* unknown foreign function */")
 	}
 	e.imports[pkg.Path] = true
-	args := make([]string, len(x.Args))
-	for i, a := range x.Args {
-		args[i] = e.expr(a)
-	}
-	goCall := pkg.Name + "." + sig.GoName + "(" + strings.Join(args, ", ") + ")"
+	goCall := call(qualified(pkg.Name, sig.GoName), e.exprs(x.Args)...)
 
 	if sig.Wrap != ffi.WrapError {
 		return goCall
 	}
 	// (T, error) → Result<T, Error>, wrapped at the boundary so no nil enters
-	// rei-typed code.
+	// rei-typed code:
+	//   func() Result[T, error] {
+	//     v, err := goCall
+	//     if err != nil { return ResultErr[T, error]{err} }
+	//     return ResultOk[T, error]{v}
+	//   }()
 	resT := e.goType(e.info.Types[x]) // Result[T, error]
 	con, _ := types.Force(e.info.Types[x]).(*types.Con)
-	tGo := "any"
+	var tGo goast.Expr = ident("any")
 	if con != nil && len(con.Args) == 2 {
 		tGo = e.goType(con.Args[0])
 	}
 	v, err := e.freshTmp(), e.freshTmp()
-	var b strings.Builder
-	fmt.Fprintf(&b, "func() %s { %s, %s := %s; if %s != nil { return ResultErr[%s, error]{%s} }; return ResultOk[%s, error]{%s} }()",
-		resT, v, err, goCall, err, tGo, err, tGo, v)
-	return b.String()
+	body := []goast.Stmt{
+		&goast.AssignStmt{Lhs: []goast.Expr{ident(v), ident(err)}, Tok: gotoken.DEFINE, Rhs: []goast.Expr{goCall}},
+		&goast.IfStmt{
+			Cond: &goast.BinaryExpr{X: ident(err), Op: gotoken.NEQ, Y: ident("nil")},
+			Body: &goast.BlockStmt{List: []goast.Stmt{ret(&goast.CompositeLit{
+				Type: instantiate(ident("ResultErr"), []goast.Expr{tGo, ident("error")}),
+				Elts: []goast.Expr{ident(err)},
+			})}},
+		},
+		ret(&goast.CompositeLit{
+			Type: instantiate(ident("ResultOk"), []goast.Expr{tGo, ident("error")}),
+			Elts: []goast.Expr{ident(v)},
+		}),
+	}
+	lit := &goast.FuncLit{
+		Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(resT)},
+		Body: &goast.BlockStmt{List: body},
+	}
+	return call(lit)
 }
 
 func isPreludeModuleName(name string) bool {
@@ -324,46 +343,49 @@ var combinatorRuntime = map[string]string{
 // renders values in rei syntax via reiShow, as opposed to a passthrough Go fmt).
 // Output goes to stderr so it never pollutes the program's stdout. printf does
 // not append a newline (the format owns it); print does.
-func (e *emitter) debugCall(x *ast.MethodCall) string {
+func (e *emitter) debugCall(x *ast.MethodCall) goast.Expr {
 	e.usedShow = true
 	e.imports["os"] = true
 	switch x.Name {
 	case "print":
 		if len(x.Args) != 1 {
-			return "/* debug.print: bad arity */"
+			return rawExpr("/* debug.print: bad arity */")
 		}
-		return "os.Stderr.WriteString(reiShow(" + e.expr(x.Args[0]) + ") + \"\\n\")"
+		// os.Stderr.WriteString(reiShow(arg) + "\n")
+		return call(sel(sel(ident("os"), "Stderr"), "WriteString"),
+			&goast.BinaryExpr{X: call(ident("reiShow"), e.expr(x.Args[0])), Op: gotoken.ADD, Y: strLit("\n")})
 	case "printf":
 		return e.debugPrintf(x)
 	}
-	return "/* unknown debug function */"
+	return rawExpr("/* unknown debug function */")
 }
 
 // debugPrintf expands `debug.printf("… {} …", ā)` at compile time into a string
 // concatenation with one reiShow(arg) per `{}` hole. The format must be a string
 // literal (the checker enforces this and the hole/arg count); here we only emit.
-func (e *emitter) debugPrintf(x *ast.MethodCall) string {
+func (e *emitter) debugPrintf(x *ast.MethodCall) goast.Expr {
+	write := func(arg goast.Expr) goast.Expr {
+		return call(sel(sel(ident("os"), "Stderr"), "WriteString"), arg)
+	}
 	lit, ok := x.Args[0].(*ast.Literal)
 	if !ok || lit.Kind != token.STRING {
-		return "/* debug.printf: format must be a string literal */"
+		return rawExpr("/* debug.printf: format must be a string literal */")
 	}
 	segs, ok := parseFormatSegments(lit.Lit)
 	if !ok { // unparseable (e.g. raw string): print it verbatim
-		return "os.Stderr.WriteString(" + lit.Lit + ")"
+		return write(&goast.BasicLit{Kind: gotoken.STRING, Value: lit.Lit})
 	}
 	args := x.Args[1:]
-	var b strings.Builder
-	b.WriteString("os.Stderr.WriteString(")
-	b.WriteString(strconv.Quote(segs[0]))
+	// Fold the segments and holes into a left-associative `a + b + c` chain.
+	expr := goast.Expr(strLit(segs[0]))
 	for i := 1; i < len(segs); i++ {
-		hole := `""` // missing arg — the checker already reported the mismatch
+		var hole goast.Expr = strLit("") // missing arg — the checker already reported the mismatch
 		if i-1 < len(args) {
-			hole = "reiShow(" + e.expr(args[i-1]) + ")"
+			hole = call(ident("reiShow"), e.expr(args[i-1]))
 		}
-		b.WriteString(" + " + hole + " + " + strconv.Quote(segs[i]))
+		expr = &goast.BinaryExpr{X: &goast.BinaryExpr{X: expr, Op: gotoken.ADD, Y: hole}, Op: gotoken.ADD, Y: strLit(segs[i])}
 	}
-	b.WriteString(")")
-	return b.String()
+	return write(expr)
 }
 
 // parseFormatSegments splits a quoted format literal into the literal text around

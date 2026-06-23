@@ -1,12 +1,11 @@
 // Package source models a loaded .rei source file and the line table needed to
 // render positions as line:col and to extract source snippets for diagnostics
-// (internal/diag) and for the //line directives emitted by code generation
-// (DYNAMICS.md §7).
+// (internal/diag).
 package source
 
 // File is an in-memory source file with a precomputed line index.
 type File struct {
-	Name string // path as the user named it, used in diagnostics and //line
+	Name string // path as the user named it, used in diagnostics
 	Src  string // the full source text (UTF-8)
 
 	// lineStarts[i] is the byte offset at which line i+1 begins. lineStarts[0]

@@ -66,12 +66,12 @@ func TestGolden(t *testing.T) {
 	}
 }
 
-// TestEmitIsGoFormatted asserts emitted output is byte-for-byte gofmt-clean and
-// carries //line directives (DYNAMICS.md §7).
+// TestEmitProperties asserts emitted output is well-formed Go and, since codegen
+// builds a go/ast, carries no //line directives.
 func TestEmitProperties(t *testing.T) {
 	out := emit(t, "p.rei", "fn compute() -> Int {\n  let x = 2 + 3\n  x * 7\n}\nfn main() -> Unit { print_int(compute()) }")
-	if !strings.Contains(out, "//line p.rei:") {
-		t.Errorf("missing //line directive:\n%s", out)
+	if strings.Contains(out, "//line") {
+		t.Errorf("unexpected //line directive:\n%s", out)
 	}
 	if !strings.Contains(out, "func main()") || !strings.Contains(out, "fmt.Println") {
 		t.Errorf("unexpected output:\n%s", out)

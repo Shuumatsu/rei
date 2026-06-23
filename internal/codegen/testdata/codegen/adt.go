@@ -4,58 +4,63 @@ import (
 	"fmt"
 )
 
-//line adt.rei:1:1
-type Shape interface{ isShape() }
+type Shape interface {
+	isShape()
+}
 
 type ShapeCircle struct {
 	Radius float64
 }
 
-func (ShapeCircle) isShape() {}
+func (ShapeCircle) isShape() {
+}
 
 type ShapeRect struct {
 	W float64
 	H float64
 }
 
-func (ShapeRect) isShape() {}
+func (ShapeRect) isShape() {
+}
 
-//line adt.rei:3:1
-type Color interface{ isColor() }
+type Color interface {
+	isColor()
+}
 
 type ColorRed struct {
 }
 
-func (ColorRed) isColor() {}
+func (ColorRed) isColor() {
+}
 
 type ColorGreen struct {
 }
 
-func (ColorGreen) isColor() {}
+func (ColorGreen) isColor() {
+}
 
 type ColorBlue struct {
 }
 
-func (ColorBlue) isColor() {}
+func (ColorBlue) isColor() {
+}
 
-//line adt.rei:5:1
 func Area(s Shape) float64 {
 	return func() float64 {
 		switch __m1 := s.(type) {
 		case ShapeCircle:
 			r := __m1.Radius
-			return ((3.14159 * r) * r)
+			return 3.14159 * r * r
 		case ShapeRect:
 			w := __m1.W
 			h := __m1.H
-			return (w * h)
+			return w * h
 		default:
 			panic("unreachable: non-exhaustive match")
 		}
 	}()
 }
 
-//line adt.rei:12:1
 func name(c Color) int {
 	return func() int {
 		switch c.(type) {
@@ -71,7 +76,6 @@ func name(c Color) int {
 	}()
 }
 
-//line adt.rei:20:1
 func main() {
 	s := ShapeCircle{2.0}
 	_ = s

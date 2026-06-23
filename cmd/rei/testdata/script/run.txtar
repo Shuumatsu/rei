@@ -1,7 +1,7 @@
 # `rei build` prints gofmt-clean Go; `rei run` compiles and executes it.
 exec rei build prog.rei
 stdout 'package main'
-stdout '//line prog.rei'
+! stdout '//line'
 stdout 'func main\(\)'
 ! stderr .
 

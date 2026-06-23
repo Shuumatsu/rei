@@ -13,8 +13,8 @@ rei adds three things Go lacks:
 It targets Go because Go gives us, for free, exactly the things that make this
 combination cheap to build: a GC (so we need **no borrow checker**), generics
 (so ADTs and `Option`/`Result` map almost 1:1), goroutines/channels (concurrency
-for free), a vast ecosystem (interop), and `go/format` + `//line` directives
-(so generated code is both pretty *and* debuggable back to `.rei` source).
+for free), a vast ecosystem (interop), and `go/ast` + `go/format`
+(so generated code is built structurally and printed `gofmt`-clean).
 
 ---
 
@@ -686,13 +686,15 @@ non-nil and wants to skip the wrap. Explicit, greppable, rare.
 
 ## 10. Codegen strategy
 
-- **Emit Go as structured text, then run `go/format.Source`** to canonicalize. This
-  yields `gofmt`-clean output with far less effort than hand-building `go/ast` nodes.
-  (Switching to `go/ast` + `go/printer` is a possible later refinement.)
-- **`//line` directives**: before each emitted construct, write `//line file.rei:NN`.
-  Go honors these in panics *and* compiler errors, so runtime stack traces and
-  `go build` errors point back to `.rei` source. This is what makes generated code
-  debuggable.
+- **Build a `go/ast` and print it with `go/format`.** Each rei construct becomes a
+  real Go syntax node; `go/printer` supplies exactly the parentheses an expression
+  tree needs, and the final `go/format.Source` pass canonicalizes the output to be
+  `gofmt`-clean. (The static runtime prelude — `reiShow`, the `Option`/`Result`
+  aliases, `TupleN`, list combinators — stays as vetted Go source text spliced in
+  before the generated declarations.)
+- **No `//line` directives.** Generated Go reports its own positions in `go build`
+  errors and runtime panics; front-end diagnostics report `.rei` positions
+  directly (internal/diag).
 - **Naming**: snake_case→exported/unexported Go per `pub`; constructors keep
   CamelCase; record fields → exported Go fields. A **mangling** pass renames
   identifiers that collide with Go keywords (`range`, `type`, `func`, `chan`, …),
@@ -739,7 +741,7 @@ rei/
     check/            # inference, exhaustiveness, nil-safety
     core/             # desugared core IR
     desugar/          # use / |> / if-let lowering
-    codegen/          # core IR → Go text (+ //line, go/format)
+    codegen/          # core IR → go/ast → go/format
     ffi/              # go/packages reader + binding/shim generation
     driver/           # orchestration + `go build`
   runtime/            # rei stdlib in Go: result, option, list, ref, ...
@@ -800,7 +802,7 @@ pub fn lookup(s: String) -> Result<String, LookupError> {
 }
 ```
 
-Generated `user.go` (optimized `use`, `//line` directives, `gofmt`-clean):
+Generated `user.go` (optimized `use`, `gofmt`-clean):
 
 ```go
 package user
@@ -830,18 +832,14 @@ type Invalid struct{ Reason string }
 func (NotFound) isLookupError() {}
 func (Invalid) isLookupError()  {}
 
-//line user.rei:11
 func parseId(s string) result.Result[int, LookupError] {
 	v, err := strconv.Atoi(s)
 	if err != nil {
-		//line user.rei:13
 		return result.Err[int, LookupError](Invalid{Reason: "not a number"})
 	}
-	//line user.rei:12
 	return result.Ok[int, LookupError](v)
 }
 
-//line user.rei:18
 func find(id int) result.Result[User, LookupError] {
 	switch id {
 	case 1:
@@ -851,7 +849,6 @@ func find(id int) result.Result[User, LookupError] {
 	}
 }
 
-//line user.rei:25
 func Lookup(s string) result.Result[string, LookupError] {
 	r0 := parseId(s)
 	if !r0.IsOk() {
@@ -859,14 +856,12 @@ func Lookup(s string) result.Result[string, LookupError] {
 	}
 	id := r0.Value()
 
-	//line user.rei:27
 	r1 := find(id)
 	if !r1.IsOk() {
 		return result.Err[string, LookupError](r1.Err())
 	}
 	user := r1.Value()
 
-	//line user.rei:28
 	switch user := user.(type) {
 	case Member:
 		return result.Ok[string, LookupError](user.Name)
@@ -895,7 +890,7 @@ func Lookup(s string) result.Result[string, LookupError] {
 - **M5b — Interfaces & deriving**: `interface`/`impl`, method codegen, structural
   satisfaction + Go-interface interop, `derive(Eq, Ord, Show, Hash, Clone)`, and
   `where`-bound checking + Go-constraint emission.
-- **M6 — Readable polish**: `//line` directives, the recognized-combinator
+- **M6 — Readable polish**: `go/ast`-based emission, the recognized-combinator
   optimization for `use`, `go/format` integration, name mangling.
 - **M7 — Tooling**: `rei build/run/fmt/bind`, span-accurate diagnostics; LSP later.
 

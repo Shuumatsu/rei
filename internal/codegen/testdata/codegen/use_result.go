@@ -9,18 +9,16 @@ type Result[A any, E any] = result.Result[A, E]
 type ResultOk[A any, E any] = result.ResultOk[A, E]
 type ResultErr[A any, E any] = result.ResultErr[A, E]
 
-//line use_result.rei:1:1
 func safe_div(a int, b int) Result[int, string] {
 	return func() Result[int, string] {
 		if b == 0 {
 			return ResultErr[int, string]{"div by zero"}
 		} else {
-			return ResultOk[int, string]{(a / b)}
+			return ResultOk[int, string]{a / b}
 		}
 	}()
 }
 
-//line use_result.rei:5:1
 func compute(a int, b int, c int) Result[int, string] {
 	__m1 := safe_div(a, b)
 	if __m2, __is := __m1.(ResultErr[int, string]); __is {
@@ -34,10 +32,9 @@ func compute(a int, b int, c int) Result[int, string] {
 	}
 	y := __m3.(ResultOk[int, string]).Value
 	_ = y
-	return ResultOk[int, string]{(y + 1)}
+	return ResultOk[int, string]{y + 1}
 }
 
-//line use_result.rei:11:1
 func main() {
 	r := func() int {
 		switch __m5 := compute(100, 5, 2).(type) {
@@ -45,7 +42,7 @@ func main() {
 			v := __m5.Value
 			return v
 		case ResultErr[int, string]:
-			return (-1)
+			return -1
 		default:
 			panic("unreachable: non-exhaustive match")
 		}
@@ -56,10 +53,10 @@ func main() {
 			v__1 := __m6.Value
 			return v__1
 		case ResultErr[int, string]:
-			return (-99)
+			return -99
 		default:
 			panic("unreachable: non-exhaustive match")
 		}
 	}()
-	fmt.Println((r + bad))
+	fmt.Println(r + bad)
 }

@@ -1,31 +1,35 @@
 // Package codegen translates checked rei (the decorated surface AST plus
-// sema.Info) into Go source text, which the driver then runs through
-// go/format.Source (DYNAMICS.md). Emitting text — rather than building a go/ast —
-// is what lets us interleave `//line file.rei:NN:CC` directives so Go compiler
-// errors and panics map back to rei source positions (DYNAMICS.md §7).
+// sema.Info) into Go source. It builds a real Go syntax tree (go/ast) and prints
+// it with go/format, so the output is gofmt-clean and go/printer supplies exactly
+// the parentheses each expression requires (DYNAMICS.md).
 //
-// M3 covers functions over base types: blocks via result-placement (§4), `let`,
-// fully-parenthesized operators (rei's precedence table differs from Go's, so we
-// parenthesize to preserve meaning), and a temporary print built-in. Records,
-// ADTs, generics, tuples, references, and `use` arrive in later milestones.
+// Generated code does not carry `//line` directives: Go compiler errors and
+// runtime panics report positions in the generated `.go`, not the originating
+// `.rei`. (Front-end diagnostics still point at `.rei` source via internal/diag.)
+//
+// Records, ADTs, generics, tuples, references, and `use` are covered; blocks use
+// result-placement (§4) and control-flow used as a value is lowered to an
+// immediately-invoked function literal.
 package codegen
 
 import (
 	"fmt"
+	goast "go/ast"
 	"go/format"
+	gotoken "go/token"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"rei/internal/ast"
 	"rei/internal/sema"
+	"rei/internal/token"
 	"rei/internal/types"
 )
 
 type emitter struct {
 	info           *sema.Info
-	file           string
-	b              strings.Builder
 	imports        map[string]bool
 	fns            map[string]*ast.FnDecl    // for resolving function references
 	variants       map[string]*ast.Variant   // "ADT.Variant" -> variant (field names/order)
@@ -33,9 +37,8 @@ type emitter struct {
 	typeParamNames map[string][]string       // type name -> its parameter names
 	implements     map[string][]string       // type name -> interfaces it implements
 	foreignImport  map[string]string         // imported rei module's Go pkg name -> import path
-	indent         int
-	tmp            int                 // counter for generated temporaries
-	scopes         []map[string]string // shadow-renaming scope stack (DYNAMICS.md §5)
+	tmp            int                       // counter for generated temporaries
+	scopes         []map[string]string       // shadow-renaming scope stack (DYNAMICS.md §5)
 	shadowN        int
 
 	// Runtime usage tracking, to emit only the prelude the program needs.
@@ -53,7 +56,8 @@ func (e *emitter) freshTmp() string {
 
 // Emit produces gofmt-clean Go source for a checked module. The returned string
 // is formatted; on a formatting failure the unformatted source is returned with
-// the error so the caller can show what was generated.
+// the error so the caller can show what was generated. (file is retained for API
+// compatibility; codegen no longer threads source positions into the output.)
 func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 	return EmitPackage(file, m, info, packageName(m))
 }
@@ -61,10 +65,9 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 // newEmitter builds an emitter for module m, registering its declarations (and
 // any imported rei modules' exported types) so constructor/match/field codegen
 // can resolve names. It does not emit anything yet.
-func newEmitter(file string, m *ast.Module, info *sema.Info) *emitter {
+func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	e := &emitter{
 		info:           info,
-		file:           file,
 		imports:        map[string]bool{},
 		fns:            map[string]*ast.FnDecl{},
 		variants:       map[string]*ast.Variant{},
@@ -122,36 +125,56 @@ func newEmitter(file string, m *ast.Module, info *sema.Info) *emitter {
 // it so each rei module emits its own Go package (named after the module) while
 // the entry module stays `package main`.
 func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (string, error) {
-	e := newEmitter(file, m, info)
+	e := newEmitter(m, info)
 
-	var body strings.Builder
+	var decls []goast.Decl
 	for _, d := range m.Decls {
 		switch d := d.(type) {
 		case *ast.TypeDecl:
-			e.typeDecl(d)
+			decls = append(decls, e.typeDecl(d)...)
 		case *ast.InterfaceDecl:
-			e.interfaceDecl(d)
+			decls = append(decls, e.interfaceDecl(d))
 		case *ast.ImplDecl:
-			e.implDecl(d)
+			decls = append(decls, e.implDecl(d)...)
 		case *ast.FnDecl:
-			e.fn(d)
+			decls = append(decls, e.fn(d))
 		}
 	}
-	body.WriteString(e.b.String())
 
-	runtime := e.runtime() // computes usage; must run before assembling
+	// Render each top-level declaration independently and separate them with a
+	// blank line: go/printer does not insert blank lines between synthetic
+	// (position-less) declarations, so we do it here. The final format.Source
+	// pass canonicalizes spacing, parentheses, and import grouping.
+	fset := gotoken.NewFileSet()
+	var body strings.Builder
+	for i, d := range decls {
+		if i > 0 {
+			body.WriteString("\n\n")
+		}
+		if err := format.Node(&body, fset, d); err != nil {
+			return "", fmt.Errorf("internal error: could not print generated declaration: %w", err)
+		}
+	}
+
+	runtime := e.runtime() // computes usage; must run before assembling imports
 
 	var out strings.Builder
 	fmt.Fprintf(&out, "package %s\n\n", pkgName)
 	if len(e.imports) > 0 {
-		out.WriteString("import (\n")
+		imps := make([]string, 0, len(e.imports))
 		for imp := range e.imports {
+			imps = append(imps, imp)
+		}
+		sort.Strings(imps)
+		out.WriteString("import (\n")
+		for _, imp := range imps {
 			fmt.Fprintf(&out, "\t%q\n", imp)
 		}
 		out.WriteString(")\n\n")
 	}
 	out.WriteString(runtime)
 	out.WriteString(body.String())
+	out.WriteString("\n")
 
 	src := out.String()
 	formatted, err := format.Source([]byte(src))
@@ -172,154 +195,148 @@ func packageName(m *ast.Module) string {
 	return "reiout"
 }
 
-func (e *emitter) w(s string) { e.b.WriteString(s) }
-
-func (e *emitter) line(s string) {
-	e.b.WriteString(strings.Repeat("\t", e.indent))
-	e.b.WriteString(s)
-	e.b.WriteByte('\n')
-}
-
-// lineDirective emits a //line comment mapping the next emitted line back to the
-// rei source position (DYNAMICS.md §7).
-func (e *emitter) lineDirective(n ast.Node) {
-	start, _ := n.Span()
-	fmt.Fprintf(&e.b, "//line %s:%d:%d\n", e.file, start.Line, start.Col)
-}
-
-// typeDecl emits a record type as a Go struct (DYNAMICS.md §3). ADTs and aliases
-// are handled in their milestones.
-func (e *emitter) typeDecl(td *ast.TypeDecl) {
+// typeDecl emits a record type as a Go struct (DYNAMICS.md §3). ADTs are encoded
+// as a sealed interface plus per-variant structs; aliases arrive in a later
+// milestone.
+func (e *emitter) typeDecl(td *ast.TypeDecl) []goast.Decl {
+	var decls []goast.Decl
 	switch body := td.Body.(type) {
 	case *ast.RecordBody:
-		e.lineDirective(td)
-		e.w("type " + td.Name + typeParamClause(td.Params) + " struct {\n")
-		e.indent++
+		fields := &goast.FieldList{}
 		for _, f := range body.Fields {
-			e.line(exported(f.Name) + " " + goTypeAST(f.Type))
+			fields.List = append(fields.List, field(exported(f.Name), goTypeAST(f.Type)))
 		}
-		e.indent--
-		e.w("}\n\n")
+		decls = append(decls, &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
+			Name:       ident(td.Name),
+			TypeParams: typeParamClause(td.Params),
+			Type:       &goast.StructType{Fields: fields},
+		}}})
 	case *ast.SumBody:
-		e.adtDecl(td, body)
+		decls = append(decls, e.adtDecl(td, body)...)
 	}
 	if len(td.Derives) > 0 {
-		e.deriveMethods(td)
+		decls = append(decls, e.deriveMethods(td)...)
 	}
+	return decls
 }
 
 // interfaceDecl emits a Go interface; a rei `fn m(self,…) -> r` becomes the Go
 // method `M(…) r` (the self receiver is implicit in Go interfaces).
-func (e *emitter) interfaceDecl(id *ast.InterfaceDecl) {
-	e.lineDirective(id)
-	e.w("type " + id.Name + typeParamClause(id.Params) + " interface {\n")
-	e.indent++
+func (e *emitter) interfaceDecl(id *ast.InterfaceDecl) goast.Decl {
+	methods := &goast.FieldList{}
 	for _, ms := range id.Methods {
-		params := make([]string, len(ms.Params))
-		for i, p := range ms.Params {
-			params[i] = goTypeAST(p.Type)
+		params := &goast.FieldList{}
+		for _, p := range ms.Params {
+			params.List = append(params.List, &goast.Field{Type: goTypeAST(p.Type)})
 		}
-		ret := goTypeAST(ms.Result)
-		line := exported(ms.Name) + "(" + strings.Join(params, ", ") + ")"
+		ft := &goast.FuncType{Params: params}
 		if !isUnitType(ms.Result) {
-			line += " " + ret
+			ft.Results = results(goTypeAST(ms.Result))
 		}
-		e.line(line)
+		methods.List = append(methods.List, field(exported(ms.Name), ft))
 	}
-	e.indent--
-	e.w("}\n\n")
+	return &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
+		Name:       ident(id.Name),
+		TypeParams: typeParamClause(id.Params),
+		Type:       &goast.InterfaceType{Methods: methods},
+	}}}
 }
 
 // implDecl emits an impl block's methods. For a record the methods attach
 // directly to the struct. For an ADT — which is a Go interface that cannot carry
 // methods — each method becomes a shared function plus a thin per-variant method
 // that delegates to it, so every variant satisfies the implemented interface.
-func (e *emitter) implDecl(id *ast.ImplDecl) {
+func (e *emitter) implDecl(id *ast.ImplDecl) []goast.Decl {
 	owner := id.Type.Name
 	if e.isADTName(owner) {
-		e.implDeclADT(id, owner)
-		return
+		return e.implDeclADT(id, owner)
 	}
-	clause := typeParamClause(e.typeParamNames[owner])
-	args := typeParamArgs(e.typeParamNames[owner])
+	params := e.typeParamNames[owner]
+	var decls []goast.Decl
 	for _, m := range id.Methods {
 		e.pushScope()
 		e.declare("self")
 		for _, p := range m.Params {
 			e.declare(p.Name)
 		}
-		e.lineDirective(m)
-		recv := "self " + recvGoType(m.Recv, owner+args)
-		sig := "func (" + recv + ") " + clause + exported(m.Name) + "(" + e.methodParams(m) + ")"
-		if !isUnitType(m.Result) {
-			sig += " " + goTypeAST(m.Result)
+		fd := &goast.FuncDecl{
+			Recv: &goast.FieldList{List: []*goast.Field{field("self", recvType(m.Recv, owner, params))}},
+			Name: ident(exported(m.Name)),
+			Type: &goast.FuncType{Params: e.methodParams(m)},
+			Body: &goast.BlockStmt{List: e.blockAST(m.Body, m.Result)},
 		}
-		e.w(sig + " {\n")
-		e.indent++
-		e.blockAST(m.Body, m.Result)
-		e.indent--
-		e.w("}\n\n")
+		if !isUnitType(m.Result) {
+			fd.Type.Results = results(goTypeAST(m.Result))
+		}
+		decls = append(decls, fd)
 		e.popScope()
 	}
+	return decls
 }
 
-func (e *emitter) implDeclADT(id *ast.ImplDecl, owner string) {
-	clause := typeParamClause(e.typeParamNames[owner])
-	args := typeParamArgs(e.typeParamNames[owner])
+func (e *emitter) implDeclADT(id *ast.ImplDecl, owner string) []goast.Decl {
+	params := e.typeParamNames[owner]
+	var decls []goast.Decl
 	for _, m := range id.Methods {
 		shared := "reimethod_" + owner + "_" + m.Name
-		ret := ""
-		if !isUnitType(m.Result) {
-			ret = " " + goTypeAST(m.Result)
-		}
 		// Shared body: self is the ADT interface value.
-		e.lineDirective(m)
-		selfParam := "self " + owner + args
-		params := selfParam
-		if mp := e.methodParams(m); mp != "" {
-			params += ", " + mp
-		}
-		e.w("func " + shared + clause + "(" + params + ")" + ret + " {\n")
-		e.indent++
 		e.pushScope()
 		e.declare("self")
 		for _, p := range m.Params {
 			e.declare(p.Name)
 		}
-		e.blockAST(m.Body, m.Result)
-		e.popScope()
-		e.indent--
-		e.w("}\n")
-		// Per-variant delegating methods (sorted for deterministic output).
-		for _, v := range e.ownerVariants(owner) {
-			fwd := make([]string, len(m.Params))
-			for i, p := range m.Params {
-				fwd[i] = goSafe(p.Name)
-			}
-			callArgs := "self"
-			if len(fwd) > 0 {
-				callArgs += ", " + strings.Join(fwd, ", ")
-			}
-			e.w("func (self " + owner + v.Name + args + ") " + clause + exported(m.Name) + "(" + e.methodParams(m) + ")" + ret + " {\n")
-			e.indent++
-			if ret == "" {
-				e.line(shared + argList(args) + "(" + callArgs + ")")
-			} else {
-				e.line("return " + shared + argList(args) + "(" + callArgs + ")")
-			}
-			e.indent--
-			e.w("}\n")
+		sharedParams := &goast.FieldList{List: []*goast.Field{
+			field("self", instantiate(ident(owner), typeParamArgs(params))),
+		}}
+		sharedParams.List = append(sharedParams.List, e.methodParams(m).List...)
+		sharedFn := &goast.FuncDecl{
+			Name: ident(shared),
+			Type: &goast.FuncType{TypeParams: typeParamClause(params), Params: sharedParams},
+			Body: &goast.BlockStmt{List: e.blockAST(m.Body, m.Result)},
 		}
-		e.w("\n")
+		if !isUnitType(m.Result) {
+			sharedFn.Type.Results = results(goTypeAST(m.Result))
+		}
+		decls = append(decls, sharedFn)
+		e.popScope()
+
+		// Per-variant delegating methods (declaration order).
+		for _, v := range e.ownerVariants(owner) {
+			callArgs := []goast.Expr{ident("self")}
+			for _, p := range m.Params {
+				callArgs = append(callArgs, ident(goSafe(p.Name)))
+			}
+			callExpr := call(instantiate(ident(shared), typeParamArgs(params)), callArgs...)
+			var stmt goast.Stmt
+			if isUnitType(m.Result) {
+				stmt = &goast.ExprStmt{X: callExpr}
+			} else {
+				stmt = ret(callExpr)
+			}
+			fd := &goast.FuncDecl{
+				Recv: &goast.FieldList{List: []*goast.Field{field("self", instantiate(ident(owner+v.Name), typeParamArgs(params)))}},
+				Name: ident(exported(m.Name)),
+				Type: &goast.FuncType{Params: e.methodParams(m)},
+				Body: &goast.BlockStmt{List: []goast.Stmt{stmt}},
+			}
+			if !isUnitType(m.Result) {
+				fd.Type.Results = results(goTypeAST(m.Result))
+			}
+			decls = append(decls, fd)
+		}
 	}
+	return decls
 }
 
-func (e *emitter) methodParams(m *ast.Method) string {
-	params := make([]string, len(m.Params))
-	for i, p := range m.Params {
-		params[i] = goSafe(p.Name) + " " + goTypeAST(p.Type)
+// methodParams renders a method's explicit parameters (the self receiver is
+// emitted separately). Names use goSafe directly since each method opens a fresh
+// scope, so the first binding of a name is never renamed.
+func (e *emitter) methodParams(m *ast.Method) *goast.FieldList {
+	fl := &goast.FieldList{}
+	for _, p := range m.Params {
+		fl.List = append(fl.List, field(goSafe(p.Name), goTypeAST(p.Type)))
 	}
-	return strings.Join(params, ", ")
+	return fl
 }
 
 // ownerVariants returns an ADT's variants in declaration order.
@@ -336,40 +353,37 @@ func (e *emitter) isADTName(name string) bool {
 	return false
 }
 
-// argList turns a type-parameter args clause `[A, B]` into the form used when
-// calling a generic function (identical here, but kept explicit for clarity).
-func argList(args string) string { return args }
-
-// recvGoType renders a method receiver type: a value receiver for `self`, a
-// pointer for `&self`/`&mut self` (the read/write distinction is erased).
-func recvGoType(r ast.Receiver, owner string) string {
-	switch r {
-	case ast.RecvRef, ast.RecvRefMut:
-		return "*" + owner
-	default:
-		return owner
+// recvType renders a method receiver type: a value receiver for `self`, a pointer
+// for `&self`/`&mut self` (the read/write distinction is erased). Receiver type
+// parameters (for a method on a generic type) are bound by the instantiation.
+func recvType(r ast.Receiver, owner string, params []string) goast.Expr {
+	base := instantiate(ident(owner), typeParamArgs(params))
+	if r == ast.RecvRef || r == ast.RecvRefMut {
+		return &goast.StarExpr{X: base}
 	}
+	return base
 }
 
 // blockAST emits a method/function body block using the declared (surface) result
-// type, since impl methods are not in info.FnScheme.
-// blockAST emits a method body (the caller owns the param+body scope), using the
-// declared surface result type since impl methods are not in info.FnScheme.
-func (e *emitter) blockAST(b *ast.Block, result ast.Type) {
+// type, since impl methods are not in info.FnScheme. The caller owns the
+// parameter+body scope.
+func (e *emitter) blockAST(b *ast.Block, result ast.Type) []goast.Stmt {
 	last := len(b.Stmts) - 1
 	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	var out []goast.Stmt
 	for i, s := range b.Stmts {
 		if i == last && hasValue {
 			x := s.(*ast.ExprStmt).X
 			if isUnitType(result) {
-				e.line(e.expr(x))
+				out = append(out, &goast.ExprStmt{X: e.expr(x)})
 			} else {
-				e.line("return " + e.expr(x))
+				out = append(out, ret(e.expr(x)))
 			}
 			continue
 		}
-		e.stmt(s, b.Stmts[i+1:])
+		out = append(out, e.stmt(s, b.Stmts[i+1:])...)
 	}
+	return out
 }
 
 func isUnitType(t ast.Type) bool {
@@ -381,28 +395,43 @@ func isUnitType(t ast.Type) bool {
 // Clone need generated bodies; Comparable/Ord/Hash are satisfied by Go's native
 // comparability/ordering and only contribute capabilities (handled in the
 // checker), so they need no method here.
-func (e *emitter) deriveMethods(td *ast.TypeDecl) {
-	clause := typeParamClause(td.Params)
-	args := typeParamArgs(td.Params)
-	recv := td.Name + args
+func (e *emitter) deriveMethods(td *ast.TypeDecl) []goast.Decl {
+	recv := func() *goast.FieldList {
+		return &goast.FieldList{List: []*goast.Field{field("self", instantiate(ident(td.Name), typeParamArgs(td.Params)))}}
+	}
+	recvT := func() goast.Expr { return instantiate(ident(td.Name), typeParamArgs(td.Params)) }
+	var decls []goast.Decl
 	for _, d := range td.Derives {
 		switch d {
 		case "Show":
 			e.imports["fmt"] = true
-			e.w("func (self " + recv + ") " + clause + "Show() string { return fmt.Sprintf(\"%v\", self) }\n\n")
+			decls = append(decls, &goast.FuncDecl{
+				Recv: recv(), Name: ident("Show"),
+				Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(ident("string"))},
+				Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("fmt", "Sprintf"), strLit("%v"), ident("self")))}},
+			})
 		case "Eq":
 			e.imports["reflect"] = true
-			e.w("func (self " + recv + ") " + clause + "Eq(o " + recv + ") bool { return reflect.DeepEqual(self, o) }\n\n")
+			decls = append(decls, &goast.FuncDecl{
+				Recv: recv(), Name: ident("Eq"),
+				Type: &goast.FuncType{Params: &goast.FieldList{List: []*goast.Field{field("o", recvT())}}, Results: results(ident("bool"))},
+				Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("reflect", "DeepEqual"), ident("self"), ident("o")))}},
+			})
 		case "Clone":
-			e.w("func (self " + recv + ") " + clause + "Clone() " + recv + " { return self }\n\n")
+			decls = append(decls, &goast.FuncDecl{
+				Recv: recv(), Name: ident("Clone"),
+				Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(recvT())},
+				Body: &goast.BlockStmt{List: []goast.Stmt{ret(ident("self"))}},
+			})
 		}
 	}
+	return decls
 }
 
 // methodCall emits `recv.M(args)`; Go auto-addresses an addressable receiver for
 // pointer-receiver methods, so the auto-&/&mut of STATICS.md §10 needs no
 // explicit wrapping here.
-func (e *emitter) methodCall(x *ast.MethodCall) string {
+func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
 	if id, ok := x.Recv.(*ast.Ident); ok {
 		if id.Name == "debug" {
 			return e.debugCall(x)
@@ -412,232 +441,239 @@ func (e *emitter) methodCall(x *ast.MethodCall) string {
 		}
 		if mod := e.info.ReiModules[id.Name]; mod != nil {
 			e.imports[mod.GoImportPath] = true
-			args := make([]string, len(x.Args))
-			for i, a := range x.Args {
-				args[i] = e.expr(a)
-			}
-			return mod.GoPkgName + "." + exported(x.Name) + "(" + strings.Join(args, ", ") + ")"
+			return call(qualified(mod.GoPkgName, exported(x.Name)), e.exprs(x.Args)...)
 		}
 		if pkg := e.info.FFI[id.Name]; pkg != nil {
 			return e.ffiCall(pkg, x)
 		}
 	}
-	args := make([]string, len(x.Args))
-	for i, a := range x.Args {
-		args[i] = e.expr(a)
-	}
-	return e.expr(x.Recv) + "." + exported(x.Name) + "(" + strings.Join(args, ", ") + ")"
+	return call(sel(e.expr(x.Recv), exported(x.Name)), e.exprs(x.Args)...)
 }
 
 // adtDecl emits a sealed interface plus one struct per variant (DYNAMICS.md §3).
 // The unexported isD() marker makes the variant set closed, which is what the
 // match-totality theorem relies on.
-func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) {
-	clause := typeParamClause(td.Params)
-	args := typeParamArgs(td.Params)
-	e.lineDirective(td)
+func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
+	var decls []goast.Decl
 	// The ADT's interface embeds every interface implemented for it, so an ADT
 	// value is usable where those interfaces are expected (DYNAMICS.md §3).
-	embeds := "is" + td.Name + "()"
+	methods := &goast.FieldList{List: []*goast.Field{
+		{Names: []*goast.Ident{ident("is" + td.Name)}, Type: &goast.FuncType{Params: &goast.FieldList{}}},
+	}}
 	for _, iface := range e.implements[td.Name] {
-		embeds += "; " + iface
+		methods.List = append(methods.List, &goast.Field{Type: ident(iface)})
 	}
-	e.w("type " + td.Name + clause + " interface { " + embeds + " }\n\n")
+	decls = append(decls, &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
+		Name:       ident(td.Name),
+		TypeParams: typeParamClause(td.Params),
+		Type:       &goast.InterfaceType{Methods: methods},
+	}}})
 	for _, v := range sum.Variants {
-		struct_ := td.Name + v.Name
-		e.w("type " + struct_ + clause + " struct {\n")
-		e.indent++
+		structName := td.Name + v.Name
+		fields := &goast.FieldList{}
 		for _, f := range v.Fields {
-			e.line(exported(f.Name) + " " + goTypeAST(f.Type))
+			fields.List = append(fields.List, field(exported(f.Name), goTypeAST(f.Type)))
 		}
-		e.indent--
-		e.w("}\n")
+		decls = append(decls, &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
+			Name:       ident(structName),
+			TypeParams: typeParamClause(td.Params),
+			Type:       &goast.StructType{Fields: fields},
+		}}})
 		// The receiver mentions the type parameters so the method is on the
 		// generic struct.
-		e.w("func (" + struct_ + args + ") is" + td.Name + "() {}\n\n")
+		decls = append(decls, &goast.FuncDecl{
+			Recv: &goast.FieldList{List: []*goast.Field{{Type: instantiate(ident(structName), typeParamArgs(td.Params))}}},
+			Name: ident("is" + td.Name),
+			Type: &goast.FuncType{Params: &goast.FieldList{}},
+			Body: &goast.BlockStmt{},
+		})
 	}
+	return decls
 }
 
-// typeParamArgs renders `[A, B]` (the instantiation of a generic type's own
-// parameters, used on method receivers).
-func typeParamArgs(params []string) string {
+// typeParamArgs renders the `[A, B]` instantiation of a generic type's own
+// parameters (used on method receivers), as a list of type-argument expressions.
+func typeParamArgs(params []string) []goast.Expr {
 	if len(params) == 0 {
-		return ""
+		return nil
 	}
-	parts := make([]string, len(params))
+	args := make([]goast.Expr, len(params))
 	for i, p := range params {
-		parts[i] = exported(p)
+		args[i] = ident(exported(p))
 	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	return args
 }
 
 // typeParams renders a function's Go type-parameter clause from its scheme,
-// mapping rei capability bounds to Go constraints (DYNAMICS.md §2). Returns ""
+// mapping rei capability bounds to Go constraints (DYNAMICS.md §2). Returns nil
 // for a monomorphic function.
-func (e *emitter) typeParams(sch *types.Scheme) string {
+func (e *emitter) typeParams(sch *types.Scheme) *goast.FieldList {
 	if len(sch.Vars) == 0 {
-		return ""
+		return nil
 	}
-	parts := make([]string, len(sch.Vars))
-	for i, v := range sch.Vars {
-		parts[i] = exported(v.Name) + " " + e.goConstraint(sch.Bounds[v])
+	fl := &goast.FieldList{}
+	for _, v := range sch.Vars {
+		fl.List = append(fl.List, field(exported(v.Name), e.goConstraint(sch.Bounds[v])))
 	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	return fl
 }
 
 // goConstraint maps a set of rei capabilities to a Go constraint. Comparable/Eq/
 // Hash become `comparable`; Ord becomes `cmp.Ordered`; richer interface-backed
 // capabilities (Show, Clone, user interfaces) are refined in M8.
-func (e *emitter) goConstraint(caps []string) string {
+func (e *emitter) goConstraint(caps []string) goast.Expr {
 	if len(caps) == 0 {
-		return "any"
+		return ident("any")
 	}
-	var terms []string
+	var terms []goast.Expr
 	seen := map[string]bool{}
-	addTerm := func(s string) {
-		if !seen[s] {
-			seen[s] = true
-			terms = append(terms, s)
+	add := func(name string, expr goast.Expr) {
+		if !seen[name] {
+			seen[name] = true
+			terms = append(terms, expr)
 		}
 	}
 	for _, cap := range caps {
 		switch cap {
 		case "Ord":
 			e.imports["cmp"] = true
-			addTerm("cmp.Ordered")
+			add("cmp.Ordered", qualified("cmp", "Ordered"))
 		case "Comparable", "Eq", "Hash":
-			addTerm("comparable")
+			add("comparable", ident("comparable"))
 		}
 	}
 	switch len(terms) {
 	case 0:
-		return "any"
+		return ident("any")
 	case 1:
 		return terms[0]
 	default:
-		return "interface { " + strings.Join(terms, "; ") + " }"
+		methods := &goast.FieldList{}
+		for _, t := range terms {
+			methods.List = append(methods.List, &goast.Field{Type: t})
+		}
+		return &goast.InterfaceType{Methods: methods}
 	}
 }
 
-// typeParamClause renders `[A any, B any]` for a record/ADT's parameters.
-func typeParamClause(params []string) string {
+// typeParamClause renders `[A any, B any]` for a record/ADT/function's parameters,
+// or nil for a non-generic declaration.
+func typeParamClause(params []string) *goast.FieldList {
 	if len(params) == 0 {
-		return ""
+		return nil
 	}
-	parts := make([]string, len(params))
-	for i, p := range params {
-		parts[i] = exported(p) + " any"
+	fl := &goast.FieldList{}
+	for _, p := range params {
+		fl.List = append(fl.List, field(exported(p), ident("any")))
 	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	return fl
 }
 
-func (e *emitter) fn(fn *ast.FnDecl) {
-	e.lineDirective(fn)
+func (e *emitter) fn(fn *ast.FnDecl) goast.Decl {
 	sch := e.info.FnScheme[fn.Name]
 	result := sch.Type.(*types.Fn)
 
 	e.pushScope()
 	defer e.popScope()
-	params := make([]string, len(fn.Params))
+	params := &goast.FieldList{}
 	for i, p := range fn.Params {
-		params[i] = e.declare(p.Name) + " " + e.goType(result.Params[i])
+		params.List = append(params.List, field(e.declare(p.Name), e.goType(result.Params[i])))
 	}
-	ret := e.goType(result.Result)
-	if types.IsUnit(result.Result) {
-		ret = ""
+	ft := &goast.FuncType{TypeParams: e.typeParams(sch), Params: params}
+	if !types.IsUnit(result.Result) {
+		ft.Results = results(e.goType(result.Result))
 	}
-	sig := fmt.Sprintf("func %s%s(%s)", goFuncName(fn), e.typeParams(sch), strings.Join(params, ", "))
-	if ret != "" {
-		sig += " " + ret
+	return &goast.FuncDecl{
+		Name: ident(goFuncName(fn)),
+		Type: ft,
+		Body: &goast.BlockStmt{List: e.blockStmts(fn.Body, result.Result)}, // body shares the parameter scope
 	}
-	e.w(sig + " {\n")
-	e.indent++
-	e.blockStmts(fn.Body, result.Result) // body shares the parameter scope
-	e.indent--
-	e.w("}\n\n")
 }
 
-// block emits a block by result-placement (DYNAMICS.md §4): every statement but
-// the trailing expression is a Go statement; the trailing expression becomes a
-// `return` (or a bare statement when the function returns Unit).
 // block emits a nested block, which is its own Go scope.
-func (e *emitter) block(b *ast.Block, expected types.Type) {
+func (e *emitter) block(b *ast.Block, expected types.Type) []goast.Stmt {
 	e.pushScope()
 	defer e.popScope()
-	e.blockStmts(b, expected)
+	return e.blockStmts(b, expected)
 }
 
 // blockStmts emits a block's statements without opening a new scope — used for a
-// function/method body, which in Go shares the parameters' scope.
-func (e *emitter) blockStmts(b *ast.Block, expected types.Type) {
+// function/method body, which in Go shares the parameters' scope. The block's
+// trailing expression becomes a `return` (or a bare statement when the expected
+// type is Unit), per result-placement (DYNAMICS.md §4).
+func (e *emitter) blockStmts(b *ast.Block, expected types.Type) []goast.Stmt {
 	last := len(b.Stmts) - 1
 	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	var out []goast.Stmt
 	for i, s := range b.Stmts {
 		if u, ok := s.(*ast.UseStmt); ok {
-			e.useStmt(u, expected)
-			return // the use (and its continuation) is the block's tail
+			return append(out, e.useStmt(u, expected)...) // the use (and its continuation) is the block's tail
 		}
 		if i == last && hasValue {
-			x := s.(*ast.ExprStmt).X
-			if types.IsUnit(expected) {
-				e.line(e.expr(x))
-			} else {
-				e.line("return " + e.expr(x))
-			}
+			out = append(out, e.tailStmt(s.(*ast.ExprStmt).X, expected)...)
 			continue
 		}
-		e.stmt(s, b.Stmts[i+1:])
+		out = append(out, e.stmt(s, b.Stmts[i+1:])...)
 	}
+	return out
+}
+
+// tailStmt emits a trailing value position: a `return`, or a bare expression
+// statement when the surrounding type is Unit.
+func (e *emitter) tailStmt(x ast.Expr, expected types.Type) []goast.Stmt {
+	if types.IsUnit(expected) || expected == nil {
+		return []goast.Stmt{&goast.ExprStmt{X: e.expr(x)}}
+	}
+	return []goast.Stmt{ret(e.expr(x))}
 }
 
 // useStmt emits a `use`. The recognized Result/Option combinators become an
 // early return (DYNAMICS.md §5); any other callback uses the general desugaring
 // (a trailing closure), which is semantically identical (DYNAMICS.md §8.4).
-func (e *emitter) useStmt(u *ast.UseStmt, expected types.Type) {
+func (e *emitter) useStmt(u *ast.UseStmt, expected types.Type) []goast.Stmt {
 	info := e.info.Uses[u]
 	if info == nil {
-		e.line("// use: unresolved")
-		return
+		return []goast.Stmt{rawStmt("// use: unresolved")}
 	}
 	if info.Module != "" {
-		e.useEarlyReturn(info, expected)
-		return
+		return e.useEarlyReturn(info, expected)
 	}
-	if types.IsUnit(expected) {
-		e.line(e.expr(info.Call))
-	} else {
-		e.line("return " + e.expr(info.Call))
-	}
+	return e.tailStmt(info.Call, expected)
 }
 
 // stmt emits one statement; rest is the statements that follow it in the block,
-// used to detect (and discard) unused `let` bindings, which Go rejects.
-func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) {
+// used to detect (and mask) unused `let` bindings, which Go rejects.
+func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 	switch s := s.(type) {
 	case *ast.LetStmt:
 		switch p := s.Pat.(type) {
 		case *ast.BindPat:
 			rhs := e.expr(s.Init)       // evaluate before declaring, so a shadowing
 			goName := e.declare(p.Name) // RHS reference resolves to the old binding
-			e.line(goName + " := " + rhs)
+			out := []goast.Stmt{define(ident(goName), rhs)}
 			if !mentionsAny(p.Name, rest) {
-				e.line("_ = " + goName) // rei allows unused bindings; Go does not
+				out = append(out, blank(ident(goName))) // rei allows unused bindings; Go does not
 			}
+			return out
 		case *ast.WildcardPat:
-			e.line("_ = " + e.expr(s.Init))
+			return []goast.Stmt{blank(e.expr(s.Init))}
 		case *ast.TuplePat:
 			tmp := e.freshTmp()
-			e.line(tmp + " := " + e.expr(s.Init))
-			e.bindTuplePat(p, tmp)
+			out := []goast.Stmt{define(ident(tmp), e.expr(s.Init))}
+			return append(out, e.bindTuplePat(p, ident(tmp))...)
 		default:
-			e.line("/* unsupported let pattern */")
+			return []goast.Stmt{rawStmt("/* unsupported let pattern */")}
 		}
 	case *ast.ExprStmt:
-		e.line(e.expr(s.X))
+		return []goast.Stmt{&goast.ExprStmt{X: e.expr(s.X)}}
 	case *ast.AssignStmt:
-		e.line(e.expr(s.LValue) + " " + s.Op.String() + " " + e.expr(s.Value))
+		return []goast.Stmt{&goast.AssignStmt{
+			Lhs: []goast.Expr{e.expr(s.LValue)},
+			Tok: assignToks[s.Op],
+			Rhs: []goast.Expr{e.expr(s.Value)},
+		}}
 	default:
-		e.line("/* unsupported statement */")
+		return []goast.Stmt{rawStmt("/* unsupported statement */")}
 	}
 }
 
@@ -754,25 +790,33 @@ func mentionsFields(name string, fs []*ast.FieldInit) bool {
 	return false
 }
 
-func (e *emitter) expr(x ast.Expr) string {
+// exprs maps e.expr over a list of rei expressions.
+func (e *emitter) exprs(xs []ast.Expr) []goast.Expr {
+	out := make([]goast.Expr, len(xs))
+	for i, x := range xs {
+		out[i] = e.expr(x)
+	}
+	return out
+}
+
+func (e *emitter) expr(x ast.Expr) goast.Expr {
 	switch x := x.(type) {
 	case *ast.Literal:
 		return literalGo(x)
 	case *ast.Ident:
-		return e.ident(x.Name)
+		return ident(e.goIdent(x.Name))
 	case *ast.Paren:
 		return e.expr(x.X)
 	case *ast.Ascription:
 		return e.expr(x.X)
 	case *ast.Binary:
-		return "(" + e.expr(x.Left) + " " + x.Op.String() + " " + e.expr(x.Right) + ")"
+		return binaryExpr(x.Op, e.expr(x.Left), e.expr(x.Right))
 	case *ast.Unary:
-		op := x.Op.String()
-		return "(" + op + e.expr(x.X) + ")"
+		return unaryExpr(x.Op, e.expr(x.X))
 	case *ast.Call:
-		return e.call(x)
+		return e.callExpr(x)
 	case *ast.FieldAccess:
-		return e.expr(x.Recv) + "." + exported(x.Name)
+		return sel(e.expr(x.Recv), exported(x.Name))
 	case *ast.RecordLit:
 		return e.recordLit(x)
 	case *ast.RecordUpd:
@@ -792,71 +836,71 @@ func (e *emitter) expr(x ast.Expr) string {
 	case *ast.TupleLit:
 		return e.tupleLit(x)
 	case *ast.TupleField:
-		return e.expr(x.Recv) + ".F" + strconv.Itoa(x.Index)
+		return sel(e.expr(x.Recv), "F"+strconv.Itoa(x.Index))
 	case *ast.ListLit:
 		return e.listLit(x)
 	case *ast.Index:
-		return e.expr(x.Recv) + "[" + e.expr(x.Index) + "]"
+		return &goast.IndexExpr{X: e.expr(x.Recv), Index: e.expr(x.Index)}
 	case *ast.Block:
 		return e.blockValue(x)
 	default:
-		return "/* unsupported expr */"
+		return rawExpr("/* unsupported expr */")
 	}
 }
 
 // recordLit emits `D[args]{ Field: v, … }` (DYNAMICS.md §3); type arguments come
 // from the type the checker inferred for the literal.
-func (e *emitter) recordLit(x *ast.RecordLit) string {
-	var sb strings.Builder
-	sb.WriteString(x.Type.Name)
-	sb.WriteString(e.typeArgsOf(x))
-	sb.WriteByte('{')
-	for i, fi := range x.Fields {
-		if i > 0 {
-			sb.WriteString(", ")
-		}
-		sb.WriteString(exported(fi.Name) + ": ")
-		if fi.Value != nil {
-			sb.WriteString(e.expr(fi.Value))
-		} else {
-			sb.WriteString(e.resolve(fi.Name)) // field-punning shorthand
-		}
+func (e *emitter) recordLit(x *ast.RecordLit) goast.Expr {
+	lit := &goast.CompositeLit{Type: instantiate(ident(x.Type.Name), e.typeArgsOf(x))}
+	for _, fi := range x.Fields {
+		val := e.fieldValue(fi)
+		lit.Elts = append(lit.Elts, &goast.KeyValueExpr{Key: ident(exported(fi.Name)), Value: val})
 	}
-	sb.WriteByte('}')
-	return sb.String()
+	return lit
 }
 
 // recordUpd emits a copy-and-override IIFE, since Go has no struct-update syntax.
-func (e *emitter) recordUpd(x *ast.RecordUpd) string {
+func (e *emitter) recordUpd(x *ast.RecordUpd) goast.Expr {
 	goT := e.goType(e.info.Types[x])
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "func() %s { __u := %s; ", goT, e.expr(x.Base))
+	stmts := []goast.Stmt{define(ident("__u"), e.expr(x.Base))}
 	for _, fi := range x.Fields {
-		val := e.expr(fi.Value)
-		if fi.Value == nil {
-			val = e.resolve(fi.Name)
-		}
-		fmt.Fprintf(&sb, "__u.%s = %s; ", exported(fi.Name), val)
+		stmts = append(stmts, &goast.AssignStmt{
+			Lhs: []goast.Expr{sel(ident("__u"), exported(fi.Name))},
+			Tok: gotoken.ASSIGN,
+			Rhs: []goast.Expr{e.fieldValue(fi)},
+		})
 	}
-	sb.WriteString("return __u }()")
-	return sb.String()
+	stmts = append(stmts, ret(ident("__u")))
+	lit := &goast.FuncLit{
+		Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(goT)},
+		Body: &goast.BlockStmt{List: stmts},
+	}
+	return call(lit)
 }
 
-// typeArgsOf renders the `[T, …]` instantiation for a record literal from the
-// type the checker recorded, or "" when the record is non-generic.
-func (e *emitter) typeArgsOf(x ast.Expr) string {
+// fieldValue is a record field's initializer, resolving the punning shorthand
+// `{ name }` to the local `name`.
+func (e *emitter) fieldValue(fi *ast.FieldInit) goast.Expr {
+	if fi.Value != nil {
+		return e.expr(fi.Value)
+	}
+	return ident(e.resolve(fi.Name))
+}
+
+// typeArgsOf renders the `[T, …]` instantiation for a record/constructor literal
+// from the type the checker recorded, or nil when non-generic.
+func (e *emitter) typeArgsOf(x ast.Expr) []goast.Expr {
 	con, ok := types.Force(e.info.Types[x]).(*types.Con)
 	if !ok || len(con.Args) == 0 {
-		return ""
+		return nil
 	}
-	args := make([]string, len(con.Args))
-	for i, a := range con.Args {
-		args[i] = e.goType(a)
-	}
-	return "[" + strings.Join(args, ", ") + "]"
+	return e.goTypeArgs(con.Args)
 }
 
-func (e *emitter) ident(name string) string {
+// goIdent resolves a value reference to its Go identifier: a local binding (which
+// shadows a function of the same name), else a function name, else the escaped
+// name.
+func (e *emitter) goIdent(name string) string {
 	for i := len(e.scopes) - 1; i >= 0; i-- {
 		if g, ok := e.scopes[i][name]; ok {
 			return g // a local binding shadows a function of the same name
@@ -868,24 +912,20 @@ func (e *emitter) ident(name string) string {
 	return goSafe(name)
 }
 
-func (e *emitter) call(c *ast.Call) string { return e.callParts(c.Fn, c.Args) }
+func (e *emitter) callExpr(c *ast.Call) goast.Expr { return e.callParts(c.Fn, c.Args) }
 
 // callParts emits an application of fn to args, used by both call and pipe.
-func (e *emitter) callParts(fn ast.Expr, args []ast.Expr) string {
+func (e *emitter) callParts(fn ast.Expr, args []ast.Expr) goast.Expr {
 	if id, ok := fn.(*ast.Ident); ok {
 		if goCall, ok := e.builtinCall(id.Name, args); ok {
 			return goCall
 		}
 	}
-	parts := make([]string, len(args))
-	for i, a := range args {
-		parts[i] = e.expr(a)
-	}
-	return e.expr(fn) + "(" + strings.Join(parts, ", ") + ")"
+	return call(e.expr(fn), e.exprs(args)...)
 }
 
 // pipe emits the desugared application the checker recorded for `x |> f(ā)`.
-func (e *emitter) pipe(p *ast.Pipe) string {
+func (e *emitter) pipe(p *ast.Pipe) goast.Expr {
 	if eff, ok := e.info.Pipes[p]; ok {
 		return e.expr(eff)
 	}
@@ -893,17 +933,13 @@ func (e *emitter) pipe(p *ast.Pipe) string {
 }
 
 // builtinCall maps the temporary M3 prelude built-ins to Go (replaced in M9).
-func (e *emitter) builtinCall(name string, reiArgs []ast.Expr) (string, bool) {
+func (e *emitter) builtinCall(name string, reiArgs []ast.Expr) (goast.Expr, bool) {
 	switch name {
 	case "print_int", "print_string":
 		e.imports["fmt"] = true
-		args := make([]string, len(reiArgs))
-		for i, a := range reiArgs {
-			args[i] = e.expr(a)
-		}
-		return "fmt.Println(" + strings.Join(args, ", ") + ")", true
+		return call(qualified("fmt", "Println"), e.exprs(reiArgs)...), true
 	}
-	return "", false
+	return nil, false
 }
 
 func isExprStmt(s ast.Stmt) bool {
@@ -935,58 +971,68 @@ func exported(name string) string {
 // goType translates a rei type to Go (DYNAMICS.md §2), tracking which runtime
 // types (Option/Result/TupleN) the program uses so the prelude can be emitted
 // on demand.
-func (e *emitter) goType(t types.Type) string {
+func (e *emitter) goType(t types.Type) goast.Expr {
 	switch t := types.Force(t).(type) {
 	case *types.Con:
 		switch t.Name {
 		case "Int":
-			return "int"
+			return ident("int")
 		case "Float":
-			return "float64"
+			return ident("float64")
 		case "String":
-			return "string"
+			return ident("string")
 		case "Bool":
-			return "bool"
+			return ident("bool")
 		case "Byte":
-			return "byte"
+			return ident("byte")
 		case "Unit":
-			return "struct{}"
+			return unitType()
 		case "List":
-			return "[]" + e.goType(t.Args[0])
+			return &goast.ArrayType{Elt: e.goType(t.Args[0])}
 		case "Map":
-			return "map[" + e.goType(t.Args[0]) + "]" + e.goType(t.Args[1])
+			return &goast.MapType{Key: e.goType(t.Args[0]), Value: e.goType(t.Args[1])}
 		case "Option":
 			e.usedOption = true
-			return "Option" + e.goTypeArgs(t.Args)
+			return instantiate(ident("Option"), e.goTypeArgs(t.Args))
 		case "Result":
 			e.usedResult = true
-			return "Result" + e.goTypeArgs(t.Args)
+			return instantiate(ident("Result"), e.goTypeArgs(t.Args))
 		case "Error":
-			return "error" // the prelude Error interface is Go's error (DYNAMICS.md §6)
+			return ident("error") // the prelude Error interface is Go's error (DYNAMICS.md §6)
 		default:
-			e.noteForeign(t.Name) // a "pkg.Type" from an imported rei module
-			return t.Name + e.goTypeArgs(t.Args)
+			return e.foreignType(t.Name, e.goTypeArgs(t.Args)) // a "pkg.Type" from an imported rei module
 		}
 	case *types.Tuple:
 		e.usedTuples[len(t.Elems)] = true
-		return tupleName(len(t.Elems)) + e.goTypeArgs(t.Elems)
+		return instantiate(ident(tupleName(len(t.Elems))), e.goTypeArgs(t.Elems))
 	case *types.Ref:
-		return "*" + e.goType(t.Elem)
+		return &goast.StarExpr{X: e.goType(t.Elem)}
 	case *types.Fn:
-		params := make([]string, len(t.Params))
-		for i, p := range t.Params {
-			params[i] = e.goType(p)
+		params := &goast.FieldList{}
+		for _, p := range t.Params {
+			params.List = append(params.List, &goast.Field{Type: e.goType(p)})
 		}
-		ret := e.goType(t.Result)
-		if types.IsUnit(t.Result) {
-			return fmt.Sprintf("func(%s)", strings.Join(params, ", "))
+		ft := &goast.FuncType{Params: params}
+		if !types.IsUnit(t.Result) {
+			ft.Results = results(e.goType(t.Result))
 		}
-		return fmt.Sprintf("func(%s) %s", strings.Join(params, ", "), ret)
+		return ft
 	case *types.Var:
-		return exported(t.Name) // Go type parameter (M6)
+		return ident(exported(t.Name)) // Go type parameter (M6)
 	default:
-		return "any"
+		return ident("any")
 	}
+}
+
+// foreignType builds the Go type for a possibly module-qualified name like
+// "geom.Shape" (a selector) or a local declared type (a bare identifier),
+// applied to its type arguments.
+func (e *emitter) foreignType(name string, args []goast.Expr) goast.Expr {
+	if i := strings.IndexByte(name, '.'); i > 0 {
+		e.noteForeign(name)
+		return instantiate(qualified(name[:i], name[i+1:]), args)
+	}
+	return instantiate(ident(name), args)
 }
 
 // noteForeign registers the Go import for a qualified name like "geom.Shape"
@@ -1003,68 +1049,90 @@ func (e *emitter) noteForeign(qualified string) {
 // tupleName is the generated struct name for an n-ary tuple.
 func tupleName(n int) string { return fmt.Sprintf("Tuple%d", n) }
 
+// goTypeArgs renders a list of type arguments, or nil for none.
+func (e *emitter) goTypeArgs(args []types.Type) []goast.Expr {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]goast.Expr, len(args))
+	for i, a := range args {
+		out[i] = e.goType(a)
+	}
+	return out
+}
+
 // goTypeAST renders a surface type directly to Go, used for struct field types
 // where the checker's resolved type is not threaded through.
-func goTypeAST(t ast.Type) string {
+func goTypeAST(t ast.Type) goast.Expr {
 	switch t := t.(type) {
 	case *ast.NamedType:
 		if t.Module == "" && len(t.Args) == 0 {
 			switch t.Name {
 			case "Int":
-				return "int"
+				return ident("int")
 			case "Float":
-				return "float64"
+				return ident("float64")
 			case "String":
-				return "string"
+				return ident("string")
 			case "Bool":
-				return "bool"
+				return ident("bool")
 			case "Byte":
-				return "byte"
+				return ident("byte")
 			case "Unit":
-				return "struct{}"
+				return unitType()
 			}
 		}
 		switch t.Name {
 		case "List":
-			return "[]" + goTypeAST(t.Args[0])
+			return &goast.ArrayType{Elt: goTypeAST(t.Args[0])}
 		case "Map":
-			return "map[" + goTypeAST(t.Args[0]) + "]" + goTypeAST(t.Args[1])
+			return &goast.MapType{Key: goTypeAST(t.Args[0]), Value: goTypeAST(t.Args[1])}
 		}
-		if len(t.Args) == 0 {
-			return t.Name
-		}
-		args := make([]string, len(t.Args))
+		args := make([]goast.Expr, len(t.Args))
 		for i, a := range t.Args {
 			args[i] = goTypeAST(a)
 		}
-		return t.Name + "[" + strings.Join(args, ", ") + "]"
-	case *ast.VarType:
-		return exported(t.Name)
-	case *ast.RefType:
-		return "*" + goTypeAST(t.Elem)
-	case *ast.FnType:
-		params := make([]string, len(t.Params))
-		for i, p := range t.Params {
-			params[i] = goTypeAST(p)
+		var base goast.Expr
+		if t.Module != "" {
+			base = qualified(t.Module, t.Name)
+		} else {
+			base = ident(t.Name)
 		}
-		return "func(" + strings.Join(params, ", ") + ") " + goTypeAST(t.Result)
+		return instantiate(base, args)
+	case *ast.VarType:
+		return ident(exported(t.Name))
+	case *ast.RefType:
+		return &goast.StarExpr{X: goTypeAST(t.Elem)}
+	case *ast.FnType:
+		params := &goast.FieldList{}
+		for _, p := range t.Params {
+			params.List = append(params.List, &goast.Field{Type: goTypeAST(p)})
+		}
+		return &goast.FuncType{Params: params, Results: results(goTypeAST(t.Result))}
 	default:
-		return "any"
+		return ident("any")
 	}
 }
 
-func literalGo(l *ast.Literal) string {
-	switch l.Kind.String() {
-	case "true":
-		return "true"
-	case "false":
-		return "false"
-	default:
-		if l.Lit == "()" {
-			return "struct{}{}"
-		}
-		return l.Lit // int/float/string literals share Go's syntax for the M3 subset
+func literalGo(l *ast.Literal) goast.Expr {
+	switch l.Kind {
+	case token.TRUE:
+		return ident("true")
+	case token.FALSE:
+		return ident("false")
+	case token.INT:
+		return &goast.BasicLit{Kind: gotoken.INT, Value: l.Lit}
+	case token.FLOAT:
+		return &goast.BasicLit{Kind: gotoken.FLOAT, Value: l.Lit}
+	case token.STRING:
+		return &goast.BasicLit{Kind: gotoken.STRING, Value: l.Lit}
+	case token.BYTE:
+		return &goast.BasicLit{Kind: gotoken.CHAR, Value: l.Lit}
 	}
+	if l.Lit == "()" {
+		return unitLit()
+	}
+	return rawExpr(l.Lit) // int/float/string literals share Go's syntax for the M3 subset
 }
 
 // goKeywords are Go reserved words; a rei identifier colliding with one is

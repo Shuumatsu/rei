@@ -34,18 +34,16 @@ func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
 	return out
 }
 
-//line prelude.rei:1:1
 func safe_div(a int, b int) Result[int, string] {
 	return func() Result[int, string] {
 		if b == 0 {
 			return ResultErr[int, string]{"divide by zero"}
 		} else {
-			return ResultOk[int, string]{(a / b)}
+			return ResultOk[int, string]{a / b}
 		}
 	}()
 }
 
-//line prelude.rei:9:1
 func describe(o Option[int]) int {
 	return func() int {
 		switch __m1 := o.(type) {
@@ -53,21 +51,20 @@ func describe(o Option[int]) int {
 			x := __m1.Value
 			return x
 		case OptionNone[int]:
-			return (-1)
+			return -1
 		default:
 			panic("unreachable: non-exhaustive match")
 		}
 	}()
 }
 
-//line prelude.rei:16:1
 func main() {
 	xs := []int{1, 2, 3, 4}
 	doubled := reilib_list_map(xs, func(n int) int {
-		return (n * 2)
+		return n * 2
 	})
 	total := reilib_list_len(reilib_list_filter(doubled, func(n int) bool {
-		return (n > 4)
+		return n > 4
 	}))
 	r := safe_div(20, 4)
 	v := func() int {
@@ -82,7 +79,7 @@ func main() {
 		}
 	}()
 	opt := option.Map(OptionSome[int]{100}, func(n int) int {
-		return (n + 1)
+		return n + 1
 	})
-	fmt.Println(((total + v) + describe(opt)))
+	fmt.Println(total + v + describe(opt))
 }

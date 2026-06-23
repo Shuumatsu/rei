@@ -79,8 +79,9 @@ broken.rei:2:3: error: non-exhaustive match: missing case(s): Blue
     |   ^
 ```
 
-Generated Go also carries `//line file.rei:NN:CC` directives, so panics and
-`go build` errors in the output point back at the rei source.
+Front-end errors (parse, type, exhaustiveness) report `.rei` positions directly.
+The generated Go is built as a `go/ast` and printed with `go/format`, so it is
+`gofmt`-clean; `go build` errors and runtime panics point at the generated `.go`.
 
 ### The language at a glance
 
@@ -169,7 +170,7 @@ internal/
   types/              type representation + first-order unification
   sema/               name resolution, bidirectional type checking,
                       bound entailment, places, Maranget exhaustiveness, `use`
-  codegen/            core → Go text (+ //line) → go/format
+  codegen/            core → go/ast → go/format
   ffi/                Go package introspection via go/packages + go/types
   driver/             orchestrates parse → check → codegen → run
 docs/spec/            the normative language specification (source of truth)
@@ -218,9 +219,8 @@ The suite has four tiers:
   the relevant `§` in comments (e.g. `GRAMMAR.md §7c`).
 - **The front end is hand-written** (no parser generator) — the consensus for a
   language with significant-newline and `<>`/`|` context-sensitivity.
-- **Code generation emits text**, then runs `go/format.Source`, so that `//line`
-  directives survive; output must be byte-for-byte `gofmt`-clean and must
-  `go build`.
+- **Code generation builds a `go/ast`**, then runs `go/format.Source`; output
+  must be byte-for-byte `gofmt`-clean and must `go build`.
 - Keep each commit building in isolation; the milestone history in
   `git log` is a guide to how the compiler is structured.
 
