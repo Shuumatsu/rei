@@ -260,6 +260,9 @@ func (p *parser) parseAtom() ast.Expr {
 		n.NewSpanInto(start, t.End)
 		return n
 	case token.IDENT:
+		if p.raw(1).Kind == token.DOT && p.raw(2).Kind == token.UIDENT {
+			return p.parseModuleQualifiedUpperAtom(start)
+		}
 		t := p.advance()
 		n := &ast.Ident{Name: t.Lit}
 		n.NewSpanInto(start, t.End)
@@ -303,6 +306,33 @@ func (p *parser) parseAtom() ast.Expr {
 		n.NewSpanInto(start, t.End)
 		return n
 	}
+}
+
+// parseModuleQualifiedUpperAtom handles `mod.Type { … }` record literals and
+// `mod.Type.Variant(…)` / `mod.Type.Variant { … }` constructors. Uppercase
+// fields do not exist, so `lowerIdent . UpperIdent` is unambiguous in expression
+// position.
+func (p *parser) parseModuleQualifiedUpperAtom(start token.Pos) ast.Expr {
+	module := p.expect(token.IDENT)
+	p.expect(token.DOT)
+	name := p.expect(token.UIDENT)
+	tn := ast.TypeName{Module: module.Lit, Name: name.Lit}
+	tn.NewSpanInto(start, name.End)
+
+	if p.is(token.LBRACE) && !p.noStruct {
+		return p.parseRecordLit(start, tn)
+	}
+	if _, ok := p.accept(token.DOT); ok {
+		variant := p.expect(token.UIDENT)
+		con := ast.ConPath{Type: &tn, Name: variant.Lit}
+		con.NewSpanInto(start, variant.End)
+		return p.finishConstructor(start, con)
+	}
+
+	p.errorf(name.Pos, "module-qualified type %s.%s is not a value; construct a record or variant", module.Lit, name.Lit)
+	n := &ast.Ident{Name: "?"}
+	n.NewSpanInto(start, name.End)
+	return n
 }
 
 // parseUpperAtom handles a leading UpperIdent: a record literal `T { … }`, a

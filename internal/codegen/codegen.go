@@ -1082,7 +1082,16 @@ func (e *emitter) expr(x ast.Expr) goast.Expr {
 // recordLit emits `D[args]{ Field: v, … }` (DYNAMICS.md §3); type arguments come
 // from the type the checker inferred for the literal.
 func (e *emitter) recordLit(x *ast.RecordLit) goast.Expr {
-	lit := &goast.CompositeLit{Type: instantiate(ident(x.Type.Name), e.typeArgsOf(x))}
+	var base goast.Expr = ident(x.Type.Name)
+	if x.Type.Module != "" {
+		if mod := e.info.ReiModules[x.Type.Module]; mod != nil {
+			e.imports[mod.GoImportPath] = true
+			base = qualified(mod.GoPkgName, x.Type.Name)
+		} else {
+			base = qualified(x.Type.Module, x.Type.Name)
+		}
+	}
+	lit := &goast.CompositeLit{Type: instantiate(base, e.typeArgsOf(x))}
 	for _, fi := range x.Fields {
 		val := e.fieldValue(fi)
 		lit.Elts = append(lit.Elts, &goast.KeyValueExpr{Key: ident(exported(fi.Name)), Value: val})

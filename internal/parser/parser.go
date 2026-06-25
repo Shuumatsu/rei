@@ -925,6 +925,10 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 	start := p.at().Pos
 	switch p.at().Kind {
 	case token.IDENT:
+		if p.raw(1).Kind == token.DOT && p.raw(2).Kind == token.UIDENT &&
+			p.raw(3).Kind == token.DOT && p.raw(4).Kind == token.UIDENT {
+			return p.parseConPattern(start)
+		}
 		id := p.advance()
 		if id.Lit == "_" {
 			w := &ast.WildcardPat{}
@@ -1039,6 +1043,19 @@ func (p *parser) parseConPath(start token.Pos) ast.ConPath {
 		cp.Leading = true
 		cp.Name = p.expect(token.UIDENT).Lit
 		cp.NewSpanInto(start, p.prevEnd())
+		return cp
+	}
+	if p.is(token.IDENT) {
+		module := p.advance()
+		p.expect(token.DOT)
+		owner := p.expect(token.UIDENT)
+		p.expect(token.DOT)
+		variant := p.expect(token.UIDENT)
+		tn := ast.TypeName{Module: module.Lit, Name: owner.Lit}
+		tn.NewSpanInto(module.Pos, owner.End)
+		cp.Type = &tn
+		cp.Name = variant.Lit
+		cp.NewSpanInto(start, variant.End)
 		return cp
 	}
 	first := p.expect(token.UIDENT)

@@ -952,12 +952,22 @@ func paramSub(def *recordDef, args []types.Type) map[*types.Var]types.Type {
 	return sub
 }
 
+func (c *checker) recordKey(tn ast.TypeName) string {
+	if tn.Module != "" {
+		if iface := c.reiModules[tn.Module]; iface != nil {
+			return iface.GoPkgName + "." + tn.Name
+		}
+	}
+	return tn.Name
+}
+
 // synthRecordLit types `T { f: e, … }` (STATICS.md §7, record literal).
 func (c *checker) synthRecordLit(e *ast.RecordLit) types.Type {
-	def, ok := c.records[e.Type.Name]
+	key := c.recordKey(e.Type)
+	def, ok := c.records[key]
 	if !ok {
 		start, _ := e.Span()
-		c.bag.Errorf(start, "unknown record type %q", e.Type.Name)
+		c.bag.Errorf(start, "unknown record type %q", key)
 		return c.fresh()
 	}
 	// Fresh instance: each parameter becomes a metavariable solved by the fields.

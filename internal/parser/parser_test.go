@@ -138,6 +138,27 @@ func TestClosureVsBitwise(t *testing.T) {
 	}
 }
 
+func TestModuleQualifiedConstructionAndPattern(t *testing.T) {
+	got := parseOK(t, `
+fn f(s: geom.Shape) -> geom.Point {
+  let p = geom.Point { x: 1, y: 2 }
+  let r = geom.Shape.Rect { width: 3, height: 4 }
+  match s {
+    geom.Shape.Rect { width, height } -> p
+    _ -> p
+  }
+}`)
+	for _, want := range []string{
+		"(record-lit geom.Point",
+		"(con-record geom.Shape.Rect",
+		"(pcon-record geom.Shape.Rect",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("qualified syntax missing %q in:\n%s", want, got)
+		}
+	}
+}
+
 func TestPrecedence(t *testing.T) {
 	cases := []struct{ src, want string }{
 		{"fn f()->Int{ 1 + 2 * 3 }", "(binary + (int 1) (binary * (int 2) (int 3)))"},
