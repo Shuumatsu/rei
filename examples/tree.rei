@@ -10,8 +10,11 @@ fn sum(t: Tree<Int>) -> Int {
 }
 
 fn parse_sum(a: String, b: String) -> Result<Int, Error> {
-  use x <- result.try(strconv.atoi(a))
-  use y <- result.try(strconv.atoi(b))
+  // strconv.atoi is a Go `(int, error)` function, which the FFI surfaces as the
+  // nil-safe shape `(Int, Option<Error>)`; result.from_go folds that into a
+  // Result so `use`/result.try can chain it (DYNAMICS.md §6).
+  use x <- result.try(result.from_go(strconv.atoi(a)))
+  use y <- result.try(result.from_go(strconv.atoi(b)))
   Ok(x + y)
 }
 

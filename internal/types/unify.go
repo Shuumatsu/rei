@@ -35,42 +35,45 @@ func Unify(a, b Type) error {
 		return bindMeta(bm, a)
 	}
 
+	// Each case asserts b into a fresh name (bc/bf/br/bt) rather than shadowing
+	// `b`, so a kind mismatch still reports the real `b` (shadowing left it a nil
+	// pointer, which rendered as "<nil>").
 	switch a := a.(type) {
 	case *Con:
-		b, ok := b.(*Con)
-		if !ok || a.Name != b.Name || len(a.Args) != len(b.Args) {
+		bc, ok := b.(*Con)
+		if !ok || a.Name != bc.Name || len(a.Args) != len(bc.Args) {
 			return mismatch(a, b)
 		}
 		for i := range a.Args {
-			if err := Unify(a.Args[i], b.Args[i]); err != nil {
+			if err := Unify(a.Args[i], bc.Args[i]); err != nil {
 				return err
 			}
 		}
 		return nil
 	case *Fn:
-		b, ok := b.(*Fn)
-		if !ok || len(a.Params) != len(b.Params) {
+		bf, ok := b.(*Fn)
+		if !ok || len(a.Params) != len(bf.Params) {
 			return mismatch(a, b)
 		}
 		for i := range a.Params {
-			if err := Unify(a.Params[i], b.Params[i]); err != nil {
+			if err := Unify(a.Params[i], bf.Params[i]); err != nil {
 				return err
 			}
 		}
-		return Unify(a.Result, b.Result)
+		return Unify(a.Result, bf.Result)
 	case *Ref:
-		b, ok := b.(*Ref)
-		if !ok || a.Mut != b.Mut {
+		br, ok := b.(*Ref)
+		if !ok || a.Mut != br.Mut {
 			return mismatch(a, b)
 		}
-		return Unify(a.Elem, b.Elem)
+		return Unify(a.Elem, br.Elem)
 	case *Tuple:
-		b, ok := b.(*Tuple)
-		if !ok || len(a.Elems) != len(b.Elems) {
+		bt, ok := b.(*Tuple)
+		if !ok || len(a.Elems) != len(bt.Elems) {
 			return mismatch(a, b)
 		}
 		for i := range a.Elems {
-			if err := Unify(a.Elems[i], b.Elems[i]); err != nil {
+			if err := Unify(a.Elems[i], bt.Elems[i]); err != nil {
 				return err
 			}
 		}
