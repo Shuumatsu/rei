@@ -1,0 +1,56 @@
+# A `match` on a tuple scrutinee lowers to an if-else chain that destructures the
+# tuple and tests only its refutable (literal) elements. Previously a tuple
+# pattern hit an unsupported-pattern placeholder, producing a second Go `default:`
+# ("multiple defaults" / "missing return").
+exec rei run m.rei
+stdout '^3$'
+stdout '^42$'
+stdout '^9$'
+stdout '^7$'
+stdout '^11$'
+stdout '^-5$'
+! stderr .
+
+# Generated Go builds cleanly (no duplicate defaults).
+exec rei build m.rei
+! stderr .
+
+-- m.rei --
+// irrefutable destructure (the original bug: a tuple pattern in match)
+fn first(t: (Int, Int)) -> Int {
+  match t {
+    (x, _) -> x
+  }
+}
+
+fn sum(t: (Int, Int)) -> Int {
+  match t {
+    (x, y) -> x + y
+  }
+}
+
+// refutable: literal elements with a catch-all
+fn classify(t: (Int, Int)) -> Int {
+  match t {
+    (0, y) -> y
+    (x, 0) -> x
+    (x, y) -> x + y
+  }
+}
+
+// a Bool element makes the literal cases exhaustive without a wildcard
+fn signed(t: (Int, Bool)) -> Int {
+  match t {
+    (x, true) -> x
+    (x, false) -> 0 - x
+  }
+}
+
+fn main() -> Unit {
+  print_int(first((3, 4)))     // 3
+  print_int(sum((20, 22)))     // 42
+  print_int(classify((0, 9)))  // 9
+  print_int(classify((7, 0)))  // 7
+  print_int(classify((4, 7)))  // 11
+  print_int(signed((5, false)))// -5
+}

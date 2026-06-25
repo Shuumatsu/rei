@@ -3,6 +3,7 @@ package codegen
 import (
 	goast "go/ast"
 	gotoken "go/token"
+	"strconv"
 	"strings"
 
 	"rei/internal/ast"
@@ -70,7 +71,77 @@ func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
 	if con, ok := scrutT.(*types.Con); ok && e.isADT(con) {
 		return e.typeSwitchStmts(x, con, rt)
 	}
+	if _, ok := scrutT.(*types.Tuple); ok {
+		return e.tupleMatchStmts(x, rt)
+	}
 	return e.valueSwitchStmts(x, rt)
+}
+
+// tupleMatchStmts lowers a match on a tuple scrutinee to an if-else chain. A
+// tuple has a single shape, so each arm destructures it and tests only its
+// refutable (literal) element sub-patterns; an arm whose pattern is irrefutable
+// (binders/wildcards) always matches and ends the chain.
+func (e *emitter) tupleMatchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
+	tmp := e.freshTmp()
+	out := []goast.Stmt{define(ident(tmp), e.expr(x.Scrutinee))}
+	matched := false
+	for _, arm := range x.Arms {
+		for _, pat := range flattenOr(arm.Pat) {
+			cond := e.tuplePatCond(pat, ident(tmp))
+			body := append(e.tuplePatBinds(pat, ident(tmp)), e.armBody(arm, rt)...)
+			if cond == nil { // irrefutable arm: always matches, so the chain ends
+				out = append(out, body...)
+				matched = true
+				break
+			}
+			out = append(out, &goast.IfStmt{Cond: cond, Body: &goast.BlockStmt{List: body}})
+		}
+		if matched {
+			break
+		}
+	}
+	if !matched { // every arm was refutable (the checker proved exhaustiveness)
+		out = append(out, &goast.ExprStmt{X: call(ident("panic"), strLit("unreachable: non-exhaustive match"))})
+	}
+	return out
+}
+
+// tuplePatCond builds the boolean test for a tuple-match arm: the conjunction of
+// equality checks for the pattern's literal elements. It returns nil when the
+// pattern is irrefutable (only binders/wildcards/nested-irrefutable tuples).
+func (e *emitter) tuplePatCond(p ast.Pattern, path goast.Expr) goast.Expr {
+	switch p := p.(type) {
+	case *ast.LitPat:
+		return &goast.BinaryExpr{X: path, Op: gotoken.EQL, Y: litPatGo(p)}
+	case *ast.TuplePat:
+		var cond goast.Expr
+		for i, sub := range p.Elems {
+			c := e.tuplePatCond(sub, sel(path, "F"+strconv.Itoa(i)))
+			switch {
+			case c == nil:
+			case cond == nil:
+				cond = c
+			default:
+				cond = &goast.BinaryExpr{X: cond, Op: gotoken.LAND, Y: c}
+			}
+		}
+		return cond
+	default:
+		return nil // WildcardPat / BindPat (and unsupported sub-patterns) match unconditionally
+	}
+}
+
+// tuplePatBinds binds the binders of a tuple-match arm's pattern.
+func (e *emitter) tuplePatBinds(p ast.Pattern, path goast.Expr) []goast.Stmt {
+	switch p := p.(type) {
+	case *ast.BindPat:
+		g := e.declare(p.Name)
+		return []goast.Stmt{define(ident(g), path), blank(ident(g))}
+	case *ast.TuplePat:
+		return e.bindTuplePat(p, path)
+	default:
+		return nil // WildcardPat / LitPat bind nothing
+	}
 }
 
 func (e *emitter) isADT(con *types.Con) bool {

@@ -130,8 +130,8 @@ func (e *emitter) bindTuplePat(p *ast.TuplePat, path goast.Expr) []goast.Stmt {
 		case *ast.BindPat:
 			g := e.declare(sp.Name)
 			out = append(out, define(ident(g), field), blank(ident(g)))
-		case *ast.WildcardPat:
-			// nothing to bind
+		case *ast.WildcardPat, *ast.LitPat:
+			// nothing to bind (a literal element is a test, handled by the caller)
 		case *ast.TuplePat:
 			out = append(out, e.bindTuplePat(sp, field)...)
 		default:
