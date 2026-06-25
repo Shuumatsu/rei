@@ -1,0 +1,40 @@
+# FFI Error (DYNAMICS.md §6): the prelude `Error` interface is a first-class rei
+# type whose runtime representation is Go's builtin `error`. A Go (T, error)
+# result marshals to Result<T, Error>; Error's `.error()` lowers to Go's
+# `.Error()`; and a rei type that defines `error(&self) -> String` structurally
+# satisfies `Error`, gaining a Go-error-satisfying `Error() string` method.
+exec rei build err.rei
+stdout 'func describe\(s string\) string'
+stdout 'e\.Error\(\)'
+stdout 'func \(self \*MyErr\) Error\(\) string'
+stdout 'reilib_result_from_go'
+! stderr .
+
+exec rei run err.rei
+stdout '^parsed ok$'
+stdout 'invalid syntax'
+stdout '^boom$'
+! stderr .
+
+-- err.rei --
+import "strconv"
+
+type MyErr = { msg: String }
+
+impl MyErr {
+  fn error(&self) -> String { self.msg }
+}
+
+fn describe(s: String) -> String {
+  match result.from_go(strconv.atoi(s)) {
+    Ok(_)  -> "parsed ok"
+    Err(e) -> e.error()
+  }
+}
+
+fn main() -> Unit {
+  print_string(describe("42"))
+  print_string(describe("xyz"))
+  let e = MyErr { msg: "boom" }
+  print_string(e.error())
+}

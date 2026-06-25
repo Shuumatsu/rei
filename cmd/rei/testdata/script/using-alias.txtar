@@ -1,0 +1,38 @@
+# `using X = T` is a transparent type alias: X is fully interchangeable with T
+# (unlike `type X = T`, which is nominal). It lowers to a Go alias `type X = T`.
+exec rei build a.rei
+stdout 'type Pos = int'
+stdout 'type Bytes = \[\]byte'
+! stderr .
+
+exec rei run a.rei
+stdout '^8$'
+stdout '^107$'
+stdout '^3$'
+! stderr .
+
+# A recursive alias is a clean error, not a hang.
+! exec rei check bad.rei
+stderr 'type alias .* is recursive'
+
+-- a.rei --
+using Pos = Int
+using Bytes = List<Byte>
+
+fn add1(p: Pos) -> Int { p + 1 }
+
+type Node = { id: Pos, name: String }
+
+fn main() -> Unit {
+  let p: Pos = 7
+  print_int(add1(p))   // 8 — a Pos flows where an Int is expected
+  print_int(p + 100)   // 107 — arithmetic on a Pos
+  let n = Node { id: 3, name: "x" }
+  print_int(n.id)      // 3 — alias used as a field type
+}
+
+-- bad.rei --
+using A = B
+using B = A
+
+fn main() -> Unit { print_int(0) }

@@ -1,0 +1,32 @@
+# A *generic* interface used as a `where` bound (`where t: Container<a>`): static
+# dispatch via Go generics, with the method resolved at the bound's type argument.
+# It lowers to a Go type parameter constrained by the instantiated interface, and
+# the method call on the bounded parameter is a real Go method call.
+exec rei build gen.rei
+stdout 'func unwrap\[.*Container\[A\]'
+! stderr .
+
+exec rei run gen.rei
+stdout '^99$'
+! stderr .
+
+-- gen.rei --
+interface Container<a> {
+  fn get(&self) -> a
+}
+
+type Boxed = MkBoxed(v: Int)
+
+impl Boxed {
+  fn get(&self) -> Int { match self { .MkBoxed(v) -> v } }
+}
+
+// `t` is bounded by the generic interface Container<a>; c.get() dispatches through
+// the bound, and `a` is solved to Int at the call below.
+fn unwrap(c: t) -> a where t: Container<a> {
+  c.get()
+}
+
+fn main() -> Unit {
+  print_int(unwrap(Boxed.MkBoxed(99)))
+}

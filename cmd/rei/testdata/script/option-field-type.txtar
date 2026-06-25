@@ -1,0 +1,19 @@
+# A type that references Option/Result ONLY as a field type (never constructing
+# Some/None/Ok/Err) still pulls in the std prelude import + aliases, so the
+# generated Go compiles. Previously codegen emitted `Option[...]` with no import
+# or alias, failing `go build` with "undefined: Option".
+exec rei build n.rei
+stdout 'rei\.dev/std/option'
+stdout 'rei\.dev/std/result'
+stdout 'type Option\[A any\] = option\.Option\[A\]'
+stdout 'type Result\[A any, E any\] = result\.Result\[A, E\]'
+! stderr .
+
+exec rei run n.rei
+stdout '^0$'
+! stderr .
+
+-- n.rei --
+type Node = { alias: Option<String>, kids: List<Result<Int, Error>> }
+
+fn main() -> Unit { print_int(0) }

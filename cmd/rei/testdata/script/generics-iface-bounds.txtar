@@ -1,0 +1,52 @@
+# A user interface used as a `where` bound lowers to a Go interface constraint, so
+# a method call on the bounded type parameter is a real Go method call. This works
+# for a free function and for a generic type's method (where the bound also flows
+# onto the struct, the sealed interface, and the shared method function).
+exec rei build iface.rei
+stdout 'func total\[T Area\]'
+stdout 'type Holder\[T Area\] interface'
+stdout 'type HolderHold\[T Area\] struct'
+stdout 'func reimethod_Holder_total\[T Area\]'
+! stderr .
+
+exec rei run iface.rei
+stdout '^13$'
+stdout '^16$'
+! stderr .
+
+# A method call on a type variable with no interface bound that provides it is an
+# error (the bound is what brings the method into scope).
+! exec rei check unbound.rei
+stderr 'type variable t has no method "area"'
+
+-- iface.rei --
+interface Area { fn area(&self) -> Int }
+
+type Sq = MkSq(s: Int)
+impl Sq { fn area(&self) -> Int { match self { .MkSq(s) -> s * s } } }
+
+fn total(a: t, b: t) -> Int where t: Area {
+  a.area() + b.area()
+}
+
+type Holder<t> where t: Area = Hold(item: t)
+
+impl Holder {
+  fn total(&self) -> Int {
+    match self {
+      .Hold(x) -> x.area()
+    }
+  }
+}
+
+fn main() -> Unit {
+  print_int(total(Sq.MkSq(2), Sq.MkSq(3)))
+  print_int(Holder.Hold(Sq.MkSq(4)).total())
+}
+
+-- unbound.rei --
+fn use_it(x: t) -> Int {
+  x.area()
+}
+
+fn main() -> Unit { () }

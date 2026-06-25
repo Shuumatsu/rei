@@ -66,25 +66,41 @@ func (c *checker) loadImports(m *ast.Module) {
 		}
 		c.imports[name] = pkg
 		c.info.FFI[name] = pkg
+		// Surface the package's named types (and any they transitively reference)
+		// into the foreign-type registry, so method calls on foreign values resolve
+		// and codegen can qualify/import each type.
+		for qual, ft := range pkg.Types {
+			c.foreignTypes[qual] = ft
+			c.info.ForeignTypes[qual] = ft
+		}
 	}
 }
 
-// synthFFICall types a foreign call `pkg.fn(ā)` against the surfaced signature.
+// synthFFICall types a foreign call `pkg.fn(ā)` against the surfaced signature. A
+// generic Go function is instantiated with fresh metavariables (its translated
+// bounds becoming obligations), exactly like a polymorphic rei call (S-Var).
 func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
 	sig, ok := pkg.Funcs[e.Name]
 	if !ok {
 		c.bag.Errorf(posOf(e), "package %q has no exported function %q (or its signature is unsupported)", pkg.Path, e.Name)
 		return c.fresh()
 	}
-	if len(e.Args) != len(sig.Params) {
-		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", pkg.Path, e.Name, len(sig.Params), len(e.Args))
+	params, result := sig.Params, sig.Result
+	if len(sig.Vars) > 0 {
+		sch := &types.Scheme{Vars: sig.Vars, Bounds: sig.Bounds, Type: &types.Fn{Params: sig.Params, Result: sig.Result}}
+		if inst, ok := types.Force(c.instantiate(sch, posOf(e))).(*types.Fn); ok {
+			params, result = inst.Params, inst.Result
+		}
+	}
+	if len(e.Args) != len(params) {
+		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", pkg.Path, e.Name, len(params), len(e.Args))
 	}
 	for i, arg := range e.Args {
-		if i < len(sig.Params) {
-			c.checkExpr(arg, sig.Params[i])
+		if i < len(params) {
+			c.checkExpr(arg, params[i])
 		} else {
 			c.synthExpr(arg)
 		}
 	}
-	return c.record(e, sig.Result)
+	return c.record(e, result)
 }

@@ -1,4 +1,4 @@
-# Interfaces, impls (inherent + for-ADT), methods, and derive compile and run.
+# Interfaces, impls (inherent + on an ADT), methods, and derive compile and run.
 exec rei build m8.rei
 stdout 'type Area interface'
 stdout 'type Shape interface'
@@ -25,7 +25,7 @@ impl Point {
   }
 }
 
-impl Area for Shape {
+impl Shape {
   fn area(&self) -> Int {
     match self {
       .Square(s) -> s * s

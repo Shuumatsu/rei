@@ -202,6 +202,13 @@ pub fn largest(xs: List<a>) -> Option<a> where a: Ord { ... }
 // → func Largest[A cmp.Ordered](xs []A) Option[A] { ... }
 ```
 
+**rei's generics and interfaces follow Go's rules exactly — only the syntax is rei's.**
+Satisfaction, method sets, instantiation, dispatch, and receiver rules are Go's; rei just doesn't
+write Go's syntax (no `[T]` parameter lists, no `func (r R) M()`). One consequence already shows up
+here: a Go method cannot declare type parameters of its own, so a **generic operation is a free
+function**, not a method — `map`/`filter`/`fold` are free functions (`list.map(xs, f)`), and a
+method uses only its receiver type's parameters (§7).
+
 When inference genuinely needs a hand (e.g. a bare `None` with no context), use
 **type ascription**:
 
@@ -375,7 +382,9 @@ explicit pointers for recursion. Readability wins per the chosen codegen goal.
 ADTs (§6) give *closed* polymorphism — a fixed set of variants dispatched by `match`.
 Interfaces give *open* polymorphism — an extensible set of types sharing a behavior,
 dispatched dynamically. **rei interfaces _are_ Go interfaces**; that is what makes
-interop seamless.
+interop seamless. More broadly, **rei's interfaces and generics follow Go's rules exactly**
+— generic interfaces, embedding, structural satisfaction, method sets, pointer receivers —
+differing only in surface syntax.
 
 ### Interfaces and `impl`
 
@@ -384,30 +393,31 @@ pub interface Show {
   fn show(self) -> String
 }
 
-impl Shape {                          // inherent methods (no interface)
+impl Shape {                          // methods on Shape — the only `impl` form
   fn area(self) -> Float {
     match self {
       Circle(r)  -> 3.14159 * r * r
       Rect(w, h) -> w * h
     }
   }
-}
 
-impl Show for Shape {                  // checked implementation of an interface
-  fn show(self) -> String {
+  fn show(self) -> String {           // gives Shape a `show` method …
     match self {
       Circle(_)  -> "circle"
       Rect(_, _) -> "rect"
     }
   }
 }
+// … so Shape satisfies `Show` automatically — no declaration needed.
 ```
 
 - A method's first parameter is `self`, `&self`, or `&mut self` — receiver
   mutability per §5. `&mut self` → a Go **pointer** receiver; the others → value
   receivers.
-- `impl T { … }` adds **inherent** methods; `impl I for T { … }` declares that `T`
-  **implements `I`** and is checked to cover its signatures.
+- `impl T { … }` is the **only** method form — it adds methods to `T`. A type satisfies
+  any interface whose method set it covers; there is no separate "implements"
+  declaration (see below). Methods may be added only to types declared in the current
+  module (Go's rule) — wrap a foreign type to give it methods.
 - Calls are `value.method(args)`, auto-dereferencing through `&` (§5).
 
 Generated Go:
@@ -425,19 +435,22 @@ For a sum type, codegen emits one shared free function and thin per-variant meth
 that delegate to it (a later pass may specialize each method to its variant for even
 more idiomatic output).
 
-### Satisfaction is structural (Go); `impl … for` is the checked spelling
+### Satisfaction is structural (Go)
 
 Go is structural, so any type with the right method set already satisfies an
-interface. Therefore:
+interface. rei is the same — satisfaction is **never declared**:
 
-- `impl Show for Shape` is the *checked, documented* way to implement `Show`, but
-  satisfaction itself is structural — a rei type works as any Go interface whose
-  methods it covers, and vice versa.
-- A Go interface imported from a package **is** a rei interface: you can `impl` it for
-  your own types and pass rei values where Go expects it (`io.Reader`, `error`,
-  `fmt.Stringer`, …).
-- For a sum type, the ADT's Go interface **embeds every interface implemented for
-  it**, so a `Shape` value is usable wherever `Show` is wanted:
+- A type satisfies an interface `I` exactly when the methods defined for it (via
+  `impl T`) cover `I`'s signatures. No `impl … for`, no registration: define the
+  methods and the type *is* an `I`.
+- A Go interface imported from a package **is** a rei interface: give your type the
+  matching methods and pass it where Go expects `io.Reader`, `error`, `fmt.Stringer`,
+  … — and Go values flow back as rei interfaces the same way.
+- An interface is still a *named* type (it has identity for unification); only the
+  concrete-type → interface relationship is structural.
+- For a sum type, the ADT's Go interface **embeds the signatures of the methods
+  defined on it**, so a `Shape` value is usable wherever those methods (e.g. `Show`)
+  are wanted:
 
   ```go
   type Shape interface{ isShape(); Show() string }
@@ -458,7 +471,32 @@ fn announce(x: a) -> String  where a: Show { "got " + x.show() }
 
 The static-bound form ties into §4: a declared `where a: Show` becomes a Go type-param
 constraint (a named interface, or `comparable`/`cmp.Ordered` for the built-ins). v1
-*declares* these bounds; inferring them from usage is a deferred ergonomic (§13).
+*declares* these bounds; they are never inferred from usage.
+
+A concrete value enters an interface-typed slot (argument, binding, list element) by Go's
+**assignability** — no cast, checked per element where the type is known. As in Go this is
+not general subtyping and does not lift to composites: `List<Circle>` is *not* a
+`List<Show>`; a heterogeneous `List<Show>` is built by coercing each element.
+
+### Generic interfaces and embedding
+
+Interfaces may be generic and may embed other interfaces — the Go rules, in rei syntax:
+
+```rei
+interface Iterator<a> {
+  fn next(&mut self) -> Option<a>
+}
+
+interface ReadWriter: Reader + Writer {   // embeds both method sets
+  fn flush(&mut self) -> Result<Unit, Error>
+}
+```
+
+A generic interface is usable as a bound (`where it: Iterator<a>` → `[A any, It Iterator[A]]`) and
+as a boxed value type (`Iterator<Int>` → `Iterator[int]`); satisfaction is checked against its
+methods instantiated at the given arguments. A method never introduces type parameters of its own
+(Go forbids it), so generic operations are free functions (§4), and a method carries no `where`
+clause — a type's parameter bounds live on its `type`/`interface` decl and are inherited.
 
 ### Deriving
 
@@ -642,7 +680,7 @@ edges. `Error` is the **prelude interface mirroring Go's `error`** — open (any
 a message), so you can carry/print it but not exhaustively `match` it.
 
 **Go → rei.** `(T, error)` becomes `Result<T, Error>` (table above). To get *closed*,
-exhaustive handling, **translate at the boundary** into your own ADT/union, with a
+exhaustive handling, **translate at the boundary** into your own ADT, with a
 catch-all wrapping the rest:
 
 ```rei
@@ -654,16 +692,16 @@ fn classify(e: Error) -> DbError {
 }
 ```
 
-`errors.is` (sentinels) and `errors.as` (by type) are stdlib; a type-pattern over a Go
-error type lowers to `errors.As`.
+`errors.is` (sentinels) and `errors.as` (by type) are stdlib, wrapping Go's `errors.Is`
+and `errors.As`.
 
 **rei → Go.** `Result<T, E>` is **unconstrained in `E`** (Rust-like) — `Error` is only
 the *export* ABI contract, never a constraint on `Result` itself. An exported
 `pub fn … -> Result<T, E>`:
-- **`E: Error`** (a single error type, or a union whose members all implement it) →
+- **`E: Error`** (a single error type, or an ADT whose variants all implement it) →
   idiomatic `func F(…) (T, error)`; the boundary converts `Ok(v) → (v, nil)` and
-  `Err(e) → (zero, e)`. Such error types just need an `Error() string` — via
-  `impl Error for …` or bridged from `derive(Show)`.
+  `Err(e) → (zero, e)`. Such error types just need an `Error() string` method —
+  defined via `impl …` or bridged from `derive(Show)`.
 - **`E` not a Go error** → emits the `Result[T, E]` **struct** (Go callers use
   `.IsOk()`/`.Value()`/`.Err()`). Valid Go, just not the `(T, error)` convention.
 
@@ -674,7 +712,7 @@ pub fn lookup(id: Int) -> Result<User, AppError> { … }   // AppError members: 
 // → func Lookup(id int) (User, error)
 ```
 
-So: Rust-style `Result`/`use`/widening inside, Go's `(T, error)` ABI at the seams —
+So: Rust-style `Result`/`use` inside, Go's `(T, error)` ABI at the seams —
 converted in the shim, never leaked into rei code.
 
 ### Escape hatch
@@ -709,61 +747,7 @@ non-nil and wants to skip the wrap. Explicit, greppable, rare.
 
 ---
 
-## 11. Compiler architecture (Go packages)
-
-A classic, well-separated pipeline. No whitespace-layout algorithm is needed
-(braces, not indentation), which keeps the lexer/parser simple.
-
-```
-Source (.rei)
-  → lexer        → tokens
-  → parser       → AST (with source spans)
-  → resolve      → names + imports (incl. Go imports via go/packages)
-  → check        → HM-lite inference + exhaustiveness + no-nil
-  → desugar      → Core IR (use → CPS, |> → application, if-let → match)
-  → codegen      → Go source text
-  → go/format    → gofmt-clean .go
-  → go build     → binary
-```
-
-Repo layout:
-
-```
-rei/
-  cmd/rei/            # CLI: build, run, fmt, bind
-  internal/
-    token/            # token kinds + positions
-    lexer/            # scanner
-    ast/              # syntax tree + spans
-    parser/           # recursive descent + Pratt (operator precedence)
-    resolve/          # name & import resolution
-    types/            # type representations
-    check/            # inference, exhaustiveness, nil-safety
-    core/             # desugared core IR
-    desugar/          # use / |> / if-let lowering
-    codegen/          # core IR → go/ast → go/format
-    ffi/              # go/packages reader + binding/shim generation
-    driver/           # orchestration + `go build`
-  runtime/            # rei stdlib in Go: result, option, list, ref, ...
-  std/                # rei stdlib written in rei (optional, later)
-  testdata/           # .rei inputs + golden .go outputs
-```
-
-Key runtime types (`runtime/`):
-
-```go
-// result
-type Result[A, E any] struct { ok bool; value A; err E }
-func Ok[A, E any](v A) Result[A, E]  { return Result[A, E]{ok: true, value: v} }
-func Err[A, E any](e E) Result[A, E] { return Result[A, E]{ok: false, err: e} }
-func (r Result[A, E]) IsOk() bool { return r.ok }
-func (r Result[A, E]) Value() A   { return r.value }   // accessors: codegen is in another package
-func (r Result[A, E]) Err() E     { return r.err }
-```
-
----
-
-## 12. Worked example, end to end
+## 11. Worked example, end to end
 
 `user.rei`:
 
@@ -876,66 +860,27 @@ func Lookup(s string) result.Result[string, LookupError] {
 
 ---
 
-## 13. Roadmap / milestones
+## 12. v1 scope & forward-compatibility
 
-- **M0 — Skeleton**: lexer + parser + AST + pretty-printer (round-trips `.rei`).
-- **M1 — ADTs**: types, records, variants, exhaustive `match` → Go sealed interfaces.
-  Monomorphic. A hand-written `.rei` with ADTs compiles and runs.
-- **M2 — Types & safety**: inference (instantiate + unify + bidirectional, no
-  generalization), `Option`/`Result` in the runtime, no-nil enforcement, `let mut` +
-  `&`/`&mut` mutability.
-- **M3 — `use` + pipes**: closure-form lowering; `|>`.
-- **M4 — FFI**: `go/packages` reader, binding/shim generation, the nil-boundary table.
-- **M5 — Generics**: rei type params → Go type params.
-- **M5b — Interfaces & deriving**: `interface`/`impl`, method codegen, structural
-  satisfaction + Go-interface interop, `derive(Eq, Ord, Show, Hash, Clone)`, and
-  `where`-bound checking + Go-constraint emission.
-- **M6 — Readable polish**: `go/ast`-based emission, the recognized-combinator
-  optimization for `use`, `go/format` integration, name mangling.
-- **M7 — Tooling**: `rei build/run/fmt/bind`, span-accurate diagnostics; LSP later.
+v1 defers exactly one feature, a **conservative later addition** — every v1-valid program
+stays valid and compiles identically if it lands.
 
-### v1 scope & forward-compatibility
-
-v1 deliberately omits two features. Both are **conservative later additions** — every
-v1-valid program stays valid and compiles identically when they land — so deferring
-them forces no redesign, *provided v1 keeps the seams below*.
-
-**Deferred to v2:**
-- **Nominal `union` types + widening (`⪯`) + type-patterns.** v1 has `type` ADTs only.
-  Cross-layer error propagation in v1 uses explicit `result.map_err` (exactly Rust's
-  `?`/`From` story); union auto-widening is a later *ergonomic* optimization, not a core
-  mechanism. Safe to defer precisely because `⪯` was designed check-mode-only /
-  no-joins / invariant-under-constructors (`TYPES.md` §6) — a self-contained coercion,
-  not something woven through inference.
+**Deferred:**
 - **Let-polymorphism.** Locals stay monomorphic; hoist to a top-level `fn` for
   polymorphism. Generalization is a conservative checker add-on, and Go's lack of generic
   closures means it may stay deferred indefinitely.
-- **Usage-based constraint inference.** v1 declares bounds with `where` (Rust-style);
-  inferring capability bounds from body usage (so `where` becomes optional) is a later
-  ergonomic. Conservative — inference only ever *removes* required annotations.
-
-**Seams v1 must preserve (cheap insurance):**
-1. Route every check-mode comparison through one `subsume(actual, expected)` function
-   (v1 body: just `unify`); v2 adds the `⪯` case there and nowhere else.
-2. Keep ADT/variant codegen via marker interfaces — a type can gain extra `isU()`
-   markers later (multi-membership) without touching existing code.
-3. Keep `Result<T, E>`'s `E` **unconstrained** (Rust-like); `Error` is only the opt-in
-   Go-export ABI contract, never a constraint on `Result` itself.
-4. Parameterize `match` exhaustiveness over a "case-set provider" (v1: an ADT's
-   constructors; v2: also a union's members) rather than hardcoding constructors.
-5. Keep the `union` keyword + type-pattern syntax reserved (already grammared); v1 parses
-   them to a clean "not supported in v1" diagnostic.
 
 ---
 
-## 14. Open questions / known hard parts
+## 13. Open questions / known hard parts
 
 - **Go generics edges**: type switches on generic interface variants (`case Some[T]:`),
   the absence of a universal `None`, no covariance. Encodings above handle these but
   the codegen must be disciplined.
-- **Interface coherence**: overlapping/conflicting `impl`s, and embedding every
-  implemented interface into an ADT's Go method set (whole-module impl collection must
-  run before codegen). Plus `derive` codegen for deeply nested/recursive types.
+- **ADT method embedding**: collecting every method defined for a sum type
+  module-wide and embedding their signatures into that type's Go interface before
+  codegen. Plus `derive` codegen for deeply nested/recursive types. (Structural
+  satisfaction means there are no overlapping-`impl` coherence conflicts to resolve.)
 - **Inference quality**: HM error messages are famously confusing; mandatory
   signatures + good span tracking mitigate, but diagnostics need real care.
 - **FFI surface is enormous**: nil semantics differ across `*T` / interface / slice /

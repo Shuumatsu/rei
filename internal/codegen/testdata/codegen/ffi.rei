@@ -2,7 +2,7 @@ import "strconv"
 import "strings"
 
 fn parse_and_double(s: String) -> Result<Int, Error> {
-  use n <- result.try(strconv.atoi(s))
+  use n <- result.try(result.from_go(strconv.atoi(s)))
   Ok(n * 2)
 }
 

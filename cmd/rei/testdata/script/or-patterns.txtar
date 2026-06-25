@@ -1,0 +1,43 @@
+# Or-patterns over constructors lower to one Go case per alternative; previously
+# they emitted a placeholder `default:` per alternative, colliding with the
+# exhaustiveness panic ("multiple defaults" / "missing return"). Multi-line sums
+# with a niladic first variant also parse now (OCaml-style variant lists).
+exec rei run e.rei
+stdout '^7$'
+stdout '^9$'
+stdout '^0$'
+stdout '^1$'
+! stderr .
+
+# Generated Go builds cleanly (no duplicate defaults).
+exec rei build e.rei
+! stderr .
+
+-- e.rei --
+type Tree =
+    Leaf
+  | Branch(t: Tree)
+
+type E = L(n: Int) | R(n: Int) | Z
+
+// both alternatives bind the same name: each lowers to its own case + binding
+fn val(e: E) -> Int {
+  match e {
+    .L(n) | .R(n) -> n
+    .Z -> 0
+  }
+}
+
+// niladic and payload alternatives mixed under one arm
+fn leafy(t: Tree) -> Int {
+  match t {
+    .Leaf | .Branch(_) -> 1
+  }
+}
+
+fn main() -> Unit {
+  print_int(val(E.L(7)))
+  print_int(val(E.R(9)))
+  print_int(val(E.Z))
+  print_int(leafy(Tree.Leaf))
+}

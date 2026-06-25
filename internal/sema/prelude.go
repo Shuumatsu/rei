@@ -60,10 +60,20 @@ func loadPrelude() preludeData {
 }
 
 // registerPrelude installs the prelude ADTs (Option, Result), defined in rei in
-// internal/stdlib and loaded once.
+// internal/stdlib and loaded once, plus the Error interface.
 func (c *checker) registerPrelude() {
 	for name, a := range loadPrelude().adts {
 		c.adts[name] = a
+	}
+	// Error is the prelude's open error interface; its sole method
+	// `error(&self) -> String` mirrors Go's `error`, which is also its runtime
+	// representation (see codegen — a value of type Error is a Go `error`).
+	// Registering it makes Error first-class: a known, validated type usable in
+	// signatures and `where` bounds, `impl`-able, and `.error()`-callable, while
+	// staying zero-conversion at the Go boundary (DYNAMICS.md §6).
+	c.ifaces["Error"] = &ifaceDef{
+		name:    "Error",
+		methods: []*methodInfo{{name: "error", recv: ast.RecvRef, result: types.String}},
 	}
 }
 
@@ -71,6 +81,14 @@ func (c *checker) registerPrelude() {
 // the rei standard library; list/map are compiler primitives (kept in Go because
 // they can't yet be expressed cleanly in rei — see internal/stdlib).
 func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
+	// FFI bridge primitives (Go-implemented, namespaced under result/option): the
+	// explicit, opt-in folds of the compiler's nil-safe FFI shapes into Result/Option
+	// per the relevant Go convention (DYNAMICS.md §6). They are not authored in the
+	// stdlib rei source because they need both Option and Result, which the prelude
+	// modules cannot cross-import during bootstrap.
+	if sch, ok := bridgeScheme(module, name); ok {
+		return sch, true
+	}
 	if module == "option" || module == "result" {
 		if fns, ok := loadPrelude().schemes[module]; ok {
 			if sch, ok := fns[name]; ok {
@@ -81,6 +99,7 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	}
 
 	list := func(t types.Type) types.Type { return &types.Con{Name: "List", Args: []types.Type{t}} }
+	chanT := func(t types.Type) types.Type { return &types.Con{Name: "Chan", Args: []types.Type{t}} }
 	fn := func(ps []types.Type, r types.Type) types.Type { return &types.Fn{Params: ps, Result: r} }
 	switch module + "." + name {
 	case "list.map":
@@ -92,11 +111,44 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	case "list.len":
 		a := &types.Var{Name: "a"}
 		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{list(a)}, types.Int)}, true
+	case "chan.recv": // recv blocks for a value: Chan<a> -> a
+		a := &types.Var{Name: "a"}
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{chanT(a)}, a)}, true
+	case "chan.send": // send a value: (Chan<a>, a) -> Unit
+		a := &types.Var{Name: "a"}
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{chanT(a), a}, types.Unit)}, true
+	case "chan.try_recv": // non-blocking recv: Chan<a> -> Option<a>
+		a := &types.Var{Name: "a"}
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{chanT(a)}, &types.Con{Name: "Option", Args: []types.Type{a}})}, true
 	}
 	return nil, false
 }
 
-var preludeModules = map[string]bool{"option": true, "result": true, "list": true, "map": true, "debug": true}
+// bridgeScheme resolves an FFI bridge primitive — a Go-implemented stdlib function
+// that folds a nil-safe FFI shape into a Result/Option per a Go convention:
+//
+//	result.from_go  : (a, Option<Error>) -> Result<a, Error>   // (value, error)
+//	result.from_err : Option<Error>      -> Result<Unit, Error> // bare error
+//	option.from_ok  : (a, Bool)          -> Option<a>           // comma-ok
+func bridgeScheme(module, name string) (*types.Scheme, bool) {
+	a := &types.Var{Name: "a"}
+	errT := &types.Con{Name: "Error"}
+	opt := func(t types.Type) types.Type { return &types.Con{Name: "Option", Args: []types.Type{t}} }
+	res := func(v, e types.Type) types.Type { return &types.Con{Name: "Result", Args: []types.Type{v, e}} }
+	fn := func(ps []types.Type, r types.Type) types.Type { return &types.Fn{Params: ps, Result: r} }
+	tup := func(es ...types.Type) types.Type { return &types.Tuple{Elems: es} }
+	switch module + "." + name {
+	case "result.from_go":
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{tup(a, opt(errT))}, res(a, errT))}, true
+	case "result.from_err":
+		return &types.Scheme{Type: fn([]types.Type{opt(errT)}, res(types.Unit, errT))}, true
+	case "option.from_ok":
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{tup(a, types.Bool)}, opt(a))}, true
+	}
+	return nil, false
+}
+
+var preludeModules = map[string]bool{"option": true, "result": true, "list": true, "map": true, "debug": true, "chan": true}
 
 // isModule reports whether name is a prelude module (so `name.fn(...)` is a
 // module-function call rather than a method call).

@@ -32,6 +32,25 @@ func TestDeclarations(t *testing.T) {
 			"(type Id (alias Int))",
 		},
 		{
+			"using Pos = Int",
+			"(using Pos Int)",
+		},
+		{
+			"pub using Bytes = List<Byte>",
+			"(using pub Bytes (List Byte))",
+		},
+		{
+			// Multi-line sum with a niladic FIRST variant (OCaml-style): the
+			// leading-`|` continuation lets the variant list span lines.
+			"type Tree =\n    Leaf\n  | Branch(t: Tree)",
+			"(type Tree (sum (variant Leaf) (variant Branch (t Tree))))",
+		},
+		{
+			// Multi-line sum with a leading `|` before every variant.
+			"type Color2 =\n  | Red\n  | Green\n  | Blue",
+			"(type Color2 (sum (variant Red) (variant Green) (variant Blue)))",
+		},
+		{
 			"pub type Box<a> = { value: a }",
 			"(type pub Box (tparams a) (record (value a)))",
 		},
@@ -44,8 +63,16 @@ func TestDeclarations(t *testing.T) {
 			"(interface Show (sig show &self (params) (result String)))",
 		},
 		{
-			"impl Show for Point { fn show(&self) -> String { self.name } }",
-			"(impl Show for Point (method show &self (params) (result String) (block (field self name))))",
+			"interface ReadWriter: Reader + Writer { fn flush(&mut self) -> Unit }",
+			"(interface ReadWriter (embeds Reader Writer) (sig flush &mut-self (params) (result Unit)))",
+		},
+		{
+			"impl Point { fn show(&self) -> String { self.name } }",
+			"(impl Point (method show &self (params) (result String) (block (field self name))))",
+		},
+		{
+			"impl Box<a> { fn get(&self) -> a { self.value } }",
+			"(impl Box (method get &self (params) (result a) (block (field self value))))",
 		},
 	}
 	for _, c := range cases {

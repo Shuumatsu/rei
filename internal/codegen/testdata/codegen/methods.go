@@ -24,7 +24,7 @@ type Area interface {
 
 type Shape interface {
 	isShape()
-	Area
+	Area() int
 }
 
 type ShapeSquare struct {

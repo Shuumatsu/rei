@@ -11,7 +11,11 @@ interface Show {
   fn show(&self) -> String
 }
 
-impl Show for Point {
+interface Named: Show {
+  fn name(&self) -> String
+}
+
+impl Point {
   fn show(&self) -> String {
     self.label
   }

@@ -200,12 +200,12 @@ func fmtCommand() *cli.Command {
 				return cli.Exit(err.Error(), 1)
 			}
 			file := source.New(path, string(src))
-			mod, bag := parser.Parse(file.Src)
+			mod, comments, bag := parser.ParseWithComments(file.Src)
 			if bag.HasErrors() {
 				fmt.Fprint(os.Stderr, diag.RenderAll(file, bag))
 				return cli.Exit("", 1)
 			}
-			out := ast.Format(mod)
+			out := ast.FormatWithComments(mod, comments)
 			if cmd.Bool("w") {
 				if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
 					return cli.Exit(err.Error(), 1)

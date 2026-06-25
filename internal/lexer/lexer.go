@@ -17,11 +17,12 @@ import (
 
 // Lexer scans a single source string.
 type Lexer struct {
-	src  string
-	off  int // current byte offset
-	line int // 1-based
-	col  int // 1-based, in bytes
-	bag  *diag.Bag
+	src      string
+	off      int // current byte offset
+	line     int // 1-based
+	col      int // 1-based, in bytes
+	bag      *diag.Bag
+	comments []token.Comment // collected comment trivia, in source order
 }
 
 // New returns a Lexer over src reporting into bag.
@@ -32,6 +33,13 @@ func New(src string, bag *diag.Bag) *Lexer {
 // Tokenize scans the whole input, returning the tokens (always ending in EOF)
 // and a bag of any lexical errors.
 func Tokenize(src string) ([]token.Token, *diag.Bag) {
+	toks, _, bag := TokenizeWithComments(src)
+	return toks, bag
+}
+
+// TokenizeWithComments is Tokenize plus the collected comment trivia (in source
+// order), used by `rei fmt` to restore comments.
+func TokenizeWithComments(src string) ([]token.Token, []token.Comment, *diag.Bag) {
 	bag := &diag.Bag{}
 	l := New(src, bag)
 	var toks []token.Token
@@ -42,7 +50,7 @@ func Tokenize(src string) ([]token.Token, *diag.Bag) {
 			break
 		}
 	}
-	return toks, bag
+	return toks, l.comments, bag
 }
 
 func (l *Lexer) pos() token.Pos { return token.Pos{Offset: l.off, Line: l.line, Col: l.col} }
@@ -136,13 +144,15 @@ func (l *Lexer) skipTrivia() {
 }
 
 func (l *Lexer) skipLineComment() {
+	start, begin := l.pos(), l.off
 	for !l.atEnd() && l.peek() != '\n' {
 		l.advance()
 	}
+	l.comments = append(l.comments, token.Comment{Text: l.src[begin:l.off], Pos: start, End: l.pos()})
 }
 
 func (l *Lexer) skipBlockComment() {
-	open := l.pos()
+	open, begin := l.pos(), l.off
 	l.advance() // /
 	l.advance() // *
 	depth := 1
@@ -163,6 +173,7 @@ func (l *Lexer) skipBlockComment() {
 	if depth > 0 {
 		l.errorf(open, "unterminated block comment")
 	}
+	l.comments = append(l.comments, token.Comment{Text: l.src[begin:l.off], Pos: open, End: l.pos()})
 }
 
 func (l *Lexer) scanIdent(start token.Pos) token.Token {

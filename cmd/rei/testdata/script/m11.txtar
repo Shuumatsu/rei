@@ -1,8 +1,10 @@
-# FFI: import a Go stdlib package and call it, with (T,error) -> Result marshaling.
+# FFI: import Go stdlib and call it. The compiler surfaces (T, error) as the
+# nil-safe (T, Option<Error>); result.from_go folds that to a Result on demand
+# (the compiler never folds the convention automatically — DYNAMICS.md §6).
 exec rei build ffi.rei
 stdout 'strconv.Atoi'
 stdout 'strings.ToUpper'
-stdout 'ResultErr\[int, error\]'
+stdout 'reilib_result_from_go'
 ! stderr .
 
 exec rei run ffi.rei
@@ -15,7 +17,7 @@ import "strconv"
 import "strings"
 
 fn parse_and_double(s: String) -> Result<Int, Error> {
-  use n <- result.try(strconv.atoi(s))
+  use n <- result.try(result.from_go(strconv.atoi(s)))
   Ok(n * 2)
 }
 

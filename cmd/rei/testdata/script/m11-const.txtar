@@ -1,0 +1,22 @@
+# FFI constants & package vars (DYNAMICS.md §6): a `pkg.name` reference to a
+# surfaced Go constant or variable emits the qualified Go identifier. Untyped
+# constants take their default rei type (math.MaxInt32: Int, math.Pi: Float).
+exec rei build c.rei
+stdout 'math\.MaxInt32'
+stdout 'var p float64 = math\.Pi'
+! stderr .
+
+exec rei run c.rei
+stdout '^2147483647$'
+stdout '^127$'
+! stderr .
+
+-- c.rei --
+import "math"
+
+fn main() -> Unit {
+  print_int(math.maxInt32)
+  print_int(math.maxInt8)
+  let p: Float = math.pi
+  print_int(0)
+}

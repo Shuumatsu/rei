@@ -125,6 +125,60 @@ func occurs(m *Meta, t Type) bool {
 	return false
 }
 
+// Equal reports whether a and b are the same type, structurally and without
+// mutating any unification variable (rigid Vars and unsolved Metas compare by
+// identity). Used where a non-binding comparison is needed — e.g. matching a
+// declared bound against a required capability.
+func Equal(a, b Type) bool {
+	a, b = Force(a), Force(b)
+	switch a := a.(type) {
+	case *Con:
+		b, ok := b.(*Con)
+		if !ok || a.Name != b.Name || len(a.Args) != len(b.Args) {
+			return false
+		}
+		for i := range a.Args {
+			if !Equal(a.Args[i], b.Args[i]) {
+				return false
+			}
+		}
+		return true
+	case *Var:
+		bv, ok := b.(*Var)
+		return ok && a == bv
+	case *Meta:
+		bm, ok := b.(*Meta)
+		return ok && a == bm
+	case *Fn:
+		b, ok := b.(*Fn)
+		if !ok || len(a.Params) != len(b.Params) {
+			return false
+		}
+		for i := range a.Params {
+			if !Equal(a.Params[i], b.Params[i]) {
+				return false
+			}
+		}
+		return Equal(a.Result, b.Result)
+	case *Ref:
+		b, ok := b.(*Ref)
+		return ok && a.Mut == b.Mut && Equal(a.Elem, b.Elem)
+	case *Tuple:
+		b, ok := b.(*Tuple)
+		if !ok || len(a.Elems) != len(b.Elems) {
+			return false
+		}
+		for i := range a.Elems {
+			if !Equal(a.Elems[i], b.Elems[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func mismatch(a, b Type) error {
 	return fmt.Errorf("type mismatch: expected %s, found %s", a, b)
 }

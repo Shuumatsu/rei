@@ -1,0 +1,45 @@
+# Interface embedding (Go's rule, rei syntax `interface RW: A + B`): the embedding
+# interface's method set is the union of its own methods and the embedded ones, so
+# an embedded method is callable on a value of the embedding interface, and a type
+# satisfies the embedding interface by covering the whole set. Codegen emits Go
+# interface embedding.
+exec rei build emb.rei
+stdout 'type Named interface'
+stdout 'type Greeter interface'
+! stderr .
+
+exec rei run emb.rei
+stdout '^hi$'
+stdout '^Ada$'
+! stderr .
+
+-- emb.rei --
+interface Named {
+  fn name(&self) -> String
+}
+
+interface Greeter: Named {
+  fn greet(&self) -> String
+}
+
+type Person = MkPerson(n: String)
+
+impl Person {
+  fn name(&self) -> String { match self { .MkPerson(n) -> n } }
+  fn greet(&self) -> String { "hi" }
+}
+
+// `g.name()` resolves through the embedded `Named`; `g.greet()` is Greeter's own.
+fn announce(g: Greeter) -> String {
+  g.greet()
+}
+
+fn who(g: Greeter) -> String {
+  g.name()
+}
+
+fn main() -> Unit {
+  let p = Person.MkPerson("Ada")
+  print_string(announce(p))
+  print_string(who(p))
+}

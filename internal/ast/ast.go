@@ -58,11 +58,13 @@ type TypeName struct {
 	Name   string // UpperIdent
 }
 
-// Bound is one `where` clause entry: `v: C1 + C2 + …`.
+// Bound is one `where` clause entry: `v: C1 + C2 + …`. Each constraint is a
+// NamedType: a built-in capability (Comparable…Clone) or a possibly-generic
+// interface (e.g. Iterator<a>).
 type Bound struct {
 	span
-	Var         string     // lowerIdent type variable
-	Constraints []TypeName // built-in capability or interface names
+	Var         string // lowerIdent type variable
+	Constraints []Type
 }
 
 // Param is an annotated parameter `name: Type`.
@@ -98,6 +100,19 @@ type TypeDecl struct {
 }
 
 func (*TypeDecl) isDecl() {}
+
+// UsingDecl is `using Name = Type`: a transparent type alias. Unlike a `type`
+// declaration (which introduces a fresh nominal type), Name is fully
+// interchangeable with Type — it resolves to Type during checking and lowers to
+// a Go alias `type Name = T`.
+type UsingDecl struct {
+	span
+	Pub  bool
+	Name string
+	Type Type
+}
+
+func (*UsingDecl) isDecl() {}
 
 // TypeBody is the right-hand side of a `type` declaration.
 type TypeBody interface {
@@ -153,12 +168,16 @@ const (
 	RecvRefMut                 // &mut self
 )
 
-// InterfaceDecl is `interface Name<params> { sigs }`.
+// InterfaceDecl is `interface Name<params> { sigs }`, optionally embedding other
+// interfaces after a colon: `interface Name<params>: A + B<…> { sigs }`. Embeds
+// are NamedTypes naming (possibly generic) interfaces whose method sets are
+// included in this one.
 type InterfaceDecl struct {
 	span
 	Pub     bool
 	Name    string
 	Params  []string
+	Embeds  []Type
 	Methods []*MethodSig
 }
 
@@ -173,17 +192,20 @@ type MethodSig struct {
 	Result Type
 }
 
-// ImplDecl is `impl T { … }` (inherent) or `impl I for T { … }`.
+// ImplDecl is `impl T { … }`: the methods defined on a type. Interface
+// satisfaction is structural (a type satisfies any interface whose method set it
+// covers), so there is no `impl I for T` form.
 type ImplDecl struct {
 	span
-	Iface   *TypeName // nil for an inherent impl
-	Type    *TypeName // the implementing type
+	Type    *TypeName // the type the methods are defined on
 	Methods []*Method
 }
 
 func (*ImplDecl) isDecl() {}
 
-// Method is a method definition inside an impl block.
+// Method is a method definition inside an impl block. A method has no `where`
+// clause of its own: it may use only its owner type's parameters and their
+// declared bounds (a Go method cannot introduce type parameters or constraints).
 type Method struct {
 	span
 	Pub    bool
@@ -191,7 +213,6 @@ type Method struct {
 	Recv   Receiver
 	Params []*Param
 	Result Type
-	Where  []*Bound
 	Body   *Block
 }
 
@@ -436,6 +457,16 @@ type Ascription struct {
 }
 
 func (*Ascription) isExpr() {}
+
+// Downcast is `as<T>(e)`: the checked recovery of a concrete type from a Dynamic
+// (Go `any`) value, yielding Option<T> (DYNAMICS.md §6).
+type Downcast struct {
+	span
+	Type Type
+	X    Expr
+}
+
+func (*Downcast) isExpr() {}
 
 // TupleLit is `(e1, e2, …)` with at least two elements.
 type TupleLit struct {

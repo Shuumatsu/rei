@@ -74,11 +74,20 @@ func declStr(d Decl) string {
 		}
 		b.WriteByte(')')
 		return b.String()
+	case *UsingDecl:
+		return fmt.Sprintf("(using%s %s %s)", pubStr(d.Pub), d.Name, typeStr(d.Type))
 	case *InterfaceDecl:
 		var b strings.Builder
 		fmt.Fprintf(&b, "(interface%s %s", pubStr(d.Pub), d.Name)
 		if len(d.Params) > 0 {
 			fmt.Fprintf(&b, " (tparams %s)", strings.Join(d.Params, " "))
+		}
+		if len(d.Embeds) > 0 {
+			es := make([]string, len(d.Embeds))
+			for i, e := range d.Embeds {
+				es[i] = typeStr(e)
+			}
+			fmt.Fprintf(&b, " (embeds %s)", strings.Join(es, " "))
 		}
 		for _, ms := range d.Methods {
 			fmt.Fprintf(&b, " (sig %s %s %s %s)", ms.Name, recvStr(ms.Recv), paramsStr(ms.Params), resultStr(ms.Result))
@@ -87,16 +96,11 @@ func declStr(d Decl) string {
 		return b.String()
 	case *ImplDecl:
 		var b strings.Builder
-		b.WriteString("(impl")
-		if d.Iface != nil {
-			fmt.Fprintf(&b, " %s for %s", typeNameStr(*d.Iface), typeNameStr(*d.Type))
-		} else {
-			fmt.Fprintf(&b, " %s", typeNameStr(*d.Type))
-		}
+		fmt.Fprintf(&b, "(impl %s", typeNameStr(*d.Type))
 		for _, m := range d.Methods {
-			fmt.Fprintf(&b, " (method%s %s %s %s %s%s %s)",
+			fmt.Fprintf(&b, " (method%s %s %s %s %s %s)",
 				pubStr(m.Pub), m.Name, recvStr(m.Recv), paramsStr(m.Params),
-				resultStr(m.Result), whereStr(m.Where), blockStr(m.Body))
+				resultStr(m.Result), blockStr(m.Body))
 		}
 		b.WriteByte(')')
 		return b.String()
@@ -136,7 +140,7 @@ func whereStr(bs []*Bound) string {
 	for i, b := range bs {
 		cs := make([]string, len(b.Constraints))
 		for j, c := range b.Constraints {
-			cs[j] = typeNameStr(c)
+			cs[j] = typeStr(c)
 		}
 		parts[i] = fmt.Sprintf("(%s %s)", b.Var, strings.Join(cs, "+"))
 	}
@@ -277,6 +281,8 @@ func exprStr(e Expr) string {
 		return "(paren " + exprStr(e.X) + ")"
 	case *Ascription:
 		return "(asc " + exprStr(e.X) + " " + typeStr(e.Type) + ")"
+	case *Downcast:
+		return "(as " + typeStr(e.Type) + " " + exprStr(e.X) + ")"
 	case *TupleLit:
 		return "(tuple " + exprsStr(e.Elems) + ")"
 	case *ListLit:

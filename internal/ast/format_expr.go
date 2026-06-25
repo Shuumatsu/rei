@@ -75,6 +75,8 @@ func fmtExprPrec(e Expr) (string, int) {
 		return fmtExpr(e.X, 0), precAtom
 	case *Ascription:
 		return "(" + fmtExpr(e.X, 0) + " : " + fmtType(e.Type) + ")", precAtom
+	case *Downcast:
+		return "as<" + fmtType(e.Type) + ">(" + fmtExpr(e.X, 0) + ")", precAtom
 	case *TupleLit:
 		return "(" + joinExprs(e.Elems) + ")", precAtom
 	case *ListLit:

@@ -231,6 +231,21 @@ func (p *parser) parseArgs() []ast.Expr {
 	return args
 }
 
+// parseDowncast parses `as<T>(e)` — the checked downcast of a Dynamic value to a
+// concrete type T, yielding Option<T> (GRAMMAR.md §9, DYNAMICS.md §6).
+func (p *parser) parseDowncast(start token.Pos) ast.Expr {
+	p.expect(token.AS)
+	p.expect(token.LT)
+	ty := p.parseType()
+	p.closeAngle()
+	p.expect(token.LPAREN)
+	x := p.parseExpr()
+	p.expect(token.RPAREN)
+	n := &ast.Downcast{Type: ty, X: x}
+	n.NewSpanInto(start, p.prevEnd())
+	return n
+}
+
 func (p *parser) parseAtom() ast.Expr {
 	start := p.at().Pos
 	switch p.at().Kind {
@@ -274,6 +289,8 @@ func (p *parser) parseAtom() ast.Expr {
 		n := &ast.UnsafeExpr{Body: body}
 		n.NewSpanInto(start, p.prevEnd())
 		return n
+	case token.AS:
+		return p.parseDowncast(start)
 	default:
 		t := p.at()
 		if t.Kind.IsReserved() {

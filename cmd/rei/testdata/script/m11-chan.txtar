@@ -1,0 +1,20 @@
+# FFI channels (DYNAMICS.md §6): a Go channel surfaces as Chan<T>, and the `chan`
+# stdlib (chan.recv / chan.send / chan.try_recv) operates on it. Here we receive
+# from time.After's <-chan Time (Go drives the producer, so recv unblocks).
+exec rei build chan.rei
+stdout 'reilib_chan_recv'
+stdout 'time.After'
+! stderr .
+
+exec rei run chan.rei
+stdout '^received$'
+! stderr .
+
+-- chan.rei --
+import "time"
+
+fn main() -> Unit {
+  let ch = time.after(time.millisecond)
+  let t = chan.recv(ch)
+  print_string("received")
+}

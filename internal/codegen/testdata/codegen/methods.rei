@@ -12,7 +12,7 @@ impl Point {
   }
 }
 
-impl Area for Shape {
+impl Shape {
   fn area(&self) -> Int {
     match self {
       .Square(s) -> s * s

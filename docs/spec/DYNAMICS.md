@@ -68,7 +68,7 @@ This is the general meaning. When `f` is a **recognized** Result/Option combinat
 A `use` may not be a block's final statement (it has no continuation); this is a static
 error (`GRAMMAR.md` §10), so elaboration always has a continuation `k`.
 
-> **Note.** v1 has no implicit error-type widening. On the error path of a recognized
+> **Note.** rei has no implicit error-type widening. On the error path of a recognized
 > `use` the error type must already match the enclosing `Result`'s error type; convert
 > with `result.map_err` where it differs.
 
@@ -86,12 +86,14 @@ error (`GRAMMAR.md` §10), so elaboration always has a continuation `k`.
 | `&τ`, `&mut τ` | `*⟦τ⟧` (the read/write distinction is erased — it was checked statically) |
 | record `D<τ̄>` | `D[⟦τ̄⟧]` (a struct) |
 | ADT `D<τ̄>` | interface `D[⟦τ̄⟧]` (§3) |
-| interface `I` | Go interface `I` |
+| interface `I<τ̄>` | Go interface `I[⟦τ̄⟧]` (the non-generic case is a plain `I`) |
 | type var `a` | Go type parameter `A` |
 
 A bound context `Q` becomes Go type-parameter constraints: `a:Comparable ↦ A comparable`,
-`a:Ord ↦ A cmp.Ordered`, `a:I ↦ A I`, and a conjunction maps to an embedding interface
-`interface{ comparable; I }`.
+`a:Ord ↦ A cmp.Ordered`, `a:I<σ̄> ↦ A I[⟦σ̄⟧]` (a non-generic interface is the `σ̄=∅` case), and a
+conjunction maps to an embedding interface `interface{ comparable; I }`. Conjunction and operator
+constraints are **type-parameter constraints only** — they have no boxed value form; only a single
+method-interface `I<σ̄>` is *also* a value type `I[⟦σ̄⟧]` (the `interface I<τ̄>` row above).
 
 ---
 
@@ -113,14 +115,22 @@ func (DC2[Ā]) isD() {}
 ```
 Constructor `D.C₁` translates to `DC1[…]{ … }`. The sealed marker `isD()` makes the
 variant set closed, which is what the totality theorem (§8) relies on. The ADT's Go
-interface additionally **embeds every interface implemented for it**, so an ADT value is
-usable wherever those interfaces are expected.
+interface additionally **lists the signatures of every method defined on `D`** (via
+`impl D`), so an ADT value is usable wherever those methods — and hence any interface
+they structurally satisfy — are expected.
 
 **Function** `fn f(x̄:τ̄)->τ_r where Q`:
 ```go
 func F[constraints(Q)](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }
 ```
 `pub` ⇒ an exported (capitalized) Go name; private ⇒ a lowercase name.
+
+**Methods** `impl D<ā> { fn m(self, x̄:τ̄)->τ_r … }` emit Go methods on the (possibly generic)
+receiver — `func (r ⟦self⟧D[Ā]) M(x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }`, where `⟦self⟧` is `*` for `&mut self`
+(a pointer receiver) and empty for `self`/`&self`. A method declares **no** type parameters of its
+own (Go forbids it); the receiver supplies `Ā`. For a sum type the method signature is also listed
+in `D`'s Go interface (§3, ADT) and each variant gets a thin delegating method. A method call on a
+constrained type parameter (the `where v: I<σ̄>` case, `S-MethodVar`) lowers identically to `⟦v⟧.M(…)`.
 
 **Tuples.** `TupleN[A1,…,An] struct { F0 A1; …; F{N-1} An }` is generated on demand;
 `(e₁,…,eₙ)` translates to `TupleN[…]{⟦e₁⟧,…}`; a tuple pattern projects the fields.
@@ -194,24 +204,35 @@ required, and the mapping is deterministic. A Go construct that does not map cle
 becomes **opaque** (it can be held and passed, but not inspected); the import still
 succeeds.
 
+**The boundary does nil-safety, not conventions.** The compiler's only transform at the
+FFI boundary is to keep `nil` out of rei: every nilable Go value is wrapped in `Option`
+(`nil → None`), losslessly, and this **cannot be skipped** — rei has no `nil`. It does
+**not** fold Go's calling conventions: a `(T, error)` is surfaced as the *tuple*
+`(T, Option<Error>)`, never auto-folded to `Result<T, Error>`. The reason is fidelity — a
+Go API may return a meaningful value *and* an error (`io.Reader.Read` returns
+`(n>0, io.EOF)`), and folding to `Result` would discard one. Folding a nil-safe shape into
+the idiomatic `Result`/`Option` is the **standard library's** job, done explicitly
+(`result.from_go`, `option.from_ok`), so a library that deviates from convention is never
+silently mis-marshaled.
+
 **Type mapping (Go → rei).**
 
 | Go | rei | notes |
 |---|---|---|
 | `int` `int64` `uint32` … `float32/64` | `Int` `Int64` `Uint32` … `Float32`/`Float` | full width set; `Int` = `int`, `Float` = `float64` |
-| `string` `bool` `byte` `rune` | `String` `Bool` `Byte` `Rune` | |
+| `string` `bool` `byte` `rune` | `String` `Bool` `Byte` `Int32` | `rune`/`int32` are indistinguishable to `go/types` |
 | `[]T` / `[N]T` | `List<T>` | slice: zero-copy, Go aliasing/mutable semantics; `nil → []`. array: copied |
 | `map[K]V` | `Map<K, V>` | `nil → empty` |
-| `*T` | `Option<&T>` (`Option<&mut T>` if mutated) | `nil → None`; else a reference, no copy |
-| `(T, error)` | `Result<T, Error>` | `err != nil → Err`; else `Ok` |
-| `(*T, error)` | `Result<&T, Error>` | `(nil, nil)` becomes `Err`, never a leaked nil |
-| `(T, bool)` (comma-ok) | `(T, Bool)` | tuple |
+| `*T` | `Option<&T>` | `nil → None`; else a reference, no copy |
+| `error` | `Option<Error>` | `nil → None`; `Error` is the prelude open interface (= Go `error`) |
+| `(T, error)` | `(T, Option<Error>)` | a tuple — fold with `result.from_go` if value-XOR-error |
+| `(*T, error)` | `(Option<&T>, Option<Error>)` | a tuple — nothing discarded |
+| `(T, bool)` (comma-ok) | `(T, Bool)` | a tuple — fold with `option.from_ok` |
 | `(A, B, …)` | `(A, B, …)` | tuple |
-| `error` | `Error` | prelude open interface; `nil → None` |
 | `interface { M() … }` | `interface { m() … }` | rei interface (open); a nil interface → `None` |
 | `any` / `interface{}` | `Dynamic` | opaque; concrete use via the checked downcast `as<T>` |
 | `chan T` (`<-chan` / `chan<-`) | `Chan<T>` (recv / send variants) | |
-| `func(A) (B, error)` | `fn(A) -> Result<B, Error>` | |
+| `func(A) B` | `fn(A) -> B` | a func returning `(B, error)` is surfaced raw; the caller folds |
 | `struct { X int }` (exported fields) | record `pkg.S { x: Int }` | literal-constructible |
 | `struct` with unexported fields | opaque `pkg.S` | constructed via the package's functions |
 | `type Celsius float64` (defined) | nominal `pkg.Celsius` | distinct from `Float`; methods surface |
@@ -222,14 +243,27 @@ succeeds.
 A Go export's leading capital is lowercased on import (`Read` → `read`); code generation
 maps the name back on emission.
 
-**Marshaling.** The nilable Go forms are wrapped at the boundary, so that no nil enters
-rei-typed code:
+**Marshaling (nil-safety, automatic).** Each nilable Go leaf is wrapped so no nil enters
+rei-typed code; a multi-return packs into a tuple, wrapping each element:
 
 ```
-Go (T, error)   ↦   Result<T, Error>     err != nil ↦ Err(err) ; else Ok(v)
-Go *T           ↦   Option<&T>           nil ↦ None ; else Some(&*p)
-Go (*T, error)  ↦   Result<&T, Error>    err != nil ↦ Err ; p == nil ↦ Err(<nil>) ; else Ok(&*p)
+Go *T      ↦   Option<&T>       nil ↦ None ; else Some(&*p)
+Go error   ↦   Option<Error>    nil ↦ None ; else Some(e)
+Go (A, B)  ↦   (⟦A⟧, ⟦B⟧)        each element wrapped as above
 ```
+
+**Convention folding (library, explicit).** The standard library turns a nil-safe shape
+into the idiomatic `Result`/`Option` when the API truly follows the convention:
+
+```
+result.from_go  : (a, Option<Error>) -> Result<a, Error>     // value XOR error
+result.from_err : Option<Error>      -> Result<Unit, Error>  // a bare error
+option.from_ok  : (a, Bool)          -> Option<a>            // comma-ok
+```
+
+e.g. `use n <- result.try(result.from_go(strconv.atoi(s)))`. A library that deviates —
+returning a value *alongside* an error, or a bool that is not comma-ok — is served by
+destructuring the raw tuple directly, with no convention assumed.
 
 **Exporting rei to Go** inverts the mapping. An exported `pub fn … -> Result<T, E>`:
 - with `E : Error` (an error type) ⇒ idiomatic `func F(…) (T, error)`; the boundary
@@ -238,11 +272,8 @@ Go (*T, error)  ↦   Result<&T, Error>    err != nil ↦ Err ; p == nil ↦ Err
   `.IsOk()` / `.Value()` / `.Err()`).
 
 A rei type whose method set covers a Go interface satisfies that interface structurally,
-in both directions.
-
-> **Note.** The `unsafe { … }` block (with `assume_some`) is the sanctioned escape from
-> boundary wrapping: it skips the `Option`/`Result` marshaling when the programmer asserts
-> that a Go value is non-nil. It is explicit and greppable.
+in both directions — the same structural rule that governs satisfaction of rei's own
+interfaces (`E-Iface`, STATICS §5), not a special FFI case.
 
 ---
 

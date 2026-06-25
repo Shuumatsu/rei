@@ -2,23 +2,46 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/option"
 	"rei.dev/std/result"
 	"strconv"
 	"strings"
 )
 
+type Option[A any] = option.Option[A]
+type OptionSome[A any] = option.OptionSome[A]
+type OptionNone[A any] = option.OptionNone[A]
+
 type Result[A any, E any] = result.Result[A, E]
 type ResultOk[A any, E any] = result.ResultOk[A, E]
 type ResultErr[A any, E any] = result.ResultErr[A, E]
 
+// reiOptErr marshals a Go error into a rei Option<Error> (nil → None).
+func reiOptErr(e error) Option[error] {
+	if e == nil {
+		return OptionNone[error]{}
+	}
+	return OptionSome[error]{e}
+}
+
+type Tuple2[T0 any, T1 any] struct {
+	F0 T0
+	F1 T1
+}
+
+// reilib_result_from_go folds a Go (value, error) pair into a Result.
+func reilib_result_from_go[A any](pair Tuple2[A, Option[error]]) Result[A, error] {
+	if e, ok := pair.F1.(OptionSome[error]); ok {
+		return ResultErr[A, error]{e.Value}
+	}
+	return ResultOk[A, error]{pair.F0}
+}
+
 func parse_and_double(s string) Result[int, error] {
-	__m1 := func() Result[int, error] {
+	__m1 := reilib_result_from_go(func() Tuple2[int, Option[error]] {
 		__m2, __m3 := strconv.Atoi(s)
-		if __m3 != nil {
-			return ResultErr[int, error]{__m3}
-		}
-		return ResultOk[int, error]{__m2}
-	}()
+		return Tuple2[int, Option[error]]{__m2, reiOptErr(__m3)}
+	}())
 	if __m4, __is := __m1.(ResultErr[int, error]); __is {
 		return ResultErr[int, error]{__m4.Error}
 	}

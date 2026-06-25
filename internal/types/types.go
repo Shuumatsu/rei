@@ -66,19 +66,37 @@ type Tuple struct {
 
 func (*Tuple) isType() {}
 
-// Base type singletons (STATICS.md §2). They are shared immutable values.
+// Base type singletons (STATICS.md §2). They are shared immutable values. The
+// full numeric width set mirrors Go's (DYNAMICS.md §6): `Int`/`Float` are Go's
+// `int`/`float64`, and each fixed-width form maps 1:1 so an FFI signature keeps
+// its exact Go width (no lossy narrowing). `Byte` is Go's `uint8`.
 var (
-	Int    = &Con{Name: "Int"}
-	Float  = &Con{Name: "Float"}
-	String = &Con{Name: "String"}
-	Bool   = &Con{Name: "Bool"}
-	Byte   = &Con{Name: "Byte"}
-	Unit   = &Con{Name: "Unit"}
+	Int     = &Con{Name: "Int"}
+	Int8    = &Con{Name: "Int8"}
+	Int16   = &Con{Name: "Int16"}
+	Int32   = &Con{Name: "Int32"}
+	Int64   = &Con{Name: "Int64"}
+	Uint    = &Con{Name: "Uint"}
+	Uint16  = &Con{Name: "Uint16"}
+	Uint32  = &Con{Name: "Uint32"}
+	Uint64  = &Con{Name: "Uint64"}
+	Float   = &Con{Name: "Float"}
+	Float32 = &Con{Name: "Float32"}
+	String  = &Con{Name: "String"}
+	Bool    = &Con{Name: "Bool"}
+	Byte    = &Con{Name: "Byte"}
+	Unit    = &Con{Name: "Unit"}
+	// Dynamic is the opaque type of a Go `any`/`interface{}` value (DYNAMICS.md §6):
+	// it can be held and passed, and its concrete type recovered with the checked
+	// downcast `as<T>(d) -> Option<T>`. It satisfies no capability.
+	Dynamic = &Con{Name: "Dynamic"}
 )
 
 var baseNames = map[string]*Con{
-	"Int": Int, "Float": Float, "String": String,
-	"Bool": Bool, "Byte": Byte, "Unit": Unit,
+	"Int": Int, "Int8": Int8, "Int16": Int16, "Int32": Int32, "Int64": Int64,
+	"Uint": Uint, "Uint16": Uint16, "Uint32": Uint32, "Uint64": Uint64,
+	"Float": Float, "Float32": Float32,
+	"String": String, "Bool": Bool, "Byte": Byte, "Unit": Unit, "Dynamic": Dynamic,
 }
 
 // LookupBase returns the base-type singleton for a name, if any.
@@ -93,11 +111,33 @@ func IsUnit(t Type) bool {
 	return ok && c.Name == "Unit"
 }
 
+// IsIntegral reports whether t is one of the integer base types (including Byte).
+func IsIntegral(t Type) bool {
+	c, ok := Force(t).(*Con)
+	if !ok || len(c.Args) != 0 {
+		return false
+	}
+	switch c.Name {
+	case "Int", "Int8", "Int16", "Int32", "Int64",
+		"Uint", "Uint16", "Uint32", "Uint64", "Byte":
+		return true
+	}
+	return false
+}
+
+// IsFloating reports whether t is one of the floating-point base types.
+func IsFloating(t Type) bool {
+	c, ok := Force(t).(*Con)
+	return ok && len(c.Args) == 0 && (c.Name == "Float" || c.Name == "Float32")
+}
+
 // Scheme is a (possibly polymorphic) top-level signature ∀ā. Q ⇒ τ. Vars holds
-// the quantified variables and Bounds their declared capabilities (STATICS.md §2).
+// the quantified variables and Bounds their declared constraints (STATICS.md §2).
+// A constraint is a Con: a built-in capability (Comparable…Clone, no args) or a
+// possibly-generic interface (e.g. Iterator<a>).
 type Scheme struct {
 	Vars   []*Var
-	Bounds map[*Var][]string // capability/interface names per variable
+	Bounds map[*Var][]*Con // capability/interface constraints per variable
 	Type   Type
 }
 

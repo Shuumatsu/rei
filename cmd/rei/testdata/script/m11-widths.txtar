@@ -1,0 +1,34 @@
+# FFI width types (DYNAMICS.md §6): each Go numeric width maps 1:1 to a rei type,
+# so a signature keeps its exact Go width and the generated Go type-checks under
+# `go build`. Regression for the M11 int64->int narrowing that silently miscompiled
+# any FFI call over a non-`int`/`float64` numeric type.
+exec rei build widths.rei
+stdout 'func count_bits\(n uint64\) int'
+stdout 'func rune_len\(r int32\) int'
+stdout 'func f32_bits\(x float32\) uint32'
+stdout 'var n uint64 = 255'
+! stderr .
+
+exec rei run widths.rei
+stdout '^8$'
+stdout '^2$'
+stdout '^1$'
+! stderr .
+
+-- widths.rei --
+import "math/bits"
+import "unicode/utf8"
+import "math"
+
+fn count_bits(n: Uint64) -> Int { bits.onesCount64(n) }
+fn rune_len(r: Int32) -> Int { utf8.runeLen(r) }
+fn f32_bits(x: Float32) -> Uint32 { math.float32bits(x) }
+
+fn main() -> Unit {
+  let n: Uint64 = 255
+  print_int(count_bits(n))
+  print_int(rune_len(233))
+  let x: Float32 = 1.0
+  let b = f32_bits(x)
+  print_int(rune_len(97))
+}

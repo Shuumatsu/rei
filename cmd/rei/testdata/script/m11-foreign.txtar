@@ -1,0 +1,28 @@
+# FFI foreign named types + methods (DYNAMICS.md §6): a Go named/defined type
+# surfaces as a nominal pkg.T whose method set is callable (v.method() ->
+# v.Method()); a pointer-returning constructor yields Option<&T>, and methods are
+# called on the reference. Covers consts of a foreign type, value receivers, and
+# pointer receivers via the Option boundary.
+exec rei build foreign.rei
+stdout 'time\.Second\.String\(\)'
+stdout 'reiOption\(regexp\.MustCompile'
+stdout 'OptionSome\[\*regexp\.Regexp\]'
+stdout 're\.MatchString'
+! stderr .
+
+exec rei run foreign.rei
+stdout '^1s$'
+stdout '^match$'
+! stderr .
+
+-- foreign.rei --
+import "time"
+import "regexp"
+
+fn main() -> Unit {
+  print_string(time.second.string())
+  match regexp.mustCompile("[0-9]+") {
+    Some(re) -> if re.matchString("abc123") { print_string("match") } else { print_string("nomatch") }
+    None     -> print_string("nil")
+  }
+}

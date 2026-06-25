@@ -38,10 +38,19 @@ type Info struct {
 	// FFI maps an imported module name to its loaded Go package (DYNAMICS.md §6),
 	// so codegen can emit the real call with boundary marshaling.
 	FFI map[string]*ffi.Package
+	// ForeignTypes maps a qualified Go type name ("pkg.T") to its surfaced
+	// definition (method set + import path), so codegen can resolve method calls
+	// on foreign values and import the defining package.
+	ForeignTypes map[string]*ffi.ForeignType
 	// ReiModules maps an imported rei-module local name to its interface (the Go
 	// binding plus exported schemes), so cross-module `mod.fn(…)` calls resolve and
 	// codegen can emit the qualified Go call and its import.
 	ReiModules map[string]*ModuleIface
+	// TypeParamBounds gives each declared record/ADT's per-parameter capability
+	// bounds (from its `where` clause), so codegen can lower them to Go type
+	// constraints on the struct, the sealed interface, and the shared method
+	// functions (cmp.Ordered / comparable / a user interface) rather than `any`.
+	TypeParamBounds map[string][][]*types.Con
 }
 
 // UseInfo is the elaboration of a `use` statement.
@@ -84,26 +93,31 @@ func CheckModule(m *ast.Module, reiDeps map[string]*ModuleIface) (*Info, *Module
 
 func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 	return &checker{
-		bag:        bag,
-		sigma:      map[string]*types.Scheme{},
-		records:    map[string]*recordDef{},
-		adts:       map[string]*adtDef{},
-		ifaces:     map[string]*ifaceDef{},
-		methods:    map[string]map[string]*methodInfo{},
-		implements: map[string]map[string]bool{},
-		derives:    map[string]map[string]bool{},
-		imports:    map[string]*ffi.Package{},
-		reiDeps:    reiDeps,
-		reiModules: map[string]*ModuleIface{},
+		bag:            bag,
+		sigma:          map[string]*types.Scheme{},
+		records:        map[string]*recordDef{},
+		adts:           map[string]*adtDef{},
+		aliases:        map[string]ast.Type{},
+		aliasResolving: map[string]bool{},
+		ifaces:         map[string]*ifaceDef{},
+		methods:        map[string]map[string]*methodInfo{},
+		genericMethods: map[string]map[string]bool{},
+		derives:        map[string]map[string]bool{},
+		imports:        map[string]*ffi.Package{},
+		foreignTypes:   map[string]*ffi.ForeignType{},
+		reiDeps:        reiDeps,
+		reiModules:     map[string]*ModuleIface{},
 		info: &Info{
-			Types:      map[ast.Expr]types.Type{},
-			FnScheme:   map[string]*types.Scheme{},
-			Records:    map[string]bool{},
-			Cons:       map[ast.Node]*ConRef{},
-			Pipes:      map[*ast.Pipe]ast.Expr{},
-			Uses:       map[*ast.UseStmt]*UseInfo{},
-			FFI:        map[string]*ffi.Package{},
-			ReiModules: map[string]*ModuleIface{},
+			Types:           map[ast.Expr]types.Type{},
+			FnScheme:        map[string]*types.Scheme{},
+			Records:         map[string]bool{},
+			Cons:            map[ast.Node]*ConRef{},
+			Pipes:           map[*ast.Pipe]ast.Expr{},
+			Uses:            map[*ast.UseStmt]*UseInfo{},
+			FFI:             map[string]*ffi.Package{},
+			ForeignTypes:    map[string]*ffi.ForeignType{},
+			ReiModules:      map[string]*ModuleIface{},
+			TypeParamBounds: map[string][][]*types.Con{},
 		},
 	}
 }
@@ -114,30 +128,33 @@ type binding struct {
 }
 
 type checker struct {
-	bag        *diag.Bag
-	sigma      map[string]*types.Scheme          // top-level function schemes
-	records    map[string]*recordDef             // record type definitions, by name
-	adts       map[string]*adtDef                // ADT (sum type) definitions, by name
-	ifaces     map[string]*ifaceDef              // interface definitions, by name
-	methods    map[string]map[string]*methodInfo // ownerType -> method -> info
-	implements map[string]map[string]bool        // type -> interface it implements
-	derives    map[string]map[string]bool        // type -> derived capability
-	imports    map[string]*ffi.Package           // imported module name -> Go package
-	reiDeps    map[string]*ModuleIface           // import path -> dependency interface (project build)
-	reiModules map[string]*ModuleIface           // local import name -> rei module interface
-	info       *Info
-	metaID     int
-	scopes     []map[string]binding
-	tvars      map[string]*types.Var   // type variables in scope while resolving a decl
-	xi         map[*types.Var][]string // Ξ: declared bounds of the rigid vars in scope
-	obligs     []obligation            // pending instantiation bound checks (§7, S-Var)
+	bag            *diag.Bag
+	sigma          map[string]*types.Scheme          // top-level function schemes
+	records        map[string]*recordDef             // record type definitions, by name
+	adts           map[string]*adtDef                // ADT (sum type) definitions, by name
+	aliases        map[string]ast.Type               // transparent type aliases (`using X = T`): name -> RHS
+	aliasResolving map[string]bool                   // alias names mid-resolution, for cycle detection
+	ifaces         map[string]*ifaceDef              // interface definitions, by name
+	methods        map[string]map[string]*methodInfo // ownerType -> method -> info
+	genericMethods map[string]map[string]bool        // ownerType/iface -> method rejected as generic
+	derives        map[string]map[string]bool        // type -> derived capability
+	imports        map[string]*ffi.Package           // imported module name -> Go package
+	foreignTypes   map[string]*ffi.ForeignType       // qualified "pkg.T" -> surfaced Go named type
+	reiDeps        map[string]*ModuleIface           // import path -> dependency interface (project build)
+	reiModules     map[string]*ModuleIface           // local import name -> rei module interface
+	info           *Info
+	metaID         int
+	scopes         []map[string]binding
+	tvars          map[string]*types.Var       // type variables in scope while resolving a decl
+	xi             map[*types.Var][]*types.Con // Ξ: declared constraints of the rigid vars in scope
+	obligs         []obligation                // pending instantiation bound checks (§7, S-Var)
 }
 
 // obligation records that a (possibly still-unsolved) type must satisfy a
 // capability, discharged after a function body is fully checked.
 type obligation struct {
 	t   types.Type
-	cap string
+	cap *types.Con
 	pos token.Pos
 }
 
@@ -145,7 +162,7 @@ type obligation struct {
 type adtDef struct {
 	name        string
 	params      []*types.Var
-	paramBounds [][]string // declared capabilities per parameter (from `where`)
+	paramBounds [][]*types.Con // declared constraints per parameter (from `where`)
 	variants    []*variantDef
 }
 
@@ -167,7 +184,7 @@ func (a *adtDef) variant(name string) (*variantDef, bool) {
 type recordDef struct {
 	name        string
 	params      []*types.Var
-	paramBounds [][]string // declared capabilities per parameter (from `where`)
+	paramBounds [][]*types.Con // declared constraints per parameter (from `where`)
 	fields      []fieldDef
 }
 
@@ -202,6 +219,14 @@ func (c *checker) fresh() *types.Meta { c.metaID++; return types.Fresh(c.metaID)
 // ---------------------------------------------------------------------------
 
 func (c *checker) collect(m *ast.Module) {
+	// Transparent aliases first: their names must be known before any type body,
+	// signature, or impl resolves a reference to one. Their RHS is resolved lazily
+	// (in resolveType), so referenced types need not be collected yet.
+	for _, d := range m.Decls {
+		if u, ok := d.(*ast.UsingDecl); ok {
+			c.collectUsing(u)
+		}
+	}
 	// Types and interfaces first, so signatures and impls can refer to them.
 	for _, d := range m.Decls {
 		switch d := d.(type) {
@@ -210,6 +235,15 @@ func (c *checker) collect(m *ast.Module) {
 			c.recordDerives(d)
 		case *ast.InterfaceDecl:
 			c.collectInterface(d)
+		}
+	}
+	// With every type now collected, resolve each alias's RHS once (cycle-guarded)
+	// so errors in an unused alias still surface.
+	for _, d := range m.Decls {
+		if u, ok := d.(*ast.UsingDecl); ok {
+			if rhs, ok := c.aliases[u.Name]; ok {
+				c.resolveAlias(u.Name, rhs, posOf(u))
+			}
 		}
 	}
 	// Impls next (they reference types and interfaces).
@@ -252,15 +286,9 @@ func (c *checker) collectFn(fn *ast.FnDecl) {
 
 // signatureVars gathers the rigid type variables of a function signature (param
 // and result types), with their declared bounds from the `where` clause.
-func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]string) {
+func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]*types.Con) {
 	byName = map[string]*types.Var{}
-	bounds = map[*types.Var][]string{}
-	whereCaps := map[string][]string{}
-	for _, b := range fn.Where {
-		for _, ct := range b.Constraints {
-			whereCaps[b.Var] = append(whereCaps[b.Var], ct.Name)
-		}
-	}
+	bounds = map[*types.Var][]*types.Con{}
 	add := func(name string) {
 		if _, seen := byName[name]; seen {
 			return
@@ -268,16 +296,22 @@ func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[s
 		v := &types.Var{Name: name}
 		byName[name] = v
 		vars = append(vars, v)
-		bounds[v] = whereCaps[name]
 	}
 	for _, p := range fn.Params {
 		collectTypeVars(p.Type, add)
 	}
 	collectTypeVars(fn.Result, add)
-	// A `where` may name a variable that the parser still sees; include any not
-	// already present so its bound is honored.
 	for _, b := range fn.Where {
-		add(b.Var)
+		add(b.Var) // a `where` may be the only place a variable appears
+	}
+	// Resolve the constraint refs now that every variable is in scope, so a generic
+	// bound like `where it: Iterator<a>` can reference its sibling `a`.
+	c.tvars = byName
+	for _, b := range fn.Where {
+		v := byName[b.Var]
+		for _, ct := range b.Constraints {
+			bounds[v] = append(bounds[v], c.resolveConstraint(ct))
+		}
 	}
 	return vars, byName, bounds
 }
@@ -305,8 +339,8 @@ func collectTypeVars(t ast.Type, add func(string)) {
 	}
 }
 
-func varBounds(vars []*types.Var, bounds map[*types.Var][]string) map[*types.Var][]string {
-	out := map[*types.Var][]string{}
+func varBounds(vars []*types.Var, bounds map[*types.Var][]*types.Con) map[*types.Var][]*types.Con {
+	out := map[*types.Var][]*types.Con{}
 	for _, v := range vars {
 		if b := bounds[v]; len(b) > 0 {
 			out[v] = b
@@ -318,24 +352,31 @@ func varBounds(vars []*types.Var, bounds map[*types.Var][]string) map[*types.Var
 func (c *checker) collectType(td *ast.TypeDecl) {
 	params := make([]*types.Var, len(td.Params))
 	c.tvars = map[string]*types.Var{}
-	c.xi = map[*types.Var][]string{}
-	whereCaps := map[string][]string{}
-	for _, b := range td.Where {
-		for _, ct := range b.Constraints {
-			whereCaps[b.Var] = append(whereCaps[b.Var], ct.Name)
-		}
-	}
-	paramBounds := make([][]string, len(td.Params))
+	c.xi = map[*types.Var][]*types.Con{}
 	for i, p := range td.Params {
 		v := &types.Var{Name: p}
 		params[i] = v
 		c.tvars[p] = v
+	}
+	// Resolve the constraint refs with every parameter already in scope, so a
+	// generic bound (e.g. `where k: Keyed<v>`) can reference its siblings.
+	whereCaps := map[string][]*types.Con{}
+	for _, b := range td.Where {
+		for _, ct := range b.Constraints {
+			whereCaps[b.Var] = append(whereCaps[b.Var], c.resolveConstraint(ct))
+		}
+	}
+	paramBounds := make([][]*types.Con, len(td.Params))
+	for i, p := range td.Params {
 		paramBounds[i] = whereCaps[p]
 		if len(whereCaps[p]) > 0 {
-			c.xi[v] = whereCaps[p]
+			c.xi[params[i]] = whereCaps[p]
 		}
 	}
 	defer func() { c.tvars = nil; c.xi = nil }()
+	if len(td.Params) > 0 {
+		c.info.TypeParamBounds[td.Name] = paramBounds
+	}
 
 	switch body := td.Body.(type) {
 	case *ast.RecordBody:
@@ -373,7 +414,34 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 func (c *checker) typeExists(name string) bool {
 	_, r := c.records[name]
 	_, a := c.adts[name]
-	return r || a
+	_, al := c.aliases[name]
+	return r || a || al
+}
+
+// collectUsing registers a transparent type alias `using Name = Type`. The RHS is
+// stored unresolved and resolved on demand (resolveType / resolveAlias).
+func (c *checker) collectUsing(u *ast.UsingDecl) {
+	if _, ok := types.LookupBase(u.Name); ok {
+		c.bag.Errorf(posOf(u), "cannot redefine built-in type %q", u.Name)
+		return
+	}
+	if c.typeExists(u.Name) {
+		c.bag.Errorf(posOf(u), "type %q is already declared", u.Name)
+		return
+	}
+	c.aliases[u.Name] = u.Type
+}
+
+// resolveAlias resolves a transparent alias's RHS, guarding against cycles
+// (`using A = B`, `using B = A`).
+func (c *checker) resolveAlias(name string, rhs ast.Type, pos token.Pos) types.Type {
+	if c.aliasResolving[name] {
+		c.bag.Errorf(pos, "type alias %q is recursive", name)
+		return c.fresh()
+	}
+	c.aliasResolving[name] = true
+	defer delete(c.aliasResolving, name)
+	return c.resolveType(rhs)
 }
 
 func posOf(n ast.Node) token.Pos {
@@ -402,6 +470,11 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 		if t.Module == "" && len(t.Args) == 0 {
 			if base, ok := types.LookupBase(t.Name); ok {
 				return base
+			}
+			// A transparent alias resolves to its target, so unification sees the
+			// underlying type rather than a fresh nominal Con.
+			if rhs, ok := c.aliases[t.Name]; ok {
+				return c.resolveAlias(t.Name, rhs, posOf(t))
 			}
 		}
 		args := make([]types.Type, len(t.Args))
@@ -445,6 +518,8 @@ func (c *checker) check(m *ast.Module) {
 			c.checkFn(d)
 		case *ast.ImplDecl:
 			c.checkImpl(d)
+		case *ast.InterfaceDecl:
+			c.checkInterfaceEmbeds(d)
 		}
 	}
 }
@@ -625,6 +700,19 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 	case *ast.Closure:
 		c.checkClosure(e, expected)
 		return
+	case *ast.ListLit:
+		if con, ok := types.Force(expected).(*types.Con); ok && con.Name == "List" && len(con.Args) == 1 {
+			c.checkList(e, con.Args[0])
+			return
+		}
+	case *ast.Literal:
+		// A numeric literal adapts to any expected numeric width: Go emits int/float
+		// literals as untyped constants, so `f(3)` targets an Int64 parameter
+		// directly. Genuine (non-literal) width mismatches still fail to unify below.
+		if numericLitFits(e, expected) {
+			c.record(e, types.Force(expected))
+			return
+		}
 	case *ast.Constructor:
 		if e.Con.Leading { // contextual .C resolves its owner from `expected` (C-DotCon)
 			c.checkConstructorDot(e, expected)
@@ -632,10 +720,30 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 		}
 	}
 	got := c.synthExpr(e)
+	if c.coercesToInterface(got, expected) {
+		return // a concrete value used where an interface it implements is expected
+	}
 	if err := types.Unify(expected, got); err != nil {
 		start, _ := e.Span()
 		c.bag.Errorf(start, "%s", err)
 	}
+}
+
+// coercesToInterface reports whether a value of type `got` may be used where an
+// interface type `expected` is wanted: `got` is a concrete type that implements
+// the interface at the same instantiation (interface subsumption). The lowering
+// needs nothing extra — a Go value implicitly converts to any interface it
+// satisfies — so this is purely an admissibility check.
+func (c *checker) coercesToInterface(got, expected types.Type) bool {
+	exp, ok := types.Force(expected).(*types.Con)
+	if !ok || c.ifaces[exp.Name] == nil {
+		return false
+	}
+	g, ok := types.Force(got).(*types.Con)
+	if !ok || g.Name == exp.Name {
+		return false // not concrete, or already the interface itself (let Unify decide)
+	}
+	return c.satisfies(got, exp)
 }
 
 func (c *checker) synthExpr(e ast.Expr) types.Type {
@@ -650,6 +758,11 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		t := c.resolveType(e.Type)
 		c.checkExpr(e.X, t)
 		return c.record(e, t)
+	case *ast.Downcast:
+		// `as<T>(d)` recovers a concrete T from a Dynamic value, yielding Option<T>.
+		c.checkExpr(e.X, types.Dynamic)
+		t := c.resolveType(e.Type)
+		return c.record(e, &types.Con{Name: "Option", Args: []types.Type{t}})
 	case *ast.Call:
 		return c.record(e, c.synthCall(e))
 	case *ast.Binary:
@@ -693,6 +806,19 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 
 // synthField types `e.f` against a record type (STATICS.md §7, S-Field).
 func (c *checker) synthField(e *ast.FieldAccess) types.Type {
+	// `pkg.name` where pkg is an imported Go package and name is a surfaced
+	// constant or var is a foreign value reference, not a record field.
+	if id, ok := e.Recv.(*ast.Ident); ok {
+		if _, bound := c.lookup(id.Name); !bound {
+			if pkg := c.imports[id.Name]; pkg != nil {
+				if v, ok := pkg.Values[e.Name]; ok {
+					return v.Type
+				}
+				c.bag.Errorf(posOf(e), "package %q has no exported value %q (or its type is unsupported)", pkg.Path, e.Name)
+				return c.fresh()
+			}
+		}
+	}
 	rt := types.Force(c.synthExpr(e.Recv))
 	// Look through a reference: field access auto-derefs (STATICS.md §10).
 	if ref, ok := rt.(*types.Ref); ok {
@@ -840,7 +966,10 @@ func (c *checker) instantiate(sch *types.Scheme, pos token.Pos) types.Type {
 	for v, caps := range sch.Bounds {
 		m := sub[v]
 		for _, cap := range caps {
-			c.obligs = append(c.obligs, obligation{t: m, cap: cap, pos: pos})
+			// A constraint may mention sibling variables (e.g. Iterator<a>); carry the
+			// instantiation into it so the obligation is checked at the right args.
+			cc := types.Substitute(cap, sub).(*types.Con)
+			c.obligs = append(c.obligs, obligation{t: m, cap: cc, pos: pos})
 		}
 	}
 	return types.Substitute(sch.Type, sub)
@@ -1028,6 +1157,19 @@ func (c *checker) synthBlock(b *ast.Block) types.Type {
 func isExprStmt(s ast.Stmt) bool {
 	_, ok := s.(*ast.ExprStmt)
 	return ok
+}
+
+// numericLitFits reports whether a numeric literal can directly take the expected
+// base numeric type. Go renders int/float literals as untyped constants, so a
+// literal is valid at any same-class width without an explicit conversion.
+func numericLitFits(l *ast.Literal, expected types.Type) bool {
+	switch l.Kind {
+	case token.INT:
+		return types.IsIntegral(expected)
+	case token.FLOAT:
+		return types.IsFloating(expected)
+	}
+	return false
 }
 
 func litType(l *ast.Literal) types.Type {

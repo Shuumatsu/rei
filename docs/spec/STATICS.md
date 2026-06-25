@@ -47,7 +47,7 @@ There are two typing modes (bidirectional): **synthesis** `⇒` (compute a type)
 σ ::= ∀ā. Q ⇒ τ                                           (scheme; top-level only)
 Q ::= ∅ | Q, (a : K)                                      (bound context)
 K ::= {κ,…}                                               (a set of capabilities; written κ₁+κ₂)
-κ ::= Comparable | Ord | Eq | Hash | Show | Clone | I     (a built-in or an interface)
+κ ::= Comparable | Ord | Eq | Hash | Show | Clone | I<τ,…>   (a built-in, or a possibly-applied interface)
 
 e ::= ℓ                          literal (Int/Float/String/Bool/Byte/Unit)
     | x                          variable
@@ -80,8 +80,9 @@ are typed as their desugarings.
 ## 3. Contexts
 
 ```
-Σ   program signature — all top-level declarations: record/ADT/interface/impl tables,
-                        constructor signatures, and function schemes (built in pass 1).
+Σ   program signature — all top-level declarations: record/ADT/interface declarations,
+                        per-type method tables, constructor signatures, and function
+                        schemes (built in pass 1).
 Ξ   rigid type variables in scope, with their declared bounds (a : K) — from a
                         function's signature and its `where` clause.
 Γ   local term context — x : (τ, μ) where μ ∈ {imm, mut}. Locals are monomorphic
@@ -129,28 +130,42 @@ bounds (§7, `S-Var`).
 ──────────────── E-Assm               ──────────────────────────────────────────────── E-Builtin
 Σ;Ξ ⊨ a : κ                           Σ;Ξ ⊨ τ : κ
 
-Σ;Ξ ⊨ τ : Ord                         (impl I for D ∈ Σ)  | (D structurally has I's methods)
+Σ;Ξ ⊨ τ : Ord                         I has params b̄ ;  D's methods cover [b̄↦σ̄] methodset(I)
 ──────────────── E-OrdCmp             ──────────────────────────────────────────────────── E-Iface
-Σ;Ξ ⊨ τ : Comparable                  Σ;Ξ ⊨ D<…> : I
+Σ;Ξ ⊨ τ : Comparable                  Σ;Ξ ⊨ D<τ̄> : I<σ̄>
 ```
 
-`E-OrdCmp` encodes `Ord ⊇ Comparable`. A bound `K = κ₁+…+κₙ` is satisfied iff each `κᵢ`
-is (conjunction). The built-in facts (`E-Builtin`) enumerate which concrete types are
-`Comparable`/`Ord`/… and which `derive` or `impl` provides `Eq`/`Show`/… (the `derive`
-table in Σ). Entailment consults only the declared `Ξ` and Σ; bounds are never inferred
-from usage.
+`E-OrdCmp` encodes `Ord ⊇ Comparable`. `E-Iface` is purely structural and Go-faithful —
+`D<τ̄> : I<σ̄>` holds exactly when `D`'s method set covers `I`'s **instantiated** method set
+`[b̄↦σ̄] methodset(I)`, where `methodset(I)` is `I`'s own signatures together with those of every
+interface it embeds and `b̄` are `I`'s type parameters; no `impl … for` declaration anywhere. A
+pointer-receiver (`&mut self`) method belongs to the method set of `&mut D` only, exactly as in Go.
+A bound `K = κ₁+…+κₙ` is satisfied iff each `κᵢ` is (conjunction). The built-in facts
+(`E-Builtin`) enumerate which concrete types are `Comparable`/`Ord`/… and which `derive`
+or method definition provides `Eq`/`Show`/… (the `derive` table in Σ). Entailment consults
+only the declared `Ξ` and Σ; bounds are never inferred from usage.
 
 ---
 
 ## 6. Subsumption  `⊢ τ ⪯ τ'`
 
 ```
-──────── C-Refl
-⊢ τ ⪯ τ
+                                      Σ;Ξ ⊨ τ : I<σ̄>     (§5, E-Iface)
+──────── C-Refl                       ─────────────────────────────── C-Iface
+⊢ τ ⪯ τ                               ⊢ τ ⪯ I<σ̄>
 ```
 
-Subsumption is type equality: `C-Refl` is the only rule. Equality is structural identity;
-the algorithm realizes it by unification (§12).
+`C-Refl` is type equality (structural identity, realized by unification, §12). `C-Iface`
+is Go's *assignability*: a concrete type — or another interface — is usable where the
+interface `I<σ̄>` is wanted exactly when its method set covers `I`'s (the same structural
+relation as `E-Iface`, §5). These are the only subsumption rules; rei has no general
+subtyping and no variance.
+
+Subsumption is reached only in checking positions, through `Sub` (§7): an assignment, a
+function argument, an `if`/`match` branch, and — via `C-List` — **each element** of a list
+literal checked against the expected element type. It does **not** lift to composite types:
+`List<τ> ⪯ List<I>` does not hold, exactly as Go's `[]τ` is not assignable to `[]I`. A
+heterogeneous `List<I>` is built by coercing each element, as a Go `[]I{…}` literal does.
 
 ---
 
@@ -190,7 +205,20 @@ D.C : fn(τ̄)->D<σ̄> ∈ Σ    (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)        Σ;Ξ;Γ 
 Σ;Ξ;Γ ⊢ e ⇒ &τ   (or &mut τ)         method m of τ : fn(self,τ̄)->τ_r   (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)
 ──────────────── S-Deref             ────────────────────────────────────────────────── S-Method
 Σ;Ξ;Γ ⊢ *e ⇒ τ                       Σ;Ξ;Γ ⊢ e.m(ē) ⇒ τ_r        (auto-ref/deref §10)
+
+x:a ∈ Γ   (a:K) ∈ Ξ   I<σ̄> ∈ K   I has params b̄   (m : fn(self,τ̄)->τ_r) ∈ methodset(I)   (Σ;Ξ;Γ ⊢ eᵢ ⇐ [b̄↦σ̄]τᵢ)
+────────────────────────────────────────────────────────────────────────────────────────────────────────── S-MethodVar
+Σ;Ξ;Γ ⊢ x.m(ē) ⇒ [b̄↦σ̄]τ_r
 ```
+
+In `S-Method`, "method `m` of `τ`" ranges over the methods defined on `τ`'s own type
+(rei `impl T` methods and Go methods) — never methods contributed by an interface.
+Interface satisfaction is the structural relation `E-Iface` (§5), not method lookup. When the
+receiver is a **type variable** `a`, `S-MethodVar` instead resolves `m` through an interface named
+in a `where a: I<σ̄>` bound (`Ξ`), using `I`'s method set instantiated at `σ̄`; this is the
+static-dispatch counterpart and lowers to a call on the Go constrained type parameter. A method on
+a generic type may use only the owner's type parameters — a signature mentioning any other type
+variable is rejected as a *generic method* (no Go representation; use a free function).
 
 A block synthesizes from its result expression after threading its statements (§8):
 
@@ -301,8 +329,8 @@ method with a `&mut self` receiver requires the receiver to be a `mut` place (au
 
 ## 11. Declarations and programs
 
-Σ is built in **pass 1** (collect all type/ADT/interface/impl/derive declarations and run
-`derive` to populate the impl table); typing is **pass 2**.
+Σ is built in **pass 1** (collect all type/ADT/interface/`impl`/`derive` declarations and
+run `derive` to populate the method table); typing is **pass 2**.
 
 ```
 Ξ = bounds(where)    (Σ;Ξ ⊢ τᵢ ok)    Σ;Ξ ⊢ τ_r ok    Σ;Ξ; {xᵢ:(τᵢ,imm)} ⊢ body ⇐ τ_r
@@ -313,9 +341,15 @@ method with a `&mut self` receiver requires the receiver to be a `mut` place (au
 `D-Fn` is where **mandatory annotations** bite: `τ̄` and `τ_r` are given (the scheme is not
 inferred), the body is *checked* against `τ_r` with the parameters **rigid**, and every
 type that appears must be `ok` — so an undeclared capability surfaces as a failed `WF`/`⊨`
-obligation that names the missing `where`. `impl I for D` is `ok` iff it provides exactly
-`I`'s methods, with matching receivers and signatures. A program is `ok` iff Σ is coherent
-(no duplicate constructor, method, or `impl I for D`) and every declaration is `ok`.
+obligation that names the missing `where`. `impl D<ā>` is `ok` iff `D` is declared in the current
+module and each method is well-formed: a unique name, a valid receiver, and a signature mentioning
+only `ā` (the owner's type parameters) plus concrete types — any other type variable is rejected as
+a *generic method* (no Go representation; use a free function). Inside each body the owner's
+declared bounds `Q_D` are in scope (`Ξ = (ā : Q_D)`); a method adds no parameters or bounds of its
+own. An `interface I<b̄>: J̄ { … }` is `ok` iff its method signatures mention only `b̄`, every
+embedded `J̄` is an interface, and embedding is acyclic. A program is `ok` iff Σ is coherent (no
+duplicate constructor, and at most one method of a given name per type — counting embedded methods)
+and every declaration is `ok`.
 
 ---
 
@@ -323,7 +357,8 @@ obligation that names the missing `where`. `impl I for D` is `ok` iff it provide
 
 > **Note.** The declarative rules above are realized by: **instantiating** schemes with
 > fresh unification variables at `S-Var`; **unifying** at `Sub`/`C-Refl` (occurs-checked,
-> first-order); and pushing expected types in the `⇐` rules (bidirectional). There is
+> first-order), with `C-Iface` realized by the structural method-set check rather than
+> unification; and pushing expected types in the `⇐` rules (bidirectional). There is
 > **no generalization** step — schemes come only from `D-Fn` annotations and locals are
 > monomorphic — so there is no value restriction. Bound obligations (`⊨`) are collected
 > during `WF`/`S-Var` and discharged against `Ξ`/Σ.

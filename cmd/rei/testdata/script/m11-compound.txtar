@@ -1,0 +1,34 @@
+# FFI compound types (DYNAMICS.md §6): slices/maps are zero-copy (a rei List<T> is
+# a Go []T, a Map<K,V> a Go map[K]V — no marshaling); a Go multi-return becomes a
+# rei tuple; a bare `error` return marshals to Result<Unit, Error>.
+exec rei build compound.rei
+stdout 'func count\(m map\[string\]int\) int'
+stdout 'reiTuple2\(utf8\.DecodeRuneInString'
+stdout 'reilib_result_from_err'
+! stderr .
+
+exec rei run compound.rei
+stdout '^a-b-c$'
+stdout '^2$'
+stdout '^set ok$'
+! stderr .
+
+-- compound.rei --
+import "strings"
+import "unicode/utf8"
+import "os"
+
+fn count(m: Map<String, Int>) -> Int { 0 }
+
+fn main() -> Unit {
+  let parts = strings.split("a,b,c", ",")
+  print_string(strings.join(parts, "-"))
+
+  let (r, size) = utf8.decodeRuneInString("élan")
+  print_int(size)
+
+  match result.from_err(os.setenv("REI_TEST_VAR", "1")) {
+    Ok(_)  -> print_string("set ok")
+    Err(_) -> print_string("set failed")
+  }
+}

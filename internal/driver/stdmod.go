@@ -47,8 +47,39 @@ func materializeStd(dir string) error {
 			return err
 		}
 	}
+	// The Go-side FFI bridge (export direction): lets Go code fold a rei Result
+	// to/from its idiomatic (T, error). Authored in Go because it returns Go's
+	// native multi-value, which rei cannot express — the mirror of the rei-side
+	// result.from_go (DYNAMICS.md §6).
+	goffiDir := filepath.Join(dir, "goffi")
+	if err := os.MkdirAll(goffiDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(goffiDir, "goffi.go"), []byte(goffiSrc), 0o644); err != nil {
+		return err
+	}
 	return nil
 }
+
+// goffiSrc is the Go-side bridge package (rei.dev/std/goffi).
+const goffiSrc = `// Package goffi bridges rei's Result and Go's (T, error) for Go callers of rei.
+package goffi
+
+import "rei.dev/std/result"
+
+// ToGo folds a rei Result into Go's idiomatic (value, error): Err → (zero, e).
+func ToGo[T any](r result.Result[T, error]) (T, error) {
+	if e, ok := r.(result.ResultErr[T, error]); ok {
+		var zero T
+		return zero, e.Error
+	}
+	return r.(result.ResultOk[T, error]).Value, nil
+}
+
+// Ok and Err construct a rei Result from Go, to pass into a rei function.
+func Ok[T any](v T) result.Result[T, error]     { return result.ResultOk[T, error]{Value: v} }
+func Err[T any](e error) result.Result[T, error] { return result.ResultErr[T, error]{Error: e} }
+`
 
 // usesStd reports whether any generated Go imports the shared std module (i.e.
 // the program uses the prelude), so the runner only wires it in when needed.

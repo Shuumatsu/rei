@@ -1,0 +1,80 @@
+# Parameterized interfaces: an interface may carry type parameters, a type
+# satisfies it structurally by covering its (instantiated) methods, and a value
+# flows where the interface is expected (subsumption -> dynamic dispatch). The
+# ADT's sealed interface lists its own method signatures (e.g. `Get() A`), so by
+# Go's structural rule the value satisfies the interface.
+exec rei build pi.rei
+stdout 'type Container\[T any\] interface'
+stdout 'type Box\[A any\] interface'
+stdout 'Get\(\) A'
+! stderr .
+
+exec rei run pi.rei
+stdout '^7$'
+stdout '^3$'
+stdout '^42$'
+! stderr .
+
+# Conformance is checked at the instantiation: a Box<Int> is not a Container<String>.
+! exec rei check wrongarg.rei
+stderr 'expected Container<String>, found Box<Int>'
+
+-- pi.rei --
+interface Container<t> {
+  fn get(&self) -> t
+}
+
+type Box<a> = Hold(value: a) | Empty(default: a)
+
+impl Box {
+  fn get(&self) -> a {
+    match self {
+      .Hold(v) -> v
+      .Empty(d) -> d
+    }
+  }
+}
+
+type IntBox = MkIntBox(v: Int)
+
+impl IntBox {
+  fn get(&self) -> Int {
+    match self {
+      .MkIntBox(v) -> v
+    }
+  }
+}
+
+// Dynamic dispatch: any Container<Int> works here, regardless of concrete type.
+fn unwrap(c: Container<Int>) -> Int {
+  c.get()
+}
+
+fn main() -> Unit {
+  print_int(unwrap(Box.Hold(7)))
+  print_int(unwrap(Box.Empty(3)))
+  print_int(unwrap(IntBox.MkIntBox(42)))
+}
+
+-- wrongarg.rei --
+interface Container<t> {
+  fn get(&self) -> t
+}
+
+type Box<a> = Hold(value: a)
+
+impl Box {
+  fn get(&self) -> a {
+    match self {
+      .Hold(v) -> v
+    }
+  }
+}
+
+fn want_str(c: Container<String>) -> String {
+  c.get()
+}
+
+fn main() -> Unit {
+  print_string(want_str(Box.Hold(5)))
+}

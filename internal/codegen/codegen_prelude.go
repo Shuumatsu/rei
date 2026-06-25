@@ -84,11 +84,40 @@ func (e *emitter) listLit(x *ast.ListLit) goast.Expr {
 func (e *emitter) moduleCall(mod string, x *ast.MethodCall) goast.Expr {
 	e.usedModuleF[mod+"."+x.Name] = true
 	args := e.exprs(x.Args)
+	// FFI bridge primitives are Go-implemented (reilib_), even under result/option.
+	if isFFIBridge(mod, x.Name) {
+		e.noteBridgeUsage(mod, x.Name)
+		return call(ident("reilib_"+mod+"_"+x.Name), args...)
+	}
 	if mod == "option" || mod == "result" {
 		e.imports[stdModulePath+"/"+mod] = true
 		return call(qualified(mod, exported(x.Name)), args...)
 	}
 	return call(ident("reilib_"+mod+"_"+x.Name), args...)
+}
+
+// isFFIBridge reports whether mod.name is a Go-implemented FFI bridge primitive
+// (folding a nil-safe FFI shape into Result/Option), as opposed to an authored
+// option/result combinator.
+func isFFIBridge(mod, name string) bool {
+	switch mod + "." + name {
+	case "result.from_go", "result.from_err", "option.from_ok":
+		return true
+	}
+	return false
+}
+
+// noteBridgeUsage marks the prelude pieces a bridge primitive's runtime depends on
+// (the Option/Result aliases and Tuple2 struct it references).
+func (e *emitter) noteBridgeUsage(mod, name string) {
+	switch mod + "." + name {
+	case "result.from_go":
+		e.usedResult, e.usedOption, e.usedTuples[2] = true, true, true
+	case "result.from_err":
+		e.usedResult, e.usedOption = true, true
+	case "option.from_ok":
+		e.usedOption, e.usedTuples[2] = true, true
+	}
 }
 
 // bindTuplePat binds the elements of a tuple pattern from a path expression
@@ -168,8 +197,11 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 	return append(out, e.block(info.Rest, expected)...) // the continuation, inline
 }
 
-// ffiCall emits a call to an imported Go function, with (T, error) → Result
-// boundary marshaling (DYNAMICS.md §6).
+// ffiCall emits a call to an imported Go function with boundary marshaling
+// derived from the rei result type (DYNAMICS.md §6): a Result<V, Error> result
+// came from a Go (…, error) and is wrapped so no nil enters rei; a tuple result
+// packs Go's multiple returns; everything else (scalars, slices, maps — a rei
+// List<T> *is* a Go []T) passes through unchanged.
 func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 	sig := pkg.Funcs[x.Name]
 	if sig == nil {
@@ -177,48 +209,161 @@ func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 	}
 	e.imports[pkg.Path] = true
 	goCall := call(qualified(pkg.Name, sig.GoName), e.exprs(x.Args)...)
+	return e.marshalResult(goCall, types.Force(e.info.Types[x]))
+}
 
-	if sig.Wrap != ffi.WrapError {
-		return goCall
+// marshalResult wraps a Go call expression into its rei value by structural
+// nil-safety only (DYNAMICS.md §6): a nilable leaf (Option<&T> from a pointer,
+// Option<Error> from an error) is wrapped so no nil enters rei; a multi-return is
+// packed into a tuple, marshaling each element. Convention folds — (value, error)
+// → Result, comma-ok → Option — are NOT applied here; those are the standard
+// library's job (result.from_go, option.from_ok), since a Go `(T, error)` may
+// return a meaningful value *and* an error (e.g. io.Read) and auto-folding would
+// discard one. Shared by foreign function and method calls.
+func (e *emitter) marshalResult(goCall goast.Expr, resT types.Type) goast.Expr {
+	if tup, ok := types.Force(resT).(*types.Tuple); ok {
+		return e.marshalTuple(goCall, tup)
 	}
-	// (T, error) → Result<T, Error>, wrapped at the boundary so no nil enters
-	// rei-typed code:
-	//   func() Result[T, error] {
-	//     v, err := goCall
-	//     if err != nil { return ResultErr[T, error]{err} }
-	//     return ResultOk[T, error]{v}
-	//   }()
-	resT := e.goType(e.info.Types[x]) // Result[T, error]
-	con, _ := types.Force(e.info.Types[x]).(*types.Con)
-	var tGo goast.Expr = ident("any")
-	if con != nil && len(con.Args) == 2 {
-		tGo = e.goType(con.Args[0])
+	return e.marshalLeaf(goCall, resT)
+}
+
+// marshalLeaf wraps a single Go value into its rei type: a pointer's Option<&T>
+// via reiOption (nil → None), an error's Option<Error> via reiOptErr; any other
+// type (scalar, slice, map, foreign) passes through unchanged.
+func (e *emitter) marshalLeaf(goVal goast.Expr, t types.Type) goast.Expr {
+	switch optionWrap(t) {
+	case wrapPtr:
+		e.usedFFIOption, e.usedOption = true, true
+		return call(ident("reiOption"), goVal)
+	case wrapErr:
+		e.usedFFIOptErr, e.usedOption = true, true
+		return call(ident("reiOptErr"), goVal)
 	}
-	v, err := e.freshTmp(), e.freshTmp()
+	return goVal
+}
+
+// marshalTuple packs a Go multi-return into a rei tuple, marshaling each element.
+// With no nilable element it uses the reiTupleN helper (a one-liner); otherwise it
+// destructures and wraps element-wise in an inline shim.
+func (e *emitter) marshalTuple(goCall goast.Expr, tup *types.Tuple) goast.Expr {
+	n := len(tup.Elems)
+	anyWrap := false
+	for _, el := range tup.Elems {
+		if optionWrap(el) != wrapNone {
+			anyWrap = true
+			break
+		}
+	}
+	if !anyWrap {
+		e.usedTuples[n], e.usedFFITuple[n] = true, true
+		return call(ident(fmt.Sprintf("reiTuple%d", n)), goCall)
+	}
+	tGo := e.goType(tup)
+	lhs := make([]goast.Expr, n)
+	elts := make([]goast.Expr, n)
+	for i := range tup.Elems {
+		t := e.freshTmp()
+		lhs[i] = ident(t)
+		elts[i] = e.marshalLeaf(ident(t), tup.Elems[i])
+	}
 	body := []goast.Stmt{
-		&goast.AssignStmt{Lhs: []goast.Expr{ident(v), ident(err)}, Tok: gotoken.DEFINE, Rhs: []goast.Expr{goCall}},
+		&goast.AssignStmt{Lhs: lhs, Tok: gotoken.DEFINE, Rhs: []goast.Expr{goCall}},
+		ret(&goast.CompositeLit{Type: tGo, Elts: elts}),
+	}
+	return call(&goast.FuncLit{
+		Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(tGo)},
+		Body: &goast.BlockStmt{List: body},
+	})
+}
+
+// optionWrap classifies how a rei type's leading Option must be filled from a Go
+// value: wrapPtr for Option<&T> (a Go pointer), wrapErr for Option<Error> (a Go
+// error), wrapNone otherwise.
+type optionWrapKind int
+
+const (
+	wrapNone optionWrapKind = iota
+	wrapPtr
+	wrapErr
+)
+
+func optionWrap(t types.Type) optionWrapKind {
+	con, ok := types.Force(t).(*types.Con)
+	if !ok || con.Name != "Option" || len(con.Args) != 1 {
+		return wrapNone
+	}
+	switch a := types.Force(con.Args[0]).(type) {
+	case *types.Ref:
+		return wrapPtr
+	case *types.Con:
+		if a.Name == "Error" {
+			return wrapErr
+		}
+	}
+	return wrapNone
+}
+
+// FFI nil-safety helpers (DYNAMICS.md §6). The compiler wraps each nilable Go leaf
+// so no nil enters rei; convention folds (→ Result / comma-ok → Option) live in the
+// standard library instead (result.from_go, option.from_ok). Each is emitted only
+// when used.
+const reiOptionRuntime = `// reiOption marshals a Go *T into a rei Option<&T> (nil → None).
+func reiOption[T any](p *T) Option[*T] {
+	if p == nil {
+		return OptionNone[*T]{}
+	}
+	return OptionSome[*T]{p}
+}
+
+`
+
+const reiOptErrRuntime = `// reiOptErr marshals a Go error into a rei Option<Error> (nil → None).
+func reiOptErr(e error) Option[error] {
+	if e == nil {
+		return OptionNone[error]{}
+	}
+	return OptionSome[error]{e}
+}
+
+`
+
+// downcast emits `as<T>(d)` as a checked Go type assertion yielding Option<T>
+// (DYNAMICS.md §6):
+//
+//	func() Option[T] {
+//	  v, ok := d.(T)
+//	  if ok { return OptionSome[T]{v} }
+//	  return OptionNone[T]{}
+//	}()
+func (e *emitter) downcast(x *ast.Downcast) goast.Expr {
+	e.usedOption = true
+	tGo := e.goTypeAST(x.Type)
+	optGo := e.goType(types.Force(e.info.Types[x]))
+	v, ok := e.freshTmp(), e.freshTmp()
+	body := []goast.Stmt{
+		&goast.AssignStmt{
+			Lhs: []goast.Expr{ident(v), ident(ok)},
+			Tok: gotoken.DEFINE,
+			Rhs: []goast.Expr{&goast.TypeAssertExpr{X: e.expr(x.X), Type: tGo}},
+		},
 		&goast.IfStmt{
-			Cond: &goast.BinaryExpr{X: ident(err), Op: gotoken.NEQ, Y: ident("nil")},
+			Cond: ident(ok),
 			Body: &goast.BlockStmt{List: []goast.Stmt{ret(&goast.CompositeLit{
-				Type: instantiate(ident("ResultErr"), []goast.Expr{tGo, ident("error")}),
-				Elts: []goast.Expr{ident(err)},
+				Type: instantiate(ident("OptionSome"), []goast.Expr{tGo}),
+				Elts: []goast.Expr{ident(v)},
 			})}},
 		},
-		ret(&goast.CompositeLit{
-			Type: instantiate(ident("ResultOk"), []goast.Expr{tGo, ident("error")}),
-			Elts: []goast.Expr{ident(v)},
-		}),
+		ret(&goast.CompositeLit{Type: instantiate(ident("OptionNone"), []goast.Expr{tGo})}),
 	}
-	lit := &goast.FuncLit{
-		Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(resT)},
+	return call(&goast.FuncLit{
+		Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(optGo)},
 		Body: &goast.BlockStmt{List: body},
-	}
-	return call(lit)
+	})
 }
 
 func isPreludeModuleName(name string) bool {
 	switch name {
-	case "option", "result", "list":
+	case "option", "result", "list", "chan":
 		return true
 	}
 	return false
@@ -228,7 +373,7 @@ func isPreludeModuleName(name string) bool {
 func (e *emitter) runtime() string {
 	// Combinators pull in the types they need.
 	for k := range e.usedModuleF {
-		if strings.HasPrefix(k, "option.") {
+		if strings.HasPrefix(k, "option.") || k == "chan.try_recv" {
 			e.usedOption = true
 		}
 		if strings.HasPrefix(k, "result.") {
@@ -247,6 +392,14 @@ func (e *emitter) runtime() string {
 	if e.usedResult && !e.declaresType("Result") {
 		b.WriteString(e.preludeAlias("result", resultAliases))
 	}
+	// FFI nil-safety helpers — emitted after the Option alias they build on, so a
+	// foreign call's nilable leaf wraps with a one-liner (reiOption / reiOptErr).
+	if e.usedFFIOption {
+		b.WriteString(reiOptionRuntime)
+	}
+	if e.usedFFIOptErr {
+		b.WriteString(reiOptErrRuntime)
+	}
 	// Emit in a deterministic order so output is reproducible.
 	arities := make([]int, 0, len(e.usedTuples))
 	for n := range e.usedTuples {
@@ -255,6 +408,15 @@ func (e *emitter) runtime() string {
 	sort.Ints(arities)
 	for _, n := range arities {
 		b.WriteString(e.tupleRuntime(n))
+	}
+	// reiTupleN helpers pack a Go multi-return into a TupleN (centralized FFI shim).
+	ffiTupleArities := make([]int, 0, len(e.usedFFITuple))
+	for n := range e.usedFFITuple {
+		ffiTupleArities = append(ffiTupleArities, n)
+	}
+	sort.Ints(ffiTupleArities)
+	for _, n := range ffiTupleArities {
+		b.WriteString(reiTupleRuntime(n))
 	}
 	// list/map combinators stay inlined primitives; option/result are calls into
 	// the shared package and emit no runtime here.
@@ -288,6 +450,24 @@ func (e *emitter) tupleRuntime(n int) string {
 		fields[i] = fmt.Sprintf("F%d T%d", i, i)
 	}
 	return "type Tuple" + strconv.Itoa(n) + "[" + strings.Join(tps, ", ") + "] struct { " + strings.Join(fields, "; ") + " }\n\n"
+}
+
+// reiTupleRuntime emits the n-ary FFI tuple-packing helper, e.g.
+// `func reiTuple2[T0, T1 any](v0 T0, v1 T1) Tuple2[T0, T1] { return Tuple2[T0, T1]{v0, v1} }`,
+// so a Go multi-return packs into a rei tuple with a one-liner call site.
+func reiTupleRuntime(n int) string {
+	tps := make([]string, n)
+	params := make([]string, n)
+	vals := make([]string, n)
+	for i := 0; i < n; i++ {
+		tps[i] = fmt.Sprintf("T%d", i)
+		params[i] = fmt.Sprintf("v%d T%d", i, i)
+		vals[i] = fmt.Sprintf("v%d", i)
+	}
+	tn := "Tuple" + strconv.Itoa(n)
+	targs := strings.Join(tps, ", ")
+	return fmt.Sprintf("func reiTuple%d[%s any](%s) %s[%s] { return %s[%s]{%s} }\n\n",
+		n, targs, strings.Join(params, ", "), tn, targs, tn, targs, strings.Join(vals, ", "))
 }
 
 // stdModulePath is the Go module path of the shared rei standard library, whose
@@ -335,6 +515,57 @@ var combinatorRuntime = map[string]string{
 
 `,
 	"list.len": `func reilib_list_len[A any](xs []A) int { return len(xs) }
+
+`,
+	// FFI bridge folds: turn a nil-safe FFI shape into a Result/Option per a Go
+	// convention. Explicit and opt-in (the compiler never folds automatically).
+	"result.from_go": `// reilib_result_from_go folds a Go (value, error) pair into a Result.
+func reilib_result_from_go[A any](pair Tuple2[A, Option[error]]) Result[A, error] {
+	if e, ok := pair.F1.(OptionSome[error]); ok {
+		return ResultErr[A, error]{e.Value}
+	}
+	return ResultOk[A, error]{pair.F0}
+}
+
+`,
+	"result.from_err": `// reilib_result_from_err folds a Go bare error into a Result<Unit, Error>.
+func reilib_result_from_err(e Option[error]) Result[struct{}, error] {
+	if some, ok := e.(OptionSome[error]); ok {
+		return ResultErr[struct{}, error]{some.Value}
+	}
+	return ResultOk[struct{}, error]{struct{}{}}
+}
+
+`,
+	"option.from_ok": `// reilib_option_from_ok folds a Go comma-ok (value, found) pair into an Option.
+func reilib_option_from_ok[A any](pair Tuple2[A, bool]) Option[A] {
+	if pair.F1 {
+		return OptionSome[A]{pair.F0}
+	}
+	return OptionNone[A]{}
+}
+
+`,
+	// Channel operations over a rei Chan<T> (a Go channel). recv/try_recv accept a
+	// receive direction (so a bi- or recv-only Go channel works); send a send one.
+	"chan.recv": `func reilib_chan_recv[A any](ch <-chan A) A { return <-ch }
+
+`,
+	"chan.send": `func reilib_chan_send[A any](ch chan<- A, v A) struct{} { ch <- v; return struct{}{} }
+
+`,
+	"chan.try_recv": `// reilib_chan_try_recv receives without blocking: None if nothing is ready or closed.
+func reilib_chan_try_recv[A any](ch <-chan A) Option[A] {
+	select {
+	case v, ok := <-ch:
+		if ok {
+			return OptionSome[A]{v}
+		}
+		return OptionNone[A]{}
+	default:
+		return OptionNone[A]{}
+	}
+}
 
 `,
 }

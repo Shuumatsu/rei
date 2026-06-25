@@ -3,40 +3,90 @@ package ast
 import (
 	"fmt"
 	"strings"
+
+	"rei/internal/token"
 )
 
 // Format pretty-prints a Module back to canonical rei source (the `rei fmt`
 // command). Output is re-parseable: expressions are parenthesized only where
-// precedence requires it. Two-space indentation; declarations separated by a
-// blank line.
-func Format(m *Module) string {
-	f := &formatter{}
+// precedence requires it. Four-space indentation; declarations separated by a
+// blank line. Comments are dropped (use FormatWithComments to keep them).
+func Format(m *Module) string { return FormatWithComments(m, nil) }
+
+// FormatWithComments is Format that also restores comments, interleaving them by
+// source position: a comment on its own line becomes a standalone line before the
+// node it precedes; a comment on the same line as a node trails it. Comments
+// inside a single-line construct (e.g. a sum body, which formats onto one line)
+// are emitted after that construct rather than inline.
+func FormatWithComments(m *Module, comments []token.Comment) string {
+	f := &formatter{comments: comments}
 	for _, im := range m.Imports {
+		start, end := im.Span()
+		f.leading(start)
 		f.line(fmtImport(im))
+		f.emitted(end)
 	}
 	if len(m.Imports) > 0 && len(m.Decls) > 0 {
 		f.nl()
 	}
 	for i, d := range m.Decls {
+		start, end := d.Span()
 		if i > 0 {
 			f.nl()
 		}
+		f.leading(start)
 		f.decl(d)
+		f.emitted(end)
 	}
-	return f.b.String()
+	f.leading(token.Pos{Offset: 1 << 62}) // dangling comments after the last decl
+	return f.out()
 }
 
 type formatter struct {
-	b      strings.Builder
-	indent int
+	lines    []string
+	indent   int
+	comments []token.Comment
+	ci       int // cursor into comments not yet emitted
+	lastLine int // source line of the last emitted node, for trailing comments
 }
 
+// indentUnit is the formatter's per-level indentation (GRAMMAR.md examples use 4).
+const indentUnit = "    "
+
 func (f *formatter) line(s string) {
-	f.b.WriteString(strings.Repeat("  ", f.indent))
-	f.b.WriteString(s)
-	f.b.WriteByte('\n')
+	f.lines = append(f.lines, strings.Repeat(indentUnit, f.indent)+s)
 }
-func (f *formatter) nl() { f.b.WriteByte('\n') }
+func (f *formatter) nl() { f.lines = append(f.lines, "") }
+
+func (f *formatter) out() string {
+	if len(f.lines) == 0 {
+		return ""
+	}
+	return strings.Join(f.lines, "\n") + "\n"
+}
+
+// leading emits, as their own lines at the current indent, every pending comment
+// that starts before pos.
+func (f *formatter) leading(pos token.Pos) {
+	for f.ci < len(f.comments) && f.comments[f.ci].Pos.Offset < pos.Offset {
+		f.line(f.comments[f.ci].Text)
+		f.ci++
+	}
+}
+
+// emitted records that a node ending at end was just written, and attaches any
+// comments on that same line as a trailing comment on the last emitted line.
+func (f *formatter) emitted(end token.Pos) {
+	f.lastLine = end.Line
+	for f.ci < len(f.comments) && f.comments[f.ci].Pos.Line == end.Line {
+		if len(f.lines) > 0 {
+			f.lines[len(f.lines)-1] += " " + f.comments[f.ci].Text
+		} else {
+			f.line(f.comments[f.ci].Text)
+		}
+		f.ci++
+	}
+}
 
 func fmtImport(im *Import) string {
 	if im.Alias != "" {
@@ -55,8 +105,14 @@ func (f *formatter) decl(d Decl) {
 		f.line("}")
 	case *TypeDecl:
 		f.line(fmtTypeDecl(d))
+	case *UsingDecl:
+		pub := ""
+		if d.Pub {
+			pub = "pub "
+		}
+		f.line(fmt.Sprintf("%susing %s = %s", pub, d.Name, fmtType(d.Type)))
 	case *InterfaceDecl:
-		f.line("interface " + d.Name + fmtTypeParams(d.Params) + " {")
+		f.line("interface " + d.Name + fmtTypeParams(d.Params) + fmtEmbeds(d.Embeds) + " {")
 		f.indent++
 		for _, ms := range d.Methods {
 			f.line(fmt.Sprintf("fn %s(%s)%s -> %s", ms.Name, fmtReceiver(ms.Recv, ms.Params), "", fmtType(ms.Result)))
@@ -64,13 +120,7 @@ func (f *formatter) decl(d Decl) {
 		f.indent--
 		f.line("}")
 	case *ImplDecl:
-		head := "impl "
-		if d.Iface != nil {
-			head += fmtTypeName(*d.Iface) + " for " + fmtTypeName(*d.Type)
-		} else {
-			head += fmtTypeName(*d.Type)
-		}
-		f.line(head + " {")
+		f.line("impl " + fmtTypeName(*d.Type) + " {")
 		f.indent++
 		for i, m := range d.Methods {
 			if i > 0 {
@@ -80,7 +130,7 @@ func (f *formatter) decl(d Decl) {
 			if m.Pub {
 				pub = "pub "
 			}
-			f.line(fmt.Sprintf("%sfn %s(%s) -> %s%s {", pub, m.Name, fmtReceiver(m.Recv, m.Params), fmtType(m.Result), fmtWhere(m.Where)))
+			f.line(fmt.Sprintf("%sfn %s(%s) -> %s {", pub, m.Name, fmtReceiver(m.Recv, m.Params), fmtType(m.Result)))
 			f.indent++
 			f.blockStmts(m.Body)
 			f.indent--
@@ -127,7 +177,7 @@ func fmtWhere(bs []*Bound) string {
 	for i, b := range bs {
 		cs := make([]string, len(b.Constraints))
 		for j, c := range b.Constraints {
-			cs[j] = fmtTypeName(c)
+			cs[j] = fmtType(c)
 		}
 		parts[i] = b.Var + ": " + strings.Join(cs, " + ")
 	}
@@ -174,6 +224,18 @@ func fmtTypeParams(ps []string) string {
 		return ""
 	}
 	return "<" + strings.Join(ps, ", ") + ">"
+}
+
+// fmtEmbeds renders an interface's `: A + B` embed list, or "" for none.
+func fmtEmbeds(es []Type) string {
+	if len(es) == 0 {
+		return ""
+	}
+	ss := make([]string, len(es))
+	for i, e := range es {
+		ss[i] = fmtType(e)
+	}
+	return ": " + strings.Join(ss, " + ")
 }
 
 func fmtTypeName(tn TypeName) string {
@@ -227,8 +289,13 @@ func (f *formatter) blockStmts(b *Block) {
 		return
 	}
 	for _, s := range b.Stmts {
+		start, end := s.Span()
+		f.leading(start)
 		f.stmt(s)
+		f.emitted(end)
 	}
+	_, bend := b.Span()
+	f.leading(bend) // comments after the last statement, before the closing `}`
 }
 
 func (f *formatter) stmt(s Stmt) {
@@ -263,11 +330,14 @@ func (f *formatter) formatExprStmt(x Expr) {
 		f.line("match " + fmtExpr(x.Scrutinee, 0) + " {")
 		f.indent++
 		for _, arm := range x.Arms {
+			astart, aend := arm.Span()
+			f.leading(astart)
 			guard := ""
 			if arm.Guard != nil {
 				guard = " if " + fmtExpr(arm.Guard, 0)
 			}
 			f.line(fmtPattern(arm.Pat) + guard + " -> " + fmtExpr(arm.Body, 0))
+			f.emitted(aend)
 		}
 		f.indent--
 		f.line("}")

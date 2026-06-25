@@ -1,4 +1,6 @@
 // Shapes: an algebraic data type matched with leading-dot constructors.
+// (See examples/interfaces.rei and examples/generics.rei for the interface and
+// generics features; this file is the ADT + bound basics.)
 type Shape = Circle(radius: Int) | Rect(width: Int, height: Int)
 
 pub fn area(s: Shape) -> Int {

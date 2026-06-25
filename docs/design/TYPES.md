@@ -2,7 +2,7 @@
 
 Third design doc, after `DESIGN.md` (what/why) and `GRAMMAR.md` (surface syntax).
 This turns every decision so far into **checkable rules**: inference, declared bounds,
-nominal-union widening (v2), exhaustiveness, mutability/no-nil, interfaces, and the
+subsumption, exhaustiveness, mutability/no-nil, interfaces, and the
 codegen-facing type→Go mappings.
 
 > **Status of this doc:** rationale + worked examples (the readable account). The
@@ -28,8 +28,8 @@ A small, predictable core — **not** full Hindley–Milner, and deliberately le
   removes the hardest, most error-prone part of HM (let-generalization + the value
   restriction) outright.
 - **No general subtyping.** Types unify by equality. The *only* non-identity relation
-  is **union widening** (§6), and it fires only in checking mode against a known
-  expected type — never via inference/joins.
+  is **interface assignability** (§6, Go's structural rule), and it fires only in
+  checking mode against a known expected type — never via inference/joins.
 - **Declared qualifications (Rust-style).** *Every* bound on a type variable (`Ord`,
   interfaces, even `Comparable` for a `Map` key) is written in a `where` clause, checked
   at call sites, and emitted as a Go generic constraint (§5). Nothing is inferred or
@@ -48,7 +48,7 @@ T ::= Int | Float | String | Bool | Byte | Unit          -- primitives
     | List<T> | Map<T, T> | (T, …, T)                     -- builtins, tuples
     | fn(T, …) -> T                                       -- functions
     | &T | &mut T                                         -- references
-    | C<T, …>                                             -- nominal: record / ADT / union / interface ctor C
+    | C<T, …>                                             -- nominal: record / ADT / interface ctor C
     | a                                                   -- rigid type variable (quantified)
     | ?a                                                  -- metavariable (unification unknown)
 
@@ -58,7 +58,9 @@ Q      ::= set of constraints on the a…  (see §5)
 
 Nominal type constructors (`C`) carry an identity (which declaration introduced them),
 so `Timeout` from module `net` ≠ a different `Timeout` elsewhere. Records, ADTs,
-unions, and interfaces are all nominal.
+and interfaces are all nominal **as types** — an interface name has identity for
+unification. Whether a *concrete* type satisfies an interface, however, is **structural**:
+decided by method set, not by any declaration (§9).
 
 A top-level `fn` signature is read directly as a `Scheme`: every lowercase type name
 becomes a quantified `a`; the `Q` comes from the declared `where` bounds (§5). The body
@@ -109,7 +111,7 @@ Mandatory signatures mean this is rare and always has a precise span.
 ## 5. Constraints & bounds (declared, Rust-style)
 
 Bounds are **declared** with a `where` clause — the checker does **not** infer them
-from body usage (v1). It *checks* a declared bound is satisfied at each call site and
+from body usage. It *checks* a declared bound is satisfied at each call site and
 *emits* the matching Go type-param constraint; it never guesses the bound.
 
 Constraints are a fixed, small set (the representation used for checking + codegen):
@@ -132,7 +134,10 @@ fn render(xs: List<a>) -> String  where a: Show + Drawable                  { �
 
 Rules:
 - Bound names are the built-ins (`Comparable`/`Ord`/`Eq`/`Hash`/`Show`/`Clone`) or any
-  `interface`, combined with `+`; each maps to a Go type-param constraint.
+  `interface` — which may be generic and applied (`where it: Iterator<a>`) — combined with `+`;
+  each maps to a Go type-param constraint (`a: I<σ̄> ↦ A I[σ̄]`). A `+`-conjunction, and the
+  operator capabilities `Comparable`/`Ord`, are **constraint-only** (no boxed value-type form); a
+  single method-interface like `Show` is usable both as a bound and as a value type.
 - **Using a capability you didn't declare is an error** that names the fix: `a < a`
   without `where a: Ord` → *"`a` is compared with `<`; add `where a: Ord`."* (Exactly
   Rust: use `<` without `T: Ord` and you must add the bound.)
@@ -150,91 +155,45 @@ fn keys(m: Map<k, v>) -> List<k>  where k: Comparable { … }   // satisfies Map
 // → func Keys[K comparable, V any](m map[K]V) []K
 ```
 
-**Deferred (v2):** *inferring* capability bounds from usage (so `where` becomes optional)
-— see §15. It's a conservative add (inference only ever *removes* required annotations),
-so nothing here blocks it.
-
 ---
 
-## 6. Nominal unions & widening
+## 6. Subsumption & assignability
 
-> **Scope: v2.** Unions, `⪯`, and type-patterns are deferred (`DESIGN.md` §13). v1 has
-> `type` ADTs only and propagates cross-layer errors with `result.map_err`. v1's single
-> `subsume(actual, expected)` seam (just `unify`) is where the `⪯` case below slots in
-> later — adding it is conservative (no v1 program changes).
-
-A union `U` is a **flattened, distinct set** of member types `members(U) = {T₁,…,Tₙ}`.
-`union B = X | A` and `union A = …` ⇒ `members(B) = {X} ∪ members(A)`.
-
-**Widening relation** `T ⪯ U` (the *only* coercion in the language):
+Types relate by **equality** (unification, §4). There is exactly one non-identity
+relation — **interface assignability**, Go's structural rule — and it is the language's
+only coercion (`STATICS.md` §6):
 
 ```
-T ⪯ T                                              (reflexive)
-T ⪯ U   if U is a union and T ∈ members(U)
-S ⪯ U   if S, U are unions and members(S) ⊆ members(U)
+⊢ τ ⪯ τ                                       (C-Refl: structural identity, via unify)
+⊢ τ ⪯ I<σ̄>    if τ's method set covers I<σ̄>   (C-Iface: §9)
 ```
 
 Rules:
 
-- `⪯` is applied **only in checking mode** (`check(Γ, e, U)` where `synth(e)=T` and
-  `T ⪯ U`): the checker inserts a **widen coercion** instead of unifying. It is never
-  used to *infer* a type, so two `match`/`if` branches of different member types do
-  **not** auto-join — you annotate the expected union (or there is no expected type ⇒
-  unify error).
-- Widening is **not** general subtyping: it does **not** distribute through
-  constructors. `List<Timeout>` is **not** `List<NetError>`; `fn(NetError)->_` is not
-  `fn(Timeout)->_`. Everything except the top-level union position is invariant.
+- `⪯` is reached **only in checking mode** — a function argument, an assignment, an
+  `if`/`match` branch, and (per element) a list literal checked against its expected
+  element type. It is never used to *infer* a type, so two `match`/`if` branches of
+  different types do **not** auto-join: you annotate the expected type, or — with no
+  expected type — it is a unify error.
+- Assignability is **not** general subtyping and does **not** distribute through
+  constructors. `List<Circle>` is **not** `List<Show>` (exactly as Go's `[]Circle` is not
+  `[]io.Reader`); a heterogeneous `List<Show>` is built by coercing **each element**, as a
+  Go `[]Show{…}` literal does. There is no variance.
+- The coercion is **unique** — the target interface is always known at the checking
+  position — and lowers to a plain Go interface assignment (boxing the concrete value),
+  with no allocation beyond Go's own interface value.
 
-**Why `⪯` is a subtype relation yet causes none of subtyping's problems** — it is
-quarantined by two invariants, each killing one classic failure mode:
-
-- **Invariant 1 — check-mode only, against a _concrete_ union.** `⪯` fires only when the
-  expected type is already a known union. Against an inference metavariable we **unify**,
-  never widen — so a generic call `g(timeout)` infers `?a := Timeout`, not some union, and
-  the inference engine never solves subtype constraints or joins. (This is why the
-  unannotated `if/else` is a *unify error*, not a join.) → subtyping never infects inference.
-- **Invariant 2 — invariant under every constructor.** `⪯` never sinks into `List<·>`,
-  `Map<·>`, `fn(·)->·`, `&·`, `&mut ·`. This is exactly what blocks the unsound case:
-
-  ```rei
-  let mut t: Timeout = …
-  let r: &mut NetError = &mut t     // REJECTED: &mut Timeout ⋠ &mut NetError
-  //  were it allowed:  *r = conn_refused   // a ConnRefused written into a Timeout cell — unsound
-  ```
-  → no covariant-container / mutable-reference hole.
-
-So `⪯` is **shallow** (depth-1, top-level position only), reflexive, transitive, and its
-coercion is **unique** (target always known) — i.e. *coercive subtyping at explicit
-positions*, which is sound and tractable, not implicit structural subtyping. "More
-widening sites" stays safe as long as both invariants hold; the forbidden moves are
-widening in synthesis (Inv. 1) or through a constructor (Inv. 2).
-
-**Codegen of a widen `T ⪯ U`:**
-- `T` a single member ⇒ **identity** — `T` already implements `U`'s marker interface
-  (`isU()`), so it's a free interface assignment.
-- `S ⊆ U` (union→union) ⇒ a generated `coerce_S_U(S) U` that type-switches each member
-  and returns it (each member implements `isU()`); cheap, no allocation.
-
-**Error propagation** uses exactly `⪯`, and the *only* propagation form is `use`
-(there is no `?` operator — `use` subsumes it). When `use`'s right-hand side is a
-recognized `Result`/`Option` combinator (`result.try`, `option.then`, …), inside
-`fn … -> Result<_, E>`:
-
-```
-use p <- result.try(e)     where e : Result<T, E'>    requires E' ⪯ E   ⇒   p : T
-   desugars (early-return form) to:
-   match e { Ok(p) -> «rest», Err(r) -> return Err(widen E'→E (r)) }
-```
-
-So the widening that propagation needs lives in the recognized-combinator lowering of
-`use` (`DESIGN.md` §8), not in `result.try`'s own (monomorphic-in-`E`) type. `use`
-matches the enclosing monad: a `result.try` chain only in a `Result`-returning fn, an
-`option.then` chain only in an `Option`-returning fn (no implicit Option↔Result bridge
-in v1).
+**Error propagation** has no widening: the only propagation form is `use` (there is no
+`?` operator — `use` subsumes it). When `use`'s right-hand side is a recognized
+`Result`/`Option` combinator (`result.try`, `option.then`, …) inside `fn … -> Result<_, E>`,
+the error type must already be `E`; convert a differing error explicitly with
+`result.map_err` (exactly Rust's `?`/`From` story, written out). `use` matches the
+enclosing monad: a `result.try` chain only in a `Result`-returning fn, an `option.then`
+chain only in an `Option`-returning fn (no implicit Option↔Result bridge).
 
 ---
 
-## 7. Patterns, narrowing & exhaustiveness
+## 7. Patterns & exhaustiveness
 
 ### 7.1 Typing of patterns
 
@@ -246,7 +205,6 @@ in v1).
 | literal `ℓ` | `T` = its type | nothing |
 | `x` | — | `x : T` |
 | `.Variant(p…)` / `Type.Variant(p…)` | `T` is the owning ADT; variant ∈ it | fields → `p…` |
-| `name: M` (type-pattern) | `T` is a union (or interface) and `M ∈ members(T)` | `name : M` (narrowed) |
 | `(p₁,…)` | `T = (T₁,…)` | componentwise |
 | `[p…, ..rest]` | `T = List<E>` | elems `:E`, `rest:List<E>` |
 | `p₁ \| p₂` | both against `T`, **same bindings & types** | the shared bindings |
@@ -261,8 +219,6 @@ constructor set:
 
 - **ADT scrutinee**: exhaustive iff every constructor is covered (recursively in
   fields) or a wildcard/variable arm exists.
-- **Union scrutinee**: exhaustive iff every `member ∈ members(U)` is covered (by a
-  type-pattern or a constructor pattern of that member) or a wildcard exists.
 - **`Bool`**: `true` + `false` is exhaustive. **`Int`/`String`/`Byte`/`Float`**:
   infinite ⇒ a wildcard/binding arm is **required**.
 - **interface scrutinee**: open world ⇒ a wildcard is **required** (you can never
@@ -316,33 +272,65 @@ take `&v`/`&mut v` to match the receiver, or deref `v : &T` to reach a method on
 
 ## 9. Interfaces, methods & deriving
 
-- **Resolution** of `v.m(a…)` searches, in order: inherent methods (`impl T`), interface
-  methods of interfaces `T` implements, then Go methods. Ambiguity (two interfaces give
-  `m` with different sigs and both are in scope as the static type) is an error.
-- **`impl I for T`** is checked to cover `I` exactly (each method, matching receiver and
-  signature). Satisfaction stays structural (§DESIGN 7) — `impl … for` is the checked
-  spelling, not a nominal gate.
-- **Coherence**: at most one inherent method of a given name per type; at most one
-  `impl I for T`. For a sum/union type, every implemented interface is collected
-  module-wide and **embedded into that type's Go interface** before codegen.
+- **Resolution** of `v.m(a…)` searches the methods of `v`'s static type, in order:
+  methods defined for the type (`impl T`), then Go methods. Interfaces contribute no
+  methods of their own to a type — they only describe a shape a type may satisfy.
+- **Satisfaction is structural**: a type satisfies an interface `I` iff its method set
+  covers `I`'s methods (each name, with matching receiver and signature). There is no
+  `impl … for` declaration — defining the methods is what makes the type an `I` (§DESIGN 7).
+- **Coherence**: at most one method of a given name per type. For a sum type, the
+  methods defined for it are collected module-wide and their signatures are **embedded
+  into that type's Go interface** before codegen.
 - **Interface as constraint vs type**: using `I` as a value type ⇒ dynamic dispatch
   (boxed Go interface). Using a type variable that calls `I`'s methods ⇒ a `Methods`
   constraint (§5), i.e. static dispatch via Go generics. Same `interface` decl, both
   roles.
 
+### Generics × interfaces × methods — Go's rules, rei's syntax
+
+Methods, bounds, and interfaces interact exactly as in Go; only the surface differs (no `[T]`
+lists, no `func (r R) M()`, no `interface{…}` literals).
+
+- **Methods on generic types**: `impl Box<a> { fn get(&self) -> a }` carries the owner's type
+  parameters on the receiver and inherits their declared bounds from the `type` decl; it emits
+  `func (b Box[A]) Get() A`. A method introduces **no** type parameters or bounds of its own, and
+  carries no `where` clause.
+- **No generic methods**: a method whose signature would need its own type parameter (an `xs.map<b>`)
+  has no Go representation, so it is rejected with an error naming the free-function fix. Combinators
+  are free functions — `list.map(xs, f)`, not `xs.map(f)`.
+- **Static vs dynamic dispatch**: a type variable bounded by an interface — `fn f(x: a) where a: Show`
+  — is monomorphized via Go generics (`func F[A Show](x A)`), and `x.show()` resolves through the
+  bound (`S-MethodVar`). A value *of* interface type — `fn f(x: Show)` — is a boxed Go interface,
+  dispatched at runtime. Same `interface` decl, both roles.
+- **Assignability (Go's rule, not subtyping)**: a concrete value flows into an interface-typed slot
+  — argument, binding, or list element — when it structurally satisfies the interface, with no cast
+  (STATICS §6, `C-Iface`). It is the only non-identity coercion, it is checked wherever the target
+  type is known, and it does **not** lift to composites: `List<Square>` is not a `List<Area>`; a
+  heterogeneous `List<Area>` is built by coercing each element, exactly as Go's `[]Area{…}`.
+- **Generic interfaces**: `interface Iterator<a> { fn next(&mut self) -> Option<a> }` works as a
+  bound (`where it: Iterator<a>` ↦ `[A any, It Iterator[A]]`) and as a value type (`Iterator<Int>`
+  ↦ `Iterator[int]`). Satisfaction is checked against the **instantiated** method set: `D` is an
+  `Iterator<Int>` iff it has `next(&mut self) -> Option<Int>`.
+- **Embedding**: `interface ReadWriter: Reader + Writer { … }` has the union of its own and the
+  embedded interfaces' methods (Go interface embedding); embedding must be acyclic.
+- **Pointer receivers (Go's rule)**: a `&mut self` method is in the method set of `&mut T` only, so
+  a value satisfies an interface needing it only through its `&mut`/addressable form.
+
 **Deriving** elaborates *before* type-checking bodies, generating method impls:
 
 | derive | generates | requires (recursively) |
 |---|---|---|
-| `Eq` | `eq(self, other) -> Bool` (deep) | each field/member `: Eq` |
-| `Ord` | `cmp(self, other) -> Order` | each field/member `: Ord` |
-| `Show` | `show(self) -> String` | each field/member `: Show` |
-| `Hash` | hash (⇒ usable as `Map` key) | each field/member `: Hash` |
-| `Clone` | deep copy | each field/member `: Clone` |
+| `Eq` | `eq(self, other) -> Bool` (deep) | each field `: Eq` |
+| `Ord` | `cmp(self, other) -> Order` | each field `: Ord` |
+| `Show` | `show(self) -> String` | each field `: Show` |
+| `Hash` | hash (⇒ usable as `Map` key) | each field `: Hash` |
+| `Clone` | deep copy | each field `: Clone` |
 
 A `derive` requirement that can't be met (a field whose type isn't `Eq`) is a precise
-error at the `derive` site. Derivation is structural over fields (records), constructors
-(ADTs), and members (unions).
+error at the `derive` site. Derivation is structural over fields (records) and
+constructors (ADTs). The generated methods satisfy the corresponding capability
+structurally, exactly like hand-written ones — `derive(Show)` and a hand-written
+`show(self) -> String` are interchangeable.
 
 ---
 
@@ -357,12 +345,11 @@ error at the `derive` site. Derivation is structural over fields (records), cons
 | record `type P = {…}` | `struct {…}` |
 | ADT `type S = …` | sealed interface `S` + one struct **`SVariant`** per constructor |
 | constructor `S.Variant` | `SVariant{…}` (namespaced ⇒ clash-free; prefix droppable when unambiguous) |
-| union `union U = …` | interface `U`; each member implements `isU()` (+ transitively for nested) |
 | interface `I` | Go interface `I` |
 | quantified `a` with `Q` | type param `[A <constraint(Q)>]` (§5) |
 
-Leading-dot/contextual constructors and widenings are fully resolved by the checker, so
-codegen sees only explicit, typed nodes.
+Leading-dot/contextual constructors and interface coercions are fully resolved by the
+checker, so codegen sees only explicit, typed nodes.
 
 ---
 
@@ -371,14 +358,15 @@ codegen sees only explicit, typed nodes.
 A **typed core IR**: the AST with every node annotated with its concrete type, plus —
 
 - resolved paths (`.Variant` → `S.Variant`; method → concrete impl/Go method),
-- inserted **widen** coercions (with single-member vs union→union tag),
+- inserted **interface-assignment** coercions (boxing a concrete type into an interface
+  it satisfies),
 - per-`match` an **exhaustiveness verdict** (+ the default-panic flag),
 - per generic definition its solved **constraint set** (for Go type params),
 - auto-ref/auto-deref insertions made explicit.
 
 Desugaring of `use`/`|>`/`if let` happens *after* this (on typed IR), so the lowering in
 `DESIGN.md` §8 operates with full type information (needed to choose the idiomatic
-early-return form and to place error widening).
+early-return form).
 
 ---
 
@@ -389,7 +377,7 @@ early-return form and to place error widening).
 - Mandatory top-level signatures give every body a fixed frame, so a mismatch lands at
   a real source location rather than propagating.
 - Specific, common messages get bespoke text: non-exhaustive `match` (lists the missing
-  constructors/members), `None`/`Ok` with no inferable type ("add `: Option<…>`"),
+  constructors), `None`/`Ok` with no inferable type ("add `: Option<…>`"),
   write to a non-`mut` place, `&mut` of an immutable place, unsatisfied constraint at a
   call (which type, which requirement), failed `derive` (which field).
 
@@ -408,28 +396,6 @@ either is an error that names the fix.
 ```go
 func IndexBy[A any, K comparable](xs []A, key func(A) K) map[K]A { … }
 func Sorted[A cmp.Ordered](xs []A) []A { … }
-```
-
-### Errors: namespaced widening + exhaustive type-patterns
-
-```rei
-union RepoError = NotFound | DbDown
-union AppError  = ParseError | NotFound | Unauthorized | DbDown   // RepoError ⊆ AppError
-
-pub fn handle(req: Request) -> Result<User, AppError> {
-  use id   <- result.try(parse_id(req.raw_id))   // ParseError ⪯ AppError  (single member ⇒ free)
-  use user <- result.try(fetch_user(id))         // RepoError  ⪯ AppError  (union→union ⇒ coerce_)
-  if user.active { Ok(user) } else { Err(Unauthorized { user: id }) }   // record member, widened into AppError
-}
-
-pub fn status(e: AppError) -> Int {
-  match e {                            // exhaustive over the 4 members (checked)
-    _: ParseError   -> 400
-    _: NotFound     -> 404
-    _: Unauthorized -> 403
-    _: DbDown       -> 503
-  }
-}
 ```
 
 ### ADT: namespaced constructors + contextual dot
@@ -468,10 +434,10 @@ func Area(s Shape) float64 {
 ## 14. Checker pipeline order
 
 1. **Resolve** names/imports; load Go bindings as nominal types (§DESIGN 9).
-2. **Collect** type/union/interface decls; flatten unions; collect all `impl`s
-   module-wide; run `derive` elaboration.
+2. **Collect** type/interface decls; collect all methods
+   (`impl T`) module-wide; run `derive` elaboration.
 3. **Check** each top-level `fn` body against its annotated scheme (params rigid), via
-   bidirectional synth/check + unify (+ widen in v2); verify declared `where` bounds
+   bidirectional synth/check + unify; verify declared `where` bounds
    cover the capabilities the body uses.
 4. **Verify** exhaustiveness/redundancy for every `match`.
 5. **Resolve** declared `where` bounds → Go type-param constraints; check satisfaction at
@@ -485,11 +451,8 @@ module-local and signature-anchored.
 
 ## 15. Deferred (consistent with prior docs)
 
-- **Usage-based constraint inference** — making `where` optional by reading capability
-  bounds off body usage (`<` ⇒ `Ord`, `.m()` ⇒ a method bound). v1 declares them.
-  Conservative add (only ever removes required annotations).
-- Nominal unions + widening + type-patterns (§6); let-polymorphism (§1) — see `DESIGN.md` §13.
+- Let-polymorphism (§1) — see `DESIGN.md` §12.
 - `for`/`while` typing (await the iterator protocol).
 - Associated functions/types on interfaces; default interface methods.
-- Option↔Result bridging in `use` chains; an `anyerror`-like top union (intentionally absent).
+- Option↔Result bridging in `use` chains (intentionally absent).
 - Higher-kinded types (still out).

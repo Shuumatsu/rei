@@ -37,6 +37,7 @@ const (
 	LET
 	MUT
 	USE
+	USING
 	MATCH
 	IF
 	ELSE
@@ -125,6 +126,7 @@ var kindName = map[Kind]string{
 
 	PUB: "pub", FN: "fn", TYPE: "type", INTERFACE: "interface", IMPL: "impl",
 	DERIVE: "derive", WHERE: "where", LET: "let", MUT: "mut", USE: "use",
+	USING: "using",
 	MATCH: "match", IF: "if", ELSE: "else", IMPORT: "import", AS: "as",
 	SELF: "self", TRUE: "true", FALSE: "false", UNSAFE: "unsafe",
 
@@ -193,6 +195,15 @@ type Pos struct {
 }
 
 func (p Pos) String() string { return fmt.Sprintf("%d:%d", p.Line, p.Col) }
+
+// Comment is a `//`, `///`, or `/* */` comment. Comments are trivia (not part
+// of the token stream); the lexer collects them so the formatter can restore
+// them. Text is the verbatim comment, including its `//` or `/* */` delimiters.
+type Comment struct {
+	Text string
+	Pos  Pos // start (the leading `/`)
+	End  Pos // one past the last byte
+}
 
 // Token is a single lexed token.
 type Token struct {

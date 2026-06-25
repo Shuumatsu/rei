@@ -1,0 +1,22 @@
+# FFI Go generics (DYNAMICS.md §6): a Go generic function (func F[T cmp.Ordered])
+# surfaces as a rei generic fn with its Go constraint translated to a rei bound
+# (cmp.Ordered -> Ord, comparable -> Comparable, any -> none). Go infers the type
+# arguments at the call, so the emitted call carries none.
+exec rei build gen.rei
+stdout 'cmp.Compare'
+! stderr .
+
+exec rei run gen.rei
+stdout '^-1$'
+stdout '^0$'
+stdout '^1$'
+! stderr .
+
+-- gen.rei --
+import "cmp"
+
+fn main() -> Unit {
+  print_int(cmp.compare(3, 5))
+  print_int(cmp.compare(5, 5))
+  print_int(cmp.compare(9, 5))
+}

@@ -1,0 +1,28 @@
+# A generic type's `where` bounds reach Go: the sealed interface, the variant
+# structs, and the shared method function all carry the Go constraint (not `any`),
+# so a method body may use the bounded capability (here `<` on an Ord parameter).
+exec rei build bounds.rei
+stdout 'type Pair\[T cmp.Ordered\] interface'
+stdout 'type PairMkPair\[T cmp.Ordered\] struct'
+stdout 'func reimethod_Pair_larger\[T cmp.Ordered\]'
+! stderr .
+
+exec rei run bounds.rei
+stdout '^9$'
+! stderr .
+
+-- bounds.rei --
+type Pair<t> where t: Ord = MkPair(a: t, b: t)
+
+impl Pair {
+  fn larger(&self) -> t {
+    match self {
+      .MkPair(x, y) -> if x < y { y } else { x }
+    }
+  }
+}
+
+fn main() -> Unit {
+  let p = Pair.MkPair(3, 9)
+  print_int(p.larger())
+}

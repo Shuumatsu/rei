@@ -49,6 +49,14 @@ func Parse(src string) (*ast.Module, *diag.Bag) {
 	return p.parseModule(), bag
 }
 
+// ParseWithComments is Parse plus the source's comment trivia (in source order),
+// for tools like `rei fmt` that restore comments.
+func ParseWithComments(src string) (*ast.Module, []token.Comment, *diag.Bag) {
+	toks, comments, bag := lexer.TokenizeWithComments(src)
+	p := &parser{toks: toks, bag: bag}
+	return p.parseModule(), comments, bag
+}
+
 // ---------------------------------------------------------------------------
 // Cursor — newline-suppression and lookahead
 // ---------------------------------------------------------------------------
@@ -188,6 +196,8 @@ func (p *parser) parseDecl() ast.Decl {
 		return p.parseFnDecl(pub, start)
 	case token.TYPE:
 		return p.parseTypeDecl(pub, start)
+	case token.USING:
+		return p.parseUsingDecl(pub, start)
 	case token.INTERFACE:
 		return p.parseInterfaceDecl(pub, start)
 	case token.IMPL:
@@ -250,12 +260,12 @@ func (p *parser) parseOptWhere() []*ast.Bound {
 		v := p.expect(token.IDENT)
 		p.expect(token.COLON)
 		b := &ast.Bound{Var: v.Lit}
-		b.Constraints = append(b.Constraints, p.parseTypeName())
+		b.Constraints = append(b.Constraints, p.parseConstraintRef())
 		for {
 			if _, ok := p.accept(token.PLUS); !ok {
 				break
 			}
-			b.Constraints = append(b.Constraints, p.parseTypeName())
+			b.Constraints = append(b.Constraints, p.parseConstraintRef())
 		}
 		b.NewSpanInto(bs, p.prevEnd())
 		bounds = append(bounds, b)
@@ -264,6 +274,18 @@ func (p *parser) parseOptWhere() []*ast.Bound {
 		}
 	}
 	return bounds
+}
+
+// parseUsingDecl parses a transparent type alias `using Name = Type`. Unlike
+// `type`, it takes no parameters, `where`, or `derive` in v1.
+func (p *parser) parseUsingDecl(pub bool, start token.Pos) *ast.UsingDecl {
+	p.expect(token.USING)
+	name := p.expect(token.UIDENT)
+	p.expect(token.ASSIGN)
+	p.skipNewlines()
+	u := &ast.UsingDecl{Pub: pub, Name: name.Lit, Type: p.parseType()}
+	u.NewSpanInto(start, p.prevEnd())
+	return u
 }
 
 func (p *parser) parseTypeDecl(pub bool, start token.Pos) *ast.TypeDecl {
@@ -304,6 +326,35 @@ func (p *parser) parseOptTypeParams() []string {
 	}
 	p.closeAngle()
 	return params
+}
+
+// parseConstraintRef parses a `where`/embed constraint reference: a name with an
+// optional `<…>` type-argument list — a built-in capability (no args) or a
+// possibly-generic interface (e.g. `Iterator<a>`).
+func (p *parser) parseConstraintRef() ast.Type {
+	start := p.at().Pos
+	tn := p.parseTypeName()
+	args := p.parseOptTypeArgs()
+	nt := &ast.NamedType{Module: tn.Module, Name: tn.Name, Args: args}
+	nt.NewSpanInto(start, p.prevEnd())
+	return nt
+}
+
+// parseOptTypeArgs parses a `<T, …>` type-argument list after a name (e.g. an
+// interface in an impl head), or returns nil when none is present.
+func (p *parser) parseOptTypeArgs() []ast.Type {
+	if _, ok := p.accept(token.LT); !ok {
+		return nil
+	}
+	var args []ast.Type
+	for {
+		args = append(args, p.parseType())
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.closeAngle()
+	return args
 }
 
 func (p *parser) parseTypeBody() ast.TypeBody {
@@ -347,7 +398,19 @@ func (p *parser) looksLikeSum() bool {
 			if depth == 0 {
 				return true
 			}
-		case token.NEWLINE, token.SEMI, token.EOF, token.DERIVE, token.RBRACE:
+		case token.NEWLINE:
+			if depth <= 0 {
+				// A multi-line sum continues only when the next line opens with `|`
+				// (mirrors parseSumBody, so an OCaml-style variant list parses even
+				// when the first variant is niladic). Otherwise the type body has
+				// ended and this is an alias.
+				j := i + 1
+				for j < len(p.toks) && p.toks[j].Kind == token.NEWLINE {
+					j++
+				}
+				return j < len(p.toks) && p.toks[j].Kind == token.PIPE
+			}
+		case token.SEMI, token.EOF, token.DERIVE, token.RBRACE:
 			if depth <= 0 {
 				return false
 			}
@@ -437,6 +500,15 @@ func (p *parser) parseInterfaceDecl(pub bool, start token.Pos) *ast.InterfaceDec
 	name := p.expect(token.UIDENT)
 	id := &ast.InterfaceDecl{Pub: pub, Name: name.Lit}
 	id.Params = p.parseOptTypeParams()
+	if _, ok := p.accept(token.COLON); ok {
+		id.Embeds = append(id.Embeds, p.parseConstraintRef())
+		for {
+			if _, ok := p.accept(token.PLUS); !ok {
+				break
+			}
+			id.Embeds = append(id.Embeds, p.parseConstraintRef())
+		}
+	}
 	p.expect(token.LBRACE)
 	p.pushSuppress(false)
 	p.skipNewlines()
@@ -499,14 +571,9 @@ func (p *parser) parseImplDecl(pub bool, start token.Pos) *ast.ImplDecl {
 	_ = pub // `pub impl` is accepted by the grammar but carries no meaning
 	p.expect(token.IMPL)
 	id := &ast.ImplDecl{}
-	first := p.parseTypeName()
-	if _, ok := p.accept(token.FOR); ok {
-		second := p.parseTypeName()
-		id.Iface = &first
-		id.Type = &second
-	} else {
-		id.Type = &first
-	}
+	tn := p.parseTypeName()
+	p.parseOptTypeArgs() // the type's parameters come from its declaration (bound positionally)
+	id.Type = &tn
 	p.expect(token.LBRACE)
 	p.pushSuppress(false)
 	p.skipNewlines()
@@ -552,7 +619,6 @@ func (p *parser) parseMethod() *ast.Method {
 	p.expect(token.ARROW)
 	p.skipNewlines()
 	m.Result = p.parseType()
-	m.Where = p.parseOptWhere()
 	m.Body = p.parseBlock()
 	m.NewSpanInto(start, p.prevEnd())
 	return m

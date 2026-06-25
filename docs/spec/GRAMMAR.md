@@ -66,7 +66,7 @@ constructors are `UpperIdent`; values, fields, modules, and type variables are
 Keywords with syntax and semantics defined in rei v1:
 
 ```
-pub  fn  type  interface  impl  derive  where  let  mut  use
+pub  fn  type  interface  impl  derive  where  let  mut  use  using
 match  if  else  import  as  self  true  false  unsafe
 ```
 
@@ -79,8 +79,7 @@ union  while  for  in  break  continue  return  loop  trait  mod  test
 
 > **Note.** Control flow in v1 is provided by `if`, `match`, blocks (whose value is
 > their final expression, §7c), and `use` (§10). Iteration and early exit
-> (`for` / `while` / `return` / `break` / `continue`) and nominal `union` types are
-> reserved for future versions.
+> (`for` / `while` / `return` / `break` / `continue`) are reserved for future versions.
 
 The following are **not** keywords; they are prelude identifiers and may be shadowed: the
 types `Int Float String Bool Byte Unit List Map Option Result Error Chan`, the interface
@@ -217,9 +216,10 @@ Module     := Import* Decl*
 
 Import     := "import" StringLit ("as" lowerIdent)?
 
-Decl       := "pub"? (TypeDecl | InterfaceDecl | ImplDecl | FnDecl)
+Decl       := "pub"? (TypeDecl | UsingDecl | InterfaceDecl | ImplDecl | FnDecl)
 
 TypeDecl   := "type" UpperIdent TypeParams? WhereClause? "=" (SumBody | RecordBody | Type) DeriveClause?
+UsingDecl  := "using" UpperIdent "=" Type     // transparent alias: Name is interchangeable with Type
 TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
 DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
 
@@ -229,12 +229,13 @@ RecordBody := "{" FieldList "}"
 FieldList  := Field ("," Field)* ","?
 Field      := lowerIdent ":" Type
 
-InterfaceDecl := "interface" UpperIdent TypeParams? "{" MethodSig* "}"
+InterfaceDecl := "interface" UpperIdent TypeParams? (":" IfaceRef ("+" IfaceRef)*)? "{" MethodSig* "}"
+IfaceRef   := QualName ("<" Type ("," Type)* ">")?   // a (possibly generic) interface to embed
 MethodSig  := "fn" lowerIdent "(" Receiver ("," Param)* ")" "->" Type
 Receiver   := "self" | "&" "self" | "&" "mut" "self"
 
-ImplDecl   := "impl" TypeName ("for" TypeName)? "{" Method* "}"   // impl T {} (inherent) or impl I for T {}
-Method     := "pub"? "fn" lowerIdent "(" Receiver ("," Param)* ","? ")" "->" Type WhereClause? Block
+ImplDecl   := "impl" QualName TypeParams? "{" Method* "}"         // methods on a type: impl Shape {} or impl Box<a> {}; satisfaction is structural (no impl I for T)
+Method     := "pub"? "fn" lowerIdent "(" Receiver ("," Param)* ","? ")" "->" Type Block   // no where-clause: a method adds no type params or bounds (Go rule)
 
 FnDecl     := "fn" lowerIdent "(" ParamList? ")" "->" Type WhereClause? Block
 ParamList  := Param ("," Param)* ","?
@@ -242,7 +243,7 @@ Param      := lowerIdent ":" Type          // top-level parameters must be annot
 
 WhereClause:= "where" Bound ("," Bound)*
 Bound      := lowerIdent ":" ConstraintRef ("+" ConstraintRef)*
-ConstraintRef := TypeName                  // a built-in (Comparable Ord Eq Hash Show Clone) or an interface
+ConstraintRef := QualName ("<" Type ("," Type)* ">")?   // a built-in (Comparable Ord Eq Hash Show Clone) or a (possibly generic) interface
 ```
 
 Top-level annotation is enforced by the grammar: `FnDecl` provides no optional parameter
@@ -254,6 +255,18 @@ type** (`Color.Red`, `Shape.Circle`). A `where` clause does not introduce a
 type-parameter list — type variables are introduced implicitly by appearing as a
 `lowerIdent` in type position; `where` only constrains them. `self`-receiver methods
 occur only in `impl` and `interface` blocks.
+
+A `using` declaration introduces a **transparent alias**: `using X = T` makes `X`
+fully interchangeable with `T` (it resolves to `T` during checking and lowers to a
+Go alias `type X = T`). This contrasts with a `type X = T` declaration, whose body
+is a fresh **nominal** type. Aliases take no type parameters in v1.
+
+An `impl` on a generic type names its parameters positionally (`impl Box<a>`): they are the
+type's own parameters, carrying the same declared bounds, and a method may introduce **no**
+further type variables or bounds (a Go method cannot — write a free function for a generic
+operation). An interface may **embed** other interfaces after `:`
+(`interface ReadWriter: Reader + Writer`); its method set is its own signatures plus those of the
+embedded interfaces (instantiated at the given type arguments), and embedding must be acyclic.
 
 > **Note.** Bounds are *declared*, not inferred from usage: every bound — including
 > `Comparable` for a `Map` key — is written explicitly, and using a capability that was
@@ -294,7 +307,7 @@ Operators are parsed by precedence (§8). The atoms and non-operator forms are:
 
 ```
 Atom       := Literal | Path | Grouped | TupleLit | Block | ListLit | RecordLit | RecordUpd
-            | Closure | MatchExpr | IfExpr | UnsafeExpr | Constructor
+            | Closure | MatchExpr | IfExpr | UnsafeExpr | Downcast | Constructor
 
 Literal    := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | UnitLit
 Path       := (lowerIdent ".")* lowerIdent          // x, pkg.func; value.field-or-method via postfix
@@ -313,6 +326,7 @@ IfExpr     := "if" Expr Block ("else" (IfExpr | Block))?
             | "if" "let" Pattern "=" Expr Block ("else" Block)?   // sugar (§10, DYNAMICS.md §1)
 
 UnsafeExpr := "unsafe" Block
+Downcast   := "as" "<" Type ">" "(" Expr ")"        // checked downcast of a Dynamic → Option<T>
 
 Constructor:= ConPath ("(" ArgList? ")")?           // Shape.Circle(radius: 1.0), .Circle(1.0)
 ConPath    := TypeName "." UpperIdent               // qualified:  Shape.Circle

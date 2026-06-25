@@ -96,35 +96,63 @@ func (e *emitter) typeSwitchStmts(x *ast.MatchExpr, con *types.Con, rt types.Typ
 	body := &goast.BlockStmt{}
 	hasDefault := false
 	for _, arm := range x.Arms {
-		switch p := arm.Pat.(type) {
-		case *ast.ConPat:
-			ref := e.info.Cons[p]
-			if ref == nil {
+		// An or-pattern becomes one Go case per alternative, each with its own
+		// field bindings and a copy of the arm body (the alternatives bind the
+		// same names, so duplicating the body is sound).
+		for _, pat := range flattenOr(arm.Pat) {
+			cc, isDefault := e.typeSwitchCase(tmp, targs, pat, arm, rt)
+			if cc == nil {
 				continue
 			}
-			e.noteForeign(ref.ADT) // cross-module match arm
-			stmts := e.bindConFields(tmp, ref, p)
-			stmts = append(stmts, e.armBody(arm, rt)...)
-			body.List = append(body.List, &goast.CaseClause{
-				List: []goast.Expr{instantiate(variantType(ref.ADT, ref.Variant), targs)},
-				Body: stmts,
-			})
-		case *ast.WildcardPat:
-			hasDefault = true
-			body.List = append(body.List, &goast.CaseClause{Body: e.armBody(arm, rt)})
-		case *ast.BindPat:
-			hasDefault = true
-			stmts := []goast.Stmt{define(ident(e.declare(p.Name)), ident(tmp))}
-			stmts = append(stmts, e.armBody(arm, rt)...)
-			body.List = append(body.List, &goast.CaseClause{Body: stmts})
-		default:
-			body.List = append(body.List, &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported pattern form (codegen)")}})
+			hasDefault = hasDefault || isDefault
+			body.List = append(body.List, cc)
 		}
 	}
 	if !hasDefault {
 		body.List = append(body.List, e.unreachableDefault())
 	}
 	return []goast.Stmt{&goast.TypeSwitchStmt{Assign: assign, Body: body}}
+}
+
+// typeSwitchCase lowers a single (non-or) pattern of a match arm to one Go
+// type-switch case clause; the bool reports whether it is a catch-all (default).
+func (e *emitter) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern, arm *ast.MatchArm, rt types.Type) (*goast.CaseClause, bool) {
+	switch p := pat.(type) {
+	case *ast.ConPat:
+		ref := e.info.Cons[p]
+		if ref == nil {
+			return nil, false
+		}
+		e.noteForeign(ref.ADT) // cross-module match arm
+		stmts := e.bindConFields(tmp, ref, p)
+		stmts = append(stmts, e.armBody(arm, rt)...)
+		return &goast.CaseClause{
+			List: []goast.Expr{instantiate(variantType(ref.ADT, ref.Variant), targs)},
+			Body: stmts,
+		}, false
+	case *ast.WildcardPat:
+		return &goast.CaseClause{Body: e.armBody(arm, rt)}, true
+	case *ast.BindPat:
+		stmts := []goast.Stmt{define(ident(e.declare(p.Name)), ident(tmp))}
+		stmts = append(stmts, e.armBody(arm, rt)...)
+		return &goast.CaseClause{Body: stmts}, true
+	default:
+		return &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported pattern form (codegen)")}}, false
+	}
+}
+
+// flattenOr expands an or-pattern into its alternatives (recursively); any other
+// pattern is returned as a single-element slice.
+func flattenOr(p ast.Pattern) []ast.Pattern {
+	or, ok := p.(*ast.OrPat)
+	if !ok {
+		return []ast.Pattern{p}
+	}
+	var out []ast.Pattern
+	for _, alt := range or.Alts {
+		out = append(out, flattenOr(alt)...)
+	}
+	return out
 }
 
 // unreachableDefault is the `default: panic(...)` clause appended to a switch
@@ -165,22 +193,30 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 	body := &goast.BlockStmt{}
 	hasDefault := false
 	for _, arm := range x.Arms {
-		switch p := arm.Pat.(type) {
-		case *ast.LitPat:
+		// Collect the literal alternatives of an or-pattern into one `case a, b:`;
+		// a wildcard/bind alternative makes the arm a default.
+		var lits []goast.Expr
+		for _, pat := range flattenOr(arm.Pat) {
+			switch p := pat.(type) {
+			case *ast.LitPat:
+				lits = append(lits, litPatGo(p))
+			case *ast.WildcardPat:
+				hasDefault = true
+				body.List = append(body.List, &goast.CaseClause{Body: e.armBody(arm, rt)})
+			case *ast.BindPat:
+				hasDefault = true
+				stmts := []goast.Stmt{define(ident(e.declare(p.Name)), ident(tmp))}
+				stmts = append(stmts, e.armBody(arm, rt)...)
+				body.List = append(body.List, &goast.CaseClause{Body: stmts})
+			default:
+				body.List = append(body.List, &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported value pattern (codegen)")}})
+			}
+		}
+		if len(lits) > 0 {
 			body.List = append(body.List, &goast.CaseClause{
-				List: []goast.Expr{litPatGo(p)},
+				List: lits,
 				Body: e.armBody(arm, rt),
 			})
-		case *ast.WildcardPat:
-			hasDefault = true
-			body.List = append(body.List, &goast.CaseClause{Body: e.armBody(arm, rt)})
-		case *ast.BindPat:
-			hasDefault = true
-			stmts := []goast.Stmt{define(ident(e.declare(p.Name)), ident(tmp))}
-			stmts = append(stmts, e.armBody(arm, rt)...)
-			body.List = append(body.List, &goast.CaseClause{Body: stmts})
-		default:
-			body.List = append(body.List, &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported value pattern (codegen)")}})
 		}
 	}
 	if !hasDefault {
@@ -310,13 +346,15 @@ func litPatGo(p *ast.LitPat) goast.Expr {
 // rejects an unused one).
 func typeSwitchBinds(x *ast.MatchExpr) bool {
 	for _, arm := range x.Arms {
-		switch p := arm.Pat.(type) {
-		case *ast.BindPat:
-			return true
-		case *ast.ConPat:
-			for _, sub := range p.Args {
-				if _, ok := sub.(*ast.BindPat); ok {
-					return true
+		for _, p := range flattenOr(arm.Pat) {
+			switch p := p.(type) {
+			case *ast.BindPat:
+				return true
+			case *ast.ConPat:
+				for _, sub := range p.Args {
+					if _, ok := sub.(*ast.BindPat); ok {
+						return true
+					}
 				}
 			}
 		}

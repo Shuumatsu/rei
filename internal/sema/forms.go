@@ -97,6 +97,20 @@ func (c *checker) synthList(e *ast.ListLit) types.Type {
 	return c.record(e, &types.Con{Name: "List", Args: []types.Type{elem}})
 }
 
+// checkList checks a list literal against an expected `List<elem>`, pushing the
+// element type into each element. This lets a heterogeneous list of concrete types
+// be a `List<Iface>`: each element coerces to the interface element type
+// (DESIGN.md §7, `List<Show>`).
+func (c *checker) checkList(e *ast.ListLit, elem types.Type) {
+	for _, el := range e.Elems {
+		c.checkExpr(el, elem)
+	}
+	if e.HasTail {
+		c.checkExpr(e.Tail, &types.Con{Name: "List", Args: []types.Type{elem}})
+	}
+	c.record(e, &types.Con{Name: "List", Args: []types.Type{elem}})
+}
+
 func (c *checker) synthIndex(e *ast.Index) types.Type {
 	recv := types.Force(c.synthExpr(e.Recv))
 	switch con := recv.(type) {
