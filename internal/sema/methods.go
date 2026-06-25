@@ -186,6 +186,15 @@ func (c *checker) recordDerives(td *ast.TypeDecl) {
 		caps[d] = true
 	}
 	c.derives[td.Name] = caps
+	// Attach to the type's definition too, so the derived capabilities are a
+	// first-class part of the public surface that the module interface carries and
+	// the `.d.rei` codec round-trips (rather than a side-channel keyed by name).
+	if a := c.adts[td.Name]; a != nil {
+		a.derives = caps
+	}
+	if r := c.records[td.Name]; r != nil {
+		r.derives = caps
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -288,7 +297,14 @@ func (c *checker) resolveConstraint(t ast.Type) *types.Con {
 	}
 	name := nt.Name
 	if nt.Module != "" {
-		name = nt.Module + "." + nt.Name
+		// An imported interface is registered under the dependency's Go package
+		// selector (e.g. "geom.Drawable"), so translate the local import name the
+		// same way resolveType does for `mod.T`.
+		pkg := nt.Module
+		if iface := c.reiModules[nt.Module]; iface != nil {
+			pkg = iface.GoPkgName
+		}
+		name = pkg + "." + nt.Name
 	}
 	args := make([]types.Type, len(nt.Args))
 	for i, a := range nt.Args {

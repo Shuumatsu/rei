@@ -98,7 +98,9 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 		records:        map[string]*recordDef{},
 		adts:           map[string]*adtDef{},
 		aliases:        map[string]ast.Type{},
+		aliasTypes:     map[string]types.Type{},
 		aliasResolving: map[string]bool{},
+		reiAliases:     map[string]types.Type{},
 		ifaces:         map[string]*ifaceDef{},
 		methods:        map[string]map[string]*methodInfo{},
 		genericMethods: map[string]map[string]bool{},
@@ -133,7 +135,9 @@ type checker struct {
 	records        map[string]*recordDef             // record type definitions, by name
 	adts           map[string]*adtDef                // ADT (sum type) definitions, by name
 	aliases        map[string]ast.Type               // transparent type aliases (`using X = T`): name -> RHS
+	aliasTypes     map[string]types.Type             // resolved target of each local alias, for export
 	aliasResolving map[string]bool                   // alias names mid-resolution, for cycle detection
+	reiAliases     map[string]types.Type             // imported alias's Go-qualified name -> resolved target
 	ifaces         map[string]*ifaceDef              // interface definitions, by name
 	methods        map[string]map[string]*methodInfo // ownerType -> method -> info
 	genericMethods map[string]map[string]bool        // ownerType/iface -> method rejected as generic
@@ -162,7 +166,8 @@ type obligation struct {
 type adtDef struct {
 	name        string
 	params      []*types.Var
-	paramBounds [][]*types.Con // declared constraints per parameter (from `where`)
+	paramBounds [][]*types.Con  // declared constraints per parameter (from `where`)
+	derives     map[string]bool // capabilities granted by `derive(…)` (part of the public surface)
 	variants    []*variantDef
 }
 
@@ -186,7 +191,8 @@ func (a *adtDef) variant(name string) (*variantDef, bool) {
 type recordDef struct {
 	name        string
 	params      []*types.Var
-	paramBounds [][]*types.Con // declared constraints per parameter (from `where`)
+	paramBounds [][]*types.Con  // declared constraints per parameter (from `where`)
+	derives     map[string]bool // capabilities granted by `derive(…)` (part of the public surface)
 	fields      []fieldDef
 }
 
@@ -444,7 +450,9 @@ func (c *checker) resolveAlias(name string, rhs ast.Type, pos token.Pos) types.T
 	}
 	c.aliasResolving[name] = true
 	defer delete(c.aliasResolving, name)
-	return c.resolveType(rhs)
+	t := c.resolveType(rhs)
+	c.aliasTypes[name] = t // cache the resolved target so exportedIface can publish it
+	return t
 }
 
 func posOf(n ast.Node) token.Pos {
@@ -463,12 +471,36 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 		// registered under in loadImports.
 		if t.Module != "" {
 			if iface := c.reiModules[t.Module]; iface != nil {
+				name := iface.GoPkgName + "." + t.Name
+				// A `pub using` alias is transparent: resolve `mod.Alias` to the
+				// dependency's (already-qualified) target type. v1 aliases take no
+				// arguments, so any are ignored here.
+				if target, ok := c.reiAliases[name]; ok {
+					return target
+				}
 				args := make([]types.Type, len(t.Args))
 				for i, a := range t.Args {
 					args[i] = c.resolveType(a)
 				}
-				return &types.Con{Name: iface.GoPkgName + "." + t.Name, Args: args}
+				c.checkConWF(name, args, posOf(t)) // WF-Con: enforce the imported type's own bounds
+				return &types.Con{Name: name, Args: args}
 			}
+			// A Go-package-qualified named type (`time.Duration`): resolve to the
+			// foreign type's Go-qualified name — the key it was registered under in
+			// loadImports — so method calls and codegen resolve it. Without this the
+			// package selector is dropped and the type reads as a bare local Con.
+			if pkg := c.imports[t.Module]; pkg != nil {
+				args := make([]types.Type, len(t.Args))
+				for i, a := range t.Args {
+					args[i] = c.resolveType(a)
+				}
+				return &types.Con{Name: pkg.Name + "." + t.Name, Args: args}
+			}
+			// The qualifier names a module that is not imported here. The type may be
+			// reachable transitively (its value is usable), but naming it requires its
+			// own import — mirroring Go's "undefined: <pkg>".
+			c.bag.Errorf(posOf(t), "module %q is not imported; add `import` to name %s.%s", t.Module, t.Module, t.Name)
+			return c.fresh()
 		}
 		if t.Module == "" && len(t.Args) == 0 {
 			if base, ok := types.LookupBase(t.Name); ok {

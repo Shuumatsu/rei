@@ -11,28 +11,50 @@ import (
 // then a cross-module call resolved against the surfaced schemes — the rei-typed
 // analogue of the FFI path in imports.go.
 
-// ModuleIface is the exported (`pub`) surface of a compiled rei module together
-// with the Go binding the driver assigns it: Funcs/ADTs/Records let a dependent
-// module be type-checked, while GoImportPath/GoPkgName let codegen qualify
-// cross-module references and emit the right Go import. TypeDecls carries the
-// exported `pub type` declarations so codegen can recover variant/field names.
+// ModuleIface is the complete `pub` surface of a compiled rei module together
+// with the Go binding the driver assigns it. It is the single canonical model of
+// a module's interface: it is produced once (exportedIface) and consumed once
+// (loadImports), identically whether a dependency is an in-process sibling or an
+// external library reconstructed from its `.d.rei`. The `.d.rei` codec
+// (EmitDRei/LoadDRei) is a pure, total isomorphism on this struct, so the
+// serialized and in-memory interfaces are equal by construction — there is no
+// second, lossy projection that could drift from this one.
+//
+// Funcs/ADTs/Records/Interfaces/Methods are everything a dependent module needs
+// to type-check against; GoImportPath/GoPkgName let codegen qualify cross-module
+// references and emit the right Go import.
 type ModuleIface struct {
-	GoImportPath string                   // e.g. "reimain/mathx"
-	GoPkgName    string                   // e.g. "mathx" (the Go selector)
-	Funcs        map[string]*types.Scheme // exported function name -> scheme
-	ADTs         map[string]*adtDef       // exported sum type -> definition (by bare name)
-	Records      map[string]*recordDef    // exported record type -> definition (by bare name)
-	TypeDecls    []*ast.TypeDecl          // exported `pub type` decls, for codegen
+	GoImportPath string                            // e.g. "reimain/mathx"
+	GoPkgName    string                            // e.g. "mathx" (the Go selector)
+	Funcs        map[string]*types.Scheme          // exported function name -> scheme (with bounds)
+	ADTs         map[string]*adtDef                // exported sum type -> definition (by bare name)
+	Records      map[string]*recordDef             // exported record type -> definition (by bare name)
+	Interfaces   map[string]*ifaceDef              // exported interface -> definition (by bare name)
+	Methods      map[string]map[string]*methodInfo // exported type -> its method set (from impl blocks)
+	Aliases      map[string]types.Type             // exported `pub using` alias -> resolved (transparent) target
+	Deps         []string                          // Go import paths of the rei modules this one depends on
 }
 
-// exportedIface gathers a checked module's `pub` functions and types into its
-// interface. The Go binding fields are filled by the driver after checking.
-func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
-	iface := &ModuleIface{
-		Funcs:   map[string]*types.Scheme{},
-		ADTs:    map[string]*adtDef{},
-		Records: map[string]*recordDef{},
+// newModuleIface allocates an interface with every map initialized, so producers
+// (exportedIface) and the loader (LoadDRei) start from the same empty shape.
+func newModuleIface() *ModuleIface {
+	return &ModuleIface{
+		Funcs:      map[string]*types.Scheme{},
+		ADTs:       map[string]*adtDef{},
+		Records:    map[string]*recordDef{},
+		Interfaces: map[string]*ifaceDef{},
+		Methods:    map[string]map[string]*methodInfo{},
+		Aliases:    map[string]types.Type{},
 	}
+}
+
+// exportedIface gathers a checked module's entire `pub` surface — functions,
+// sum/record types (with their parameter bounds and derived capabilities),
+// interfaces, and the methods defined on exported types — into its interface.
+// The Go binding fields are filled by the driver after checking.
+func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
+	iface := newModuleIface()
+	exported := map[string]bool{} // exported sum/record type names, to gate their methods
 	for _, d := range m.Decls {
 		switch d := d.(type) {
 		case *ast.FnDecl:
@@ -43,16 +65,48 @@ func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
 			}
 		case *ast.TypeDecl:
 			if d.Pub {
-				iface.TypeDecls = append(iface.TypeDecls, d)
 				if a, ok := c.adts[d.Name]; ok {
 					iface.ADTs[d.Name] = a
+					exported[d.Name] = true
 				}
 				if r, ok := c.records[d.Name]; ok {
 					iface.Records[d.Name] = r
+					exported[d.Name] = true
+				}
+			}
+		case *ast.InterfaceDecl:
+			if d.Pub {
+				if def, ok := c.ifaces[d.Name]; ok {
+					iface.Interfaces[d.Name] = def
+				}
+			}
+		case *ast.UsingDecl:
+			if d.Pub {
+				if target, ok := c.aliasTypes[d.Name]; ok {
+					iface.Aliases[d.Name] = target
 				}
 			}
 		}
 	}
+	// Methods of exported types are part of the surface (`value.method(…)` and
+	// structural satisfaction). A method on a non-exported type is unreachable
+	// across the boundary, since the receiver type itself cannot be named.
+	for owner, ms := range c.methods {
+		if exported[owner] {
+			iface.Methods[owner] = ms
+		}
+	}
+	// Record the rei modules this one depends on (by Go import path), so a consumer
+	// can transitively load their interfaces and inspect a type this module's API
+	// exposes from one of them — matching Go/Rust, where a transitively-referenced
+	// type is usable (just not nameable without its own import).
+	depPaths := map[string]bool{}
+	for _, dep := range c.reiModules {
+		if dep.GoImportPath != "" {
+			depPaths[dep.GoImportPath] = true
+		}
+	}
+	iface.Deps = sortedMapKeys(depPaths)
 	return iface
 }
 
@@ -69,8 +123,9 @@ func CheckBootstrap(m *ast.Module, reiDeps map[string]*ModuleIface) (*Info, *Mod
 	return c.info, c.exportedIface(m), bag
 }
 
-// localTypeNames is the set of a module's own exported type names — references to
-// them inside its schemes/defs are bare and must be qualified for the importer.
+// localTypeNames is the set of a module's own exported type names (sum, record,
+// and interface) — references to them inside its schemes/defs/method signatures
+// are bare and must be qualified for the importer.
 func (m *ModuleIface) localTypeNames() map[string]bool {
 	s := map[string]bool{}
 	for tn := range m.ADTs {
@@ -79,56 +134,98 @@ func (m *ModuleIface) localTypeNames() map[string]bool {
 	for tn := range m.Records {
 		s[tn] = true
 	}
+	for tn := range m.Interfaces {
+		s[tn] = true
+	}
 	return s
 }
 
 // qualifyType rewrites references to a module's own types (`Con{"Shape"}`) into
 // the Go-qualified names the importer registered them under (`Con{"geom.Shape"}`),
 // recursing through compound types. Type variables and metas are left untouched.
+// It is one application of the structural type transformer (types.Map): the only
+// type-kind-specific logic is the leaf rename, so a new type kind needs no change
+// here.
 func qualifyType(t types.Type, local map[string]bool, prefix string) types.Type {
-	switch t := t.(type) {
-	case *types.Con:
-		name := t.Name
-		if local[name] {
-			name = prefix + "." + name
+	return types.Map(t, func(n types.Type) types.Type {
+		if c, ok := n.(*types.Con); ok && local[c.Name] {
+			return &types.Con{Name: prefix + "." + c.Name, Args: c.Args}
 		}
-		if len(t.Args) == 0 {
-			return &types.Con{Name: name}
+		return n
+	})
+}
+
+// CodegenType and CodegenVariant are the codegen-facing view of one exported
+// declared type. They expose only what code generation must recover to construct
+// and pattern-match an imported sum type — its name and its variants' labels — so
+// codegen consumes this single canonical interface rather than a parallel copy of
+// the source AST.
+type CodegenType struct {
+	Name     string
+	IsSum    bool
+	Variants []CodegenVariant
+}
+
+// CodegenVariant is one variant's codegen view: its name, its field labels
+// (aligned with the variant's fields; "" for a positional field), and whether it
+// was declared in record form.
+type CodegenVariant struct {
+	Name       string
+	FieldNames []string
+	IsRecord   bool
+}
+
+// CodegenTypes returns the codegen view of this interface's exported sum types,
+// in name order. (A record carries no variant structure that codegen must recover
+// across a module boundary.)
+func (m *ModuleIface) CodegenTypes() []CodegenType {
+	out := make([]CodegenType, 0, len(m.ADTs))
+	for _, name := range sortedMapKeys(m.ADTs) {
+		a := m.ADTs[name]
+		ct := CodegenType{Name: name, IsSum: true}
+		for _, v := range a.variants {
+			ct.Variants = append(ct.Variants, CodegenVariant{
+				Name:       v.name,
+				FieldNames: v.fieldNames,
+				IsRecord:   v.isRecord,
+			})
 		}
-		args := make([]types.Type, len(t.Args))
-		for i, a := range t.Args {
-			args[i] = qualifyType(a, local, prefix)
-		}
-		return &types.Con{Name: name, Args: args}
-	case *types.Fn:
-		params := make([]types.Type, len(t.Params))
-		for i, p := range t.Params {
-			params[i] = qualifyType(p, local, prefix)
-		}
-		return &types.Fn{Params: params, Result: qualifyType(t.Result, local, prefix)}
-	case *types.Tuple:
-		elems := make([]types.Type, len(t.Elems))
-		for i, el := range t.Elems {
-			elems[i] = qualifyType(el, local, prefix)
-		}
-		return &types.Tuple{Elems: elems}
-	case *types.Ref:
-		return &types.Ref{Mut: t.Mut, Elem: qualifyType(t.Elem, local, prefix)}
-	default:
-		return t
+		out = append(out, ct)
 	}
+	return out
+}
+
+// qualifyScheme rewrites a scheme's references to a module's own types (in both
+// its body type and its declared bounds) into the importer's Go-qualified names,
+// preserving the quantified variables' identity so instantiation still works.
+func qualifyScheme(sch *types.Scheme, local map[string]bool, prefix string) *types.Scheme {
+	q := &types.Scheme{Vars: sch.Vars, Type: qualifyType(sch.Type, local, prefix)}
+	if len(sch.Bounds) > 0 {
+		q.Bounds = make(map[*types.Var][]*types.Con, len(sch.Bounds))
+		for v, caps := range sch.Bounds {
+			qc := make([]*types.Con, len(caps))
+			for i, cc := range caps {
+				qc[i] = qualifyType(cc, local, prefix).(*types.Con)
+			}
+			q.Bounds[v] = qc
+		}
+	}
+	return q
 }
 
 // synthReiModuleCall types a cross-module call `mod.fn(ā)` against the exported
 // scheme surfaced by the imported rei module (mirrors synthFFICall). The scheme's
-// references to the module's own types are qualified for this importer.
+// references to the module's own types — and its declared bounds — are qualified
+// for this importer, so the call's capability obligations discharge against the
+// dependency's interfaces/derived types registered under their qualified names.
 func (c *checker) synthReiModuleCall(iface *ModuleIface, e *ast.MethodCall) types.Type {
 	sch, ok := iface.Funcs[e.Name]
 	if !ok {
 		c.bag.Errorf(posOf(e), "module %q has no exported function %q", iface.GoPkgName, e.Name)
 		return c.fresh()
 	}
-	inst := qualifyType(types.Force(c.instantiate(sch, posOf(e))), iface.localTypeNames(), iface.GoPkgName)
+	qsch := qualifyScheme(sch, iface.localTypeNames(), iface.GoPkgName)
+	inst := types.Force(c.instantiate(qsch, posOf(e)))
 	ft, ok := inst.(*types.Fn)
 	if !ok {
 		return c.fresh()

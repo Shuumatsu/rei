@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+// TestFFINamedTypeMethod checks that a method call on a parameter annotated with
+// a Go-package-qualified named type (`time.Duration`) resolves — i.e. resolveType
+// keeps the package qualifier so the foreign type's method set is found.
+func TestFFINamedTypeMethod(t *testing.T) {
+	src := "import \"time\"\nfn f(d: time.Duration) -> Float { d.hours() }"
+	if got := checkSrc(t, src); got != "" {
+		t.Errorf("method on an FFI named-type parameter should resolve, got: %s", got)
+	}
+}
+
 func TestInherentMethod(t *testing.T) {
 	src := "type P = { x: Int, y: Int }\nimpl P { fn sum(&self) -> Int { self.x + self.y } }\n" +
 		"fn f(p: P) -> Int { p.sum() }"

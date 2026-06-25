@@ -1,0 +1,230 @@
+package driver
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestProjectConsumesReiLibraryFullSurface exercises the full cross-module
+// surface through a published `.d.rei`: a generic function, an ADT constructed
+// and passed across the boundary, and a method (from an impl block) called on an
+// imported value. Before the interface carried methods/generics faithfully, the
+// method call and the generic call could not type-check against the `.d.rei`
+// alone; this proves they now do, and that the assembled Go compiles (interface
+// and implementation agree).
+func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. A library exporting an ADT with an impl method, a function over it, and a
+	//    generic function.
+	libSrc := filepath.Join(root, "libsrc")
+	mustMkdir(t, libSrc)
+	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/geomlib\n\ngo 1.26\n")
+	mustWrite(t, filepath.Join(libSrc, "geomkit.rei"),
+		"pub interface Sized { fn area(self) -> Int }\n\n"+
+			"pub type Shape = Circle(Int) | Square(Int) derive(Show)\n\n"+
+			"impl Shape {\n"+
+			"  fn area(self) -> Int {\n"+
+			"    match self {\n"+
+			"      .Circle(r) -> r * r\n"+
+			"      .Square(s) -> s * s\n"+
+			"    }\n"+
+			"  }\n"+
+			"}\n\n"+
+			"pub fn bigger(a: Shape, b: Shape) -> Shape {\n"+
+			"  if a.area() > b.area() { a } else { b }\n"+
+			"}\n\n"+
+			"pub fn echo(x: a) -> a { x }\n")
+	libPR := BuildProject(libSrc)
+	if ProjectHasErrors(libPR) {
+		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))
+	}
+	var lib *ModuleBuild
+	for _, m := range libPR.Modules {
+		if m.Name == "geomkit" {
+			lib = m
+		}
+	}
+	if lib == nil || lib.DRei == "" || lib.Go == "" {
+		t.Fatal("expected a compiled geomkit module with a .d.rei")
+	}
+
+	// 2. Publish the compiled package plus its interface.
+	pub := filepath.Join(root, "pub")
+	mustMkdir(t, filepath.Join(pub, "geomkit"))
+	mustWrite(t, filepath.Join(pub, "go.mod"), "module example.com/geomlib\n\ngo 1.26\n")
+	mustWrite(t, filepath.Join(pub, "geomkit", "geomkit.go"), lib.Go)
+	mustWrite(t, filepath.Join(pub, "geomkit", "geomkit.d.rei"), lib.DRei)
+
+	// 3. A consumer that constructs the imported ADT, calls a method on it, calls
+	//    a function over it, and calls the generic function — all resolved against
+	//    the `.d.rei` only.
+	app := filepath.Join(root, "app")
+	mustMkdir(t, app)
+	mustWrite(t, filepath.Join(app, "go.mod"),
+		"module example.com/app\n\ngo 1.26\n\nrequire example.com/geomlib v0.0.0\n\nreplace example.com/geomlib => ../pub\n")
+	mustWrite(t, filepath.Join(app, "main.rei"),
+		"import \"example.com/geomlib/geomkit\"\n\n"+
+			"fn describe(x: geomkit.Sized) -> Int { x.area() }\n\n"+
+			"fn main() -> Unit {\n"+
+			"  let c: geomkit.Shape = .Circle(5)\n"+
+			"  let s: geomkit.Shape = .Square(3)\n"+
+			"  let b: geomkit.Shape = geomkit.bigger(c, s)\n"+
+			"  print_int(b.area())\n"+
+			"  print_int(describe(c))\n"+ // concrete Shape used where the imported Sized interface is expected
+			"  print_int(geomkit.echo(7))\n"+
+			"}\n")
+
+	appPR := BuildProject(app)
+	if ProjectHasErrors(appPR) {
+		t.Fatalf("consumer build failed:\n%s", RenderProjectDiagnostics(appPR))
+	}
+	var mainGo string
+	for _, m := range appPR.Modules {
+		if m.IsMain {
+			mainGo = m.Go
+		}
+	}
+	for _, want := range []string{`"example.com/geomlib/geomkit"`, "geomkit.Bigger(", ".Area()", "geomkit.Echo(", "geomkit.Sized"} {
+		if !strings.Contains(mainGo, want) {
+			t.Errorf("consumer main.go missing %q:\n%s", want, mainGo)
+		}
+	}
+
+	// 4. Assemble and compile with the Go toolchain to prove the .d.rei matched the
+	//    real compiled package across the whole surface.
+	mustWrite(t, filepath.Join(app, "main.go"), mainGo)
+	cmd := exec.Command("go", "build", "./...")
+	cmd.Dir = app
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("assembled program failed to compile: %v\n%s", err, out)
+	}
+}
+
+// TestMalformedDReiIsReported checks that a dependency whose `.d.rei` exists but
+// fails to parse produces a diagnostic, rather than being silently treated as a
+// Go FFI package (which would surface as far-removed, confusing type errors).
+func TestMalformedDReiIsReported(t *testing.T) {
+	root := t.TempDir()
+
+	pub := filepath.Join(root, "pub")
+	mustMkdir(t, filepath.Join(pub, "geomkit"))
+	mustWrite(t, filepath.Join(pub, "go.mod"), "module example.com/geomlib\n\ngo 1.26\n")
+	mustWrite(t, filepath.Join(pub, "geomkit", "geomkit.go"), "package geomkit\n")
+	mustWrite(t, filepath.Join(pub, "geomkit", "geomkit.d.rei"), "(module \"example.com/geomlib/geomkit\" \"geomkit\")\n(fn broken (\n")
+
+	app := filepath.Join(root, "app")
+	mustMkdir(t, app)
+	mustWrite(t, filepath.Join(app, "go.mod"),
+		"module example.com/app\n\ngo 1.26\n\nrequire example.com/geomlib v0.0.0\n\nreplace example.com/geomlib => ../pub\n")
+	mustWrite(t, filepath.Join(app, "main.rei"),
+		"import \"example.com/geomlib/geomkit\"\n\nfn main() -> Unit { print_int(1) }\n")
+
+	pr := BuildProject(app)
+	if !ProjectHasErrors(pr) {
+		t.Fatal("expected a diagnostic for the malformed .d.rei, got none")
+	}
+	if diags := RenderProjectDiagnostics(pr); !strings.Contains(diags, "invalid interface") {
+		t.Errorf("diagnostic does not mention the bad interface:\n%s", diags)
+	}
+}
+
+// TestProjectConsumesTransitiveType proves rei matches Go/Rust transitive type
+// visibility: a consumer that imports only `box` can inspect a `shapes.Thing`
+// value (field access AND method call) that box's API exposes, even though the
+// consumer never imports `shapes`. The shapes interface is loaded transitively
+// from box's recorded dependency, and the assembled Go compiles.
+func TestProjectConsumesTransitiveType(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. A two-package library: `shapes` defines a type with a method; `box`
+	//    imports shapes and exposes a `shapes.Thing` through its own type/API.
+	libSrc := filepath.Join(root, "libsrc")
+	mustMkdir(t, libSrc)
+	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
+	mustWrite(t, filepath.Join(libSrc, "shapes.rei"),
+		"pub type Thing = { value: Int }\n\n"+
+			"impl Thing {\n  fn doubled(self) -> Int { self.value * 2 }\n}\n\n"+
+			"pub fn origin() -> Thing { Thing { value: 21 } }\n")
+	mustWrite(t, filepath.Join(libSrc, "box.rei"),
+		"import \"shapes\"\n\n"+
+			"pub type W = { inner: shapes.Thing }\n\n"+
+			"pub fn wrap() -> W { W { inner: shapes.origin() } }\n")
+	libPR := BuildProject(libSrc)
+	if ProjectHasErrors(libPR) {
+		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))
+	}
+
+	// 2. Publish both packages (compiled Go + .d.rei) under one Go module.
+	pub := filepath.Join(root, "pub")
+	mustMkdir(t, pub)
+	mustWrite(t, filepath.Join(pub, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
+	for _, m := range libPR.Modules {
+		dir := filepath.Join(pub, m.Name)
+		mustMkdir(t, dir)
+		mustWrite(t, filepath.Join(dir, m.Name+".go"), m.Go)
+		mustWrite(t, filepath.Join(dir, m.Name+".d.rei"), m.DRei)
+	}
+
+	// 3. A consumer that imports ONLY box, yet inspects the shapes.Thing it returns.
+	app := filepath.Join(root, "app")
+	mustMkdir(t, app)
+	mustWrite(t, filepath.Join(app, "go.mod"),
+		"module example.com/app\n\ngo 1.26\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../pub\n")
+	mustWrite(t, filepath.Join(app, "main.rei"),
+		"import \"example.com/lib/box\"\n\n"+
+			"fn main() -> Unit {\n"+
+			"  let w = box.wrap()\n"+
+			"  print_int(w.inner.value)\n"+ // field access on a transitively-known type
+			"  print_int(w.inner.doubled())\n"+ // method call on a transitively-known type
+			"}\n")
+	appPR := BuildProject(app)
+	if ProjectHasErrors(appPR) {
+		t.Fatalf("consumer build failed:\n%s", RenderProjectDiagnostics(appPR))
+	}
+	var mainGo string
+	for _, m := range appPR.Modules {
+		if m.IsMain {
+			mainGo = m.Go
+		}
+	}
+	mustWrite(t, filepath.Join(app, "main.go"), mainGo)
+	cmd := exec.Command("go", "build", "./...")
+	cmd.Dir = app
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("assembled program failed to compile: %v\n%s", err, out)
+	}
+}
+
+// TestLooksLikeDRei guards the heuristic that distinguishes a malformed rei
+// interface (which a `(module …)` header self-identifies) from an unrelated file
+// that merely shares the <base>.d.rei name in a Go FFI package — the latter must
+// not be reported as a broken dependency.
+func TestLooksLikeDRei(t *testing.T) {
+	yes := []string{
+		"(module \"x/y\" \"y\")\n",
+		"; provenance\n(module \"x/y\" \"y\")\n",
+		"\n\n(module a b)",
+	}
+	no := []string{
+		"package widget\n",
+		"this is not a rei interface\n",
+		"; only a comment\n",
+		"(fn x () Int)\n",
+	}
+	for _, s := range yes {
+		if !looksLikeDRei([]byte(s)) {
+			t.Errorf("looksLikeDRei(%q) = false, want true", s)
+		}
+	}
+	for _, s := range no {
+		if looksLikeDRei([]byte(s)) {
+			t.Errorf("looksLikeDRei(%q) = true, want false", s)
+		}
+	}
+}

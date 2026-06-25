@@ -44,14 +44,14 @@ type emitter struct {
 	shadowN        int
 
 	// Runtime usage tracking, to emit only the prelude the program needs.
-	usedOption       bool
-	usedResult       bool
-	usedShow         bool // the program uses debug.print/printf, so emit reiShow
-	usedTuples       map[int]bool
-	usedModuleF      map[string]bool // "option.then", "list.map", …
-	usedFFIOption bool         // FFI *T → Option<&T> nil-safety helper
-	usedFFIOptErr bool         // FFI error → Option<Error> nil-safety helper
-	usedFFITuple  map[int]bool // FFI multi-return → tuple shim helper, by arity
+	usedOption    bool
+	usedResult    bool
+	usedShow      bool // the program uses debug.print/printf, so emit reiShow
+	usedTuples    map[int]bool
+	usedModuleF   map[string]bool // "option.then", "list.map", …
+	usedFFIOption bool            // FFI *T → Option<&T> nil-safety helper
+	usedFFIOptErr bool            // FFI error → Option<Error> nil-safety helper
+	usedFFITuple  map[int]bool    // FFI multi-return → tuple shim helper, by arity
 }
 
 func (e *emitter) freshTmp() string {
@@ -121,15 +121,24 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	}
 	for _, mod := range info.ReiModules {
 		e.foreignImport[mod.GoPkgName] = mod.GoImportPath
-		for _, td := range mod.TypeDecls {
-			q := mod.GoPkgName + "." + td.Name
-			e.typeParamNames[q] = td.Params
-			if sum, ok := td.Body.(*ast.SumBody); ok {
-				e.adtVariants[q] = sum.Variants
-				for _, v := range sum.Variants {
-					e.variants[q+"."+v.Name] = v
-				}
+		for _, t := range mod.CodegenTypes() {
+			if !t.IsSum {
+				continue
 			}
+			// Register the imported sum type's variants under its Go-qualified name so
+			// cross-module construction and matching resolve labels/arity. (Type-param
+			// names are read only for local impl owners, so they need no entry here.)
+			q := mod.GoPkgName + "." + t.Name
+			vs := make([]*ast.Variant, len(t.Variants))
+			for i, cv := range t.Variants {
+				v := &ast.Variant{Name: cv.Name, IsRecord: cv.IsRecord}
+				for _, fn := range cv.FieldNames {
+					v.Fields = append(v.Fields, &ast.Field{Name: fn})
+				}
+				vs[i] = v
+				e.variants[q+"."+cv.Name] = v
+			}
+			e.adtVariants[q] = vs
 		}
 	}
 	return e

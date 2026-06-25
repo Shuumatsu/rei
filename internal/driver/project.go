@@ -122,7 +122,10 @@ func BuildProject(dir string) *ProjectResult {
 
 	// External rei dependencies (M-C): imports that are neither siblings nor Go
 	// FFI, resolved to their published `.d.rei` interfaces via the project go.mod.
-	reiExtern := resolveReiDeps(dir, allImportPaths(units))
+	reiExtern, depErrs := resolveReiDeps(dir, allImportPaths(units))
+	for _, e := range depErrs {
+		pr.Bag.Errorf(token.Pos{}, "%v", e)
+	}
 
 	// Check and emit each module after its dependencies, carrying interfaces
 	// forward so cross-module `mod.fn(…)` calls resolve.
@@ -141,12 +144,12 @@ func BuildProject(dir string) *ProjectResult {
 				deps[e.path] = iface
 			}
 		}
-		for _, imp := range u.mod.Imports { // external rei-library deps this module imports
-			if path, err := strconv.Unquote(imp.Path); err == nil {
-				if iface := reiExtern[path]; iface != nil {
-					deps[path] = iface
-				}
-			}
+		// Make the whole external-dependency closure available. The module's
+		// direct imports are surfaced fully (callable as `mod.fn`/`mod.T`); the rest
+		// of the closure is surfaced types-only by sema, so a type a direct import
+		// exposes from a transitive dependency is still inspectable.
+		for path, iface := range reiExtern {
+			deps[path] = iface
 		}
 		info, iface, sbag := sema.CheckModule(u.mod, deps)
 		mb.Bag.Merge(sbag)
@@ -160,7 +163,11 @@ func BuildProject(dir string) *ProjectResult {
 				mb.Bag.Errorf(token.Pos{}, "%v", err)
 			}
 			mb.Go = goSrc
-			mb.DRei = sema.EmitDRei(iface) // M-C: the module's publishable interface
+			if drei, derr := sema.EmitDRei(iface); derr != nil { // M-C: the module's publishable interface
+				mb.Bag.Errorf(token.Pos{}, "cannot serialize module interface: %v", derr)
+			} else {
+				mb.DRei = drei
+			}
 		}
 		pr.Modules = append(pr.Modules, mb)
 	}
