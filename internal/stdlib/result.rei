@@ -1,7 +1,7 @@
 // The `result` module of the rei standard library, written in rei and
 // auto-imported as part of the prelude. Result models success (`Ok`) or failure
 // (`Err`); the constructors are available unqualified everywhere.
-pub type Result<a, e> = Ok(value: a) | Err(error: e)
+pub type Result<a, e> = Ok(a) | Err(e)
 
 // map applies f to the Ok value, leaving an Err untouched.
 pub fn map(r: Result<a, e>, f: fn(a) -> b) -> Result<b, e> {

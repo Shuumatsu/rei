@@ -152,11 +152,7 @@ func typeBodyStr(b TypeBody) string {
 	case *SumBody:
 		parts := make([]string, len(b.Variants))
 		for i, v := range b.Variants {
-			if len(v.Fields) == 0 {
-				parts[i] = "(variant " + v.Name + ")"
-			} else {
-				parts[i] = "(variant " + v.Name + " " + fieldsStr(v.Fields) + ")"
-			}
+			parts[i] = variantStr(v)
 		}
 		return "(sum " + strings.Join(parts, " ") + ")"
 	case *RecordBody:
@@ -174,6 +170,22 @@ func fieldsStr(fs []*Field) string {
 		parts[i] = fmt.Sprintf("(%s %s)", f.Name, typeStr(f.Type))
 	}
 	return strings.Join(parts, " ")
+}
+
+// variantStr renders an ADT variant: niladic `(variant C)`, positional
+// `(variant C T1 T2 …)` (types only), or record `(variant C (record (f1 T1) …))`.
+func variantStr(v *Variant) string {
+	if len(v.Fields) == 0 {
+		return "(variant " + v.Name + ")"
+	}
+	if v.IsRecord {
+		return "(variant " + v.Name + " (record " + fieldsStr(v.Fields) + "))"
+	}
+	ts := make([]string, len(v.Fields))
+	for i, f := range v.Fields {
+		ts[i] = typeStr(f.Type)
+	}
+	return "(variant " + v.Name + " " + strings.Join(ts, " ") + ")"
 }
 
 func typeNameStr(tn TypeName) string {
@@ -358,6 +370,9 @@ func exprStr(e Expr) string {
 	case *UnsafeExpr:
 		return "(unsafe " + blockStr(e.Body) + ")"
 	case *Constructor:
+		if e.Fields != nil {
+			return "(con-record " + conPathStr(e.Con) + " " + fieldInitsStr(e.Fields) + ")"
+		}
 		if e.HasParens {
 			return form("con", conPathStr(e.Con), exprsStr(e.Args))
 		}
@@ -369,6 +384,18 @@ func exprStr(e Expr) string {
 	default:
 		return "(?expr)"
 	}
+}
+
+func fieldPatsStr(fps []*FieldPat) string {
+	parts := make([]string, len(fps))
+	for i, fp := range fps {
+		if fp.Pat == nil {
+			parts[i] = "(" + fp.Name + ")"
+		} else {
+			parts[i] = "(" + fp.Name + " " + patStr(fp.Pat) + ")"
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func fieldInitsStr(fs []*FieldInit) string {
@@ -418,11 +445,16 @@ func patStr(p Pattern) string {
 	case *BindPat:
 		return "(bind " + p.Name + ")"
 	case *ConPat:
+		if p.Fields != nil {
+			return "(pcon-record " + conPathStr(p.Con) + " " + fieldPatsStr(p.Fields) + ")"
+		}
 		s := "(pcon " + conPathStr(p.Con)
 		for _, a := range p.Args {
 			s += " " + patStr(a)
 		}
 		return s + ")"
+	case *RecordPat:
+		return "(precord " + fieldPatsStr(p.Fields) + ")"
 	case *TuplePat:
 		parts := make([]string, len(p.Elems))
 		for i, e := range p.Elems {

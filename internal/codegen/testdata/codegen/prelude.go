@@ -48,7 +48,7 @@ func describe(o Option[int]) int {
 	return func() int {
 		switch __m1 := o.(type) {
 		case OptionSome[int]:
-			x := __m1.Value
+			x := __m1.F0
 			return x
 		case OptionNone[int]:
 			return -1
@@ -70,7 +70,7 @@ func main() {
 	v := func() int {
 		switch __m2 := r.(type) {
 		case ResultOk[int, string]:
-			n := __m2.Value
+			n := __m2.F0
 			return n
 		case ResultErr[int, string]:
 			return 0

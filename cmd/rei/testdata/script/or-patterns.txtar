@@ -16,9 +16,9 @@ exec rei build e.rei
 -- e.rei --
 type Tree =
     Leaf
-  | Branch(t: Tree)
+  | Branch(Tree)
 
-type E = L(n: Int) | R(n: Int) | Z
+type E = L(Int) | R(Int) | Z
 
 // both alternatives bind the same name: each lowers to its own case + binding
 fn val(e: E) -> Int {

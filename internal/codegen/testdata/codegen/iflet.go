@@ -9,7 +9,7 @@ type Opt interface {
 }
 
 type OptHas struct {
-	Value int
+	F0 int
 }
 
 func (OptHas) isOpt() {
@@ -25,7 +25,7 @@ func unwrap_or(o Opt, d int) int {
 	return func() int {
 		switch __m1 := o.(type) {
 		case OptHas:
-			x := __m1.Value
+			x := __m1.F0
 			return x
 		default:
 			return d

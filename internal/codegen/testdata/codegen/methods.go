@@ -28,15 +28,15 @@ type Shape interface {
 }
 
 type ShapeSquare struct {
-	Side int
+	F0 int
 }
 
 func (ShapeSquare) isShape() {
 }
 
 type ShapeWide struct {
-	W int
-	H int
+	F0 int
+	F1 int
 }
 
 func (ShapeWide) isShape() {
@@ -50,11 +50,11 @@ func reimethod_Shape_area(self Shape) int {
 	return func() int {
 		switch __m1 := self.(type) {
 		case ShapeSquare:
-			s := __m1.Side
+			s := __m1.F0
 			return s * s
 		case ShapeWide:
-			w := __m1.W
-			h := __m1.H
+			w := __m1.F0
+			h := __m1.F1
 			return w * h
 		default:
 			panic("unreachable: non-exhaustive match")

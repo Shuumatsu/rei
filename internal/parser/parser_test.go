@@ -42,8 +42,8 @@ func TestDeclarations(t *testing.T) {
 		{
 			// Multi-line sum with a niladic FIRST variant (OCaml-style): the
 			// leading-`|` continuation lets the variant list span lines.
-			"type Tree =\n    Leaf\n  | Branch(t: Tree)",
-			"(type Tree (sum (variant Leaf) (variant Branch (t Tree))))",
+			"type Tree =\n    Leaf\n  | Branch(Tree)",
+			"(type Tree (sum (variant Leaf) (variant Branch Tree)))",
 		},
 		{
 			// Multi-line sum with a leading `|` before every variant.

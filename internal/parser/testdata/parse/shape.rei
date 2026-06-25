@@ -1,4 +1,4 @@
-type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+type Shape = Circle(Float) | Rect(Float, Float)
 
 pub fn area(s: Shape) -> Float {
   match s {

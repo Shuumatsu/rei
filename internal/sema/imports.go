@@ -45,7 +45,7 @@ func (c *checker) loadImports(m *ast.Module) {
 					for j, ft := range v.fields {
 						fields[j] = qualifyType(ft, local, pkg)
 					}
-					vs[i] = &variantDef{name: v.name, fields: fields}
+					vs[i] = &variantDef{name: v.name, fields: fields, fieldNames: v.fieldNames, isRecord: v.isRecord}
 				}
 				c.adts[q] = &adtDef{name: q, params: a.params, paramBounds: a.paramBounds, variants: vs}
 			}

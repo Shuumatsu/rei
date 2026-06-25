@@ -60,7 +60,7 @@ Each feature pays for the next. That coherence is the design.
 
 | OCaml-family trait kept | Go-ward adjustment made |
 |---|---|
-| ADTs with `\|` variants | Variants carry **named** fields: `Circle(radius: Float)` (not `of float`) |
+| ADTs with `\|` variants | Variants carry **positional** `Circle(Float)` or **record** `Rect { width: Float, height: Float }` payloads (no `of`) |
 | `match`, pattern matching | `match x { ... }`, arms use `->`; no `with` keyword |
 | Immutable `let` by default | `let mut` + place assignment and `&T`/`&mut T` references — **Rust-style**, no `Ref`/`Cell` (§5) |
 | Expression-oriented; blocks return values | Blocks delimited by `{ }`; **no** whitespace layout. **No `let … in`** — `let` is a block statement, so let-chaining cannot form (§4) |
@@ -81,13 +81,13 @@ Visibility uses Gleam's `pub` (simpler than ML signatures) and maps to Go export
 import "strconv"
 
 pub type Shape =
-  | Circle(radius: Float)
-  | Rect(width: Float, height: Float)
+  | Circle(Float)
+  | Rect { width: Float, height: Float }
 
 pub fn area(s: Shape) -> Float {
   match s {
-    Circle(r)    -> 3.14159 * r * r
-    Rect(w, h)   -> w * h
+    .Circle(r)              -> 3.14159 * r * r
+    .Rect { width, height } -> width * height
   }
 }
 
@@ -180,7 +180,7 @@ pub fn map(xs: List<a>, f: fn(a) -> b) -> List<b> { ... }
 
 pub type Tree<a> =
   | Leaf
-  | Node(left: Tree<a>, value: a, right: Tree<a>)
+  | Node { left: Tree<a>, value: a, right: Tree<a> }
 ```
 
 Codegen still emits ordinary Go generics underneath:
@@ -266,7 +266,7 @@ There is no `nil`, no null, and no `Ref`/`Cell` wrapper. Mutability is **Rust-st
 
 1. **No `nil` literal.** Every value is fully initialized and valid.
 2. **Absence is explicit**: a maybe-absent value has type `Option<a>` (an ordinary
-   ADT, `Some(value: a) | None`). There is no unchecked deref — you `match` it.
+   ADT, `Some(a) | None`). There is no unchecked deref — you `match` it.
 3. **Mutation is `let mut` + assignment.** `let` binds immutably; `let mut` binds
    mutably and permits `x = e` / `x += e` and place assignment (`p.x = 5`,
    `xs[0] = 9`).
@@ -310,8 +310,8 @@ holds an internal pointer, so `Tree` need not be infinite-size).
 
 ```rei
 pub type Shape =
-  | Circle(radius: Float)
-  | Rect(width: Float, height: Float)
+  | Circle(Float)
+  | Rect { width: Float, height: Float }
 ```
 
 →
@@ -319,8 +319,8 @@ pub type Shape =
 ```go
 type Shape interface{ isShape() }
 
-type Circle struct{ Radius float64 }
-type Rect struct {
+type Circle struct{ F0 float64 }   // positional → F0, F1, …
+type Rect struct {                 // record → named fields
 	Width  float64
 	Height float64
 }
@@ -333,8 +333,8 @@ func (Rect) isShape()   {}
 
 ```rei
 match s {
-  Circle(r)  -> 3.14159 * r * r
-  Rect(w, h) -> w * h
+  .Circle(r)              -> 3.14159 * r * r
+  .Rect { width, height } -> width * height
 }
 ```
 
@@ -684,11 +684,11 @@ exhaustive handling, **translate at the boundary** into your own ADT, with a
 catch-all wrapping the rest:
 
 ```rei
-type DbError = NotFound | Conflict | Other(cause: Error)
+type DbError = NotFound | Conflict | Other(Error)
 
 fn classify(e: Error) -> DbError {
   if errors.is(e, sql.err_no_rows) { DbError.NotFound }   // sentinel → errors.Is
-  else { DbError.Other(cause: e) }
+  else { DbError.Other(e) }
 }
 ```
 
@@ -756,11 +756,11 @@ import "strconv"
 
 pub type User =
   | Guest
-  | Member(id: Int, name: String)
+  | Member(Int, String)
 
 pub type LookupError =
   | NotFound
-  | Invalid(reason: String)
+  | Invalid(String)
 
 fn parse_id(s: String) -> Result<Int, LookupError> {
   match strconv.atoi(s) {

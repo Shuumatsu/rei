@@ -22,7 +22,7 @@ interface Greeter: Named {
   fn greet(&self) -> String
 }
 
-type Person = MkPerson(n: String)
+type Person = MkPerson(String)
 
 impl Person {
   fn name(&self) -> String { match self { .MkPerson(n) -> n } }

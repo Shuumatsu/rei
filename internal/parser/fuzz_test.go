@@ -11,7 +11,7 @@ import (
 func FuzzParse(f *testing.F) {
 	seeds := []string{
 		"fn f(x: Int) -> Int { x + 1 }",
-		"type Shape = Circle(r: Float) | Rect(w: Float, h: Float)",
+		"type Shape = Circle(Float) | Rect(Float, Float)",
 		"fn f() -> Int { match x { Some(y) -> y, None -> 0 } }",
 		"fn f() -> Int { a |> g |> h }",
 		"fn f() -> Int { g(|x| a + b, c) }",

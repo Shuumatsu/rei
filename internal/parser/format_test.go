@@ -48,7 +48,7 @@ func TestFormatComments(t *testing.T) {
 func TestFormatRoundtrip(t *testing.T) {
 	srcs := []string{
 		"fn add(a: Int, b: Int) -> Int { a + b * 2 - 1 }",
-		"type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)\npub fn area(s: Shape) -> Float {\n  match s {\n    .Circle(r) -> 3.14159 * r * r\n    .Rect(w, h) -> w * h\n  }\n}",
+		"type Shape = Circle(Float) | Rect(Float, Float)\npub fn area(s: Shape) -> Float {\n  match s {\n    .Circle(r) -> 3.14159 * r * r\n    .Rect(w, h) -> w * h\n  }\n}",
 		"fn f(xs: List<Int>) -> Int { xs |> list.map(|n| n * 2) |> list.len }",
 		"fn g(o: Option<Int>) -> Int { if let Some(x) = o { x } else { 0 } }",
 		"type Point = { x: Int, y: Int } derive(Eq, Show)",

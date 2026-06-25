@@ -165,7 +165,7 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 		aA, aE := e.goType(argT.Args[0]), e.goType(argT.Args[1])
 		rB, rE := e.goType(resT.Args[0]), e.goType(resT.Args[1])
 		errv := e.freshTmp()
-		// if errv, __is := tmp.(ResultErr[aA, aE]); __is { return ResultErr[rB, rE]{errv.Error} }
+		// if errv, __is := tmp.(ResultErr[aA, aE]); __is { return ResultErr[rB, rE]{errv.F0} }
 		out = append(out, &goast.IfStmt{
 			Init: &goast.AssignStmt{
 				Lhs: []goast.Expr{ident(errv), ident("__is")},
@@ -175,10 +175,10 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 			Cond: ident("__is"),
 			Body: &goast.BlockStmt{List: []goast.Stmt{ret(&goast.CompositeLit{
 				Type: instantiate(ident("ResultErr"), []goast.Expr{rB, rE}),
-				Elts: []goast.Expr{sel(ident(errv), "Error")},
+				Elts: []goast.Expr{sel(ident(errv), "F0")},
 			})}},
 		})
-		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("ResultOk"), []goast.Expr{aA, aE})}, "Value"))...)
+		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("ResultOk"), []goast.Expr{aA, aE})}, "F0"))...)
 	case "option.then":
 		aA := e.goType(argT.Args[0])
 		rB := e.goType(resT.Args[0])
@@ -192,7 +192,7 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 			Cond: ident("__is"),
 			Body: &goast.BlockStmt{List: []goast.Stmt{ret(&goast.CompositeLit{Type: instantiate(ident("OptionNone"), []goast.Expr{rB})})}},
 		})
-		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("OptionSome"), []goast.Expr{aA})}, "Value"))...)
+		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("OptionSome"), []goast.Expr{aA})}, "F0"))...)
 	}
 	return append(out, e.block(info.Rest, expected)...) // the continuation, inline
 }
@@ -522,7 +522,7 @@ var combinatorRuntime = map[string]string{
 	"result.from_go": `// reilib_result_from_go folds a Go (value, error) pair into a Result.
 func reilib_result_from_go[A any](pair Tuple2[A, Option[error]]) Result[A, error] {
 	if e, ok := pair.F1.(OptionSome[error]); ok {
-		return ResultErr[A, error]{e.Value}
+		return ResultErr[A, error]{e.F0}
 	}
 	return ResultOk[A, error]{pair.F0}
 }
@@ -531,7 +531,7 @@ func reilib_result_from_go[A any](pair Tuple2[A, Option[error]]) Result[A, error
 	"result.from_err": `// reilib_result_from_err folds a Go bare error into a Result<Unit, Error>.
 func reilib_result_from_err(e Option[error]) Result[struct{}, error] {
 	if some, ok := e.(OptionSome[error]); ok {
-		return ResultErr[struct{}, error]{some.Value}
+		return ResultErr[struct{}, error]{some.F0}
 	}
 	return ResultOk[struct{}, error]{struct{}{}}
 }
@@ -717,13 +717,13 @@ func reiShowStruct(rv reflect.Value) string {
 	name := rv.Type().Name()
 	switch {
 	case strings.HasPrefix(name, "OptionSome"):
-		return "Some(" + reiShow(rv.FieldByName("Value").Interface()) + ")"
+		return "Some(" + reiShow(rv.FieldByName("F0").Interface()) + ")"
 	case strings.HasPrefix(name, "OptionNone"):
 		return "None"
 	case strings.HasPrefix(name, "ResultOk"):
-		return "Ok(" + reiShow(rv.FieldByName("Value").Interface()) + ")"
+		return "Ok(" + reiShow(rv.FieldByName("F0").Interface()) + ")"
 	case strings.HasPrefix(name, "ResultErr"):
-		return "Err(" + reiShow(rv.FieldByName("Error").Interface()) + ")"
+		return "Err(" + reiShow(rv.FieldByName("F0").Interface()) + ")"
 	case strings.HasPrefix(name, "Tuple"):
 		parts := make([]string, rv.NumField())
 		for i := range parts {
@@ -732,17 +732,34 @@ func reiShowStruct(rv reflect.Value) string {
 		return "(" + strings.Join(parts, ", ") + ")"
 	}
 	t := rv.Type()
-	parts := make([]string, rv.NumField())
-	for i := range parts {
-		parts[i] = reiLowerFirst(t.Field(i).Name) + ": " + reiShow(rv.Field(i).Interface())
-	}
 	if base, _, ok := strings.Cut(name, "["); ok {
 		name = base // drop generic type arguments from the displayed name
 	}
-	if len(parts) == 0 {
+	if rv.NumField() == 0 {
 		return name
 	}
+	parts := make([]string, rv.NumField())
+	// A positional variant struct (fields F0, F1, …) shows as Name(v0, …); a
+	// record shows with its field labels.
+	if reiPositionalFields(t) {
+		for i := range parts {
+			parts[i] = reiShow(rv.Field(i).Interface())
+		}
+		return name + "(" + strings.Join(parts, ", ") + ")"
+	}
+	for i := range parts {
+		parts[i] = reiLowerFirst(t.Field(i).Name) + ": " + reiShow(rv.Field(i).Interface())
+	}
 	return name + "{" + strings.Join(parts, ", ") + "}"
+}
+
+func reiPositionalFields(t reflect.Type) bool {
+	for i := 0; i < t.NumField(); i++ {
+		if t.Field(i).Name != "F"+strconv.Itoa(i) {
+			return false
+		}
+	}
+	return true
 }
 
 // reiLowerFirst inverts codegen's field export (radius -> Radius), so a record

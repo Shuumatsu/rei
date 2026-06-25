@@ -338,15 +338,37 @@ func (p *parser) parseDotConstructor(start token.Pos) ast.Expr {
 	return p.finishConstructor(start, con)
 }
 
-// finishConstructor attaches an optional argument list to a constructor path.
+// finishConstructor attaches an optional payload to a constructor path: a
+// positional `(args)` or a record-form `{ f: e, … }`. The brace form is
+// suppressed in control-flow heads (like a record literal), where `{` opens a
+// block.
 func (p *parser) finishConstructor(start token.Pos, con ast.ConPath) ast.Expr {
 	n := &ast.Constructor{Con: con}
 	if p.is(token.LPAREN) {
 		n.HasParens = true
 		n.Args = p.parseArgs()
+	} else if p.is(token.LBRACE) && !p.noStruct {
+		n.Fields = p.parseConFieldInits()
 	}
 	n.NewSpanInto(start, p.prevEnd())
 	return n
+}
+
+// parseConFieldInits parses a record-form constructor payload `{ f: e, … }`,
+// reusing the record-literal field grammar (so field punning `{ x }` works).
+func (p *parser) parseConFieldInits() []*ast.FieldInit {
+	var fields []*ast.FieldInit
+	p.expect(token.LBRACE)
+	p.pushSuppress(true)
+	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+		fields = append(fields, p.parseFieldInit())
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.popSuppress()
+	p.expect(token.RBRACE)
+	return fields
 }
 
 func (p *parser) parseRecordLit(start token.Pos, tn ast.TypeName) ast.Expr {

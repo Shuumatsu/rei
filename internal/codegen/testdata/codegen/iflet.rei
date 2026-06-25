@@ -1,4 +1,4 @@
-type Opt = Has(value: Int) | Empty
+type Opt = Has(Int) | Empty
 
 fn unwrap_or(o: Opt, d: Int) -> Int {
   if let .Has(x) = o { x } else { d }

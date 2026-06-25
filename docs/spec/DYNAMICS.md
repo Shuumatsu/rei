@@ -104,17 +104,23 @@ method-interface `I<σ̄>` is *also* a value type `I[⟦σ̄⟧]` (the `interfac
 type D[Ā any] struct { F ⟦τ⟧; … }     // field names exported (leading capital)
 ```
 
-**ADT** `type D<ā> = C₁(f:τ…) | C₂ | …` — a sealed interface plus one **namespaced** struct
-per constructor:
+**ADT** `type D<ā> = C₁(τ…) | C₂ | C₃ { f: τ, … } | …` — a sealed interface plus one
+**namespaced** struct per constructor. A **positional** variant's fields are named
+`F0, F1, …` (the same convention as tuples); a **record** variant's fields keep their
+labels (exported); each variant's struct is its own, independent of `TupleN`:
 ```go
 type D[Ā any] interface { isD() }
-type DC1[Ā any] struct { F ⟦τ⟧; … }
-type DC2[Ā any] struct {}
+type DC1[Ā any] struct { F0 ⟦τ⟧; … }   // positional  C₁(τ…)
+type DC2[Ā any] struct {}              // niladic     C₂
+type DC3[Ā any] struct { F ⟦τ⟧; … }    // record      C₃ { f: τ, … }  (labels kept)
 func (DC1[Ā]) isD() {}
 func (DC2[Ā]) isD() {}
+func (DC3[Ā]) isD() {}
 ```
-Constructor `D.C₁` translates to `DC1[…]{ … }`. The sealed marker `isD()` makes the
-variant set closed, which is what the totality theorem (§8) relies on. The ADT's Go
+A positional application `D.C₁(ē)` translates to `DC1[…]{ ⟦ē⟧ }` (a positional composite
+literal); the record form `D.C₃ { f: e, … }` to `DC3[…]{ F: ⟦e⟧, … }` (keyed). The sealed
+marker `isD()` makes the variant set closed, which is what the totality theorem (§8)
+relies on. The ADT's Go
 interface additionally **lists the signatures of every method defined on `D`** (via
 `impl D`), so an ADT value is usable wherever those methods — and hence any interface
 they structurally satisfy — are expected.

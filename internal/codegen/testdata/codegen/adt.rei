@@ -1,11 +1,11 @@
-type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+type Shape = Circle(Float) | Rect { width: Float, height: Float }
 
 type Color = Red | Green | Blue
 
 pub fn area(s: Shape) -> Float {
   match s {
-    .Circle(r)  -> 3.14159 * r * r
-    .Rect(w, h) -> w * h
+    .Circle(r)              -> 3.14159 * r * r
+    .Rect { width, height } -> width * height
   }
 }
 

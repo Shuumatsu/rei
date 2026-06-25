@@ -128,11 +128,15 @@ type SumBody struct {
 
 func (*SumBody) isTypeBody() {}
 
-// Variant is one ADT constructor; Fields is nil for a niladic variant.
+// Variant is one ADT constructor. Fields is nil for a niladic variant `C`. When
+// IsRecord is true the payload was written in record form `C { f: T, … }` and
+// every Field carries a name; otherwise the payload is positional `C(T, …)` and
+// the Fields carry types with empty names.
 type Variant struct {
 	span
-	Name   string // UpperIdent
-	Fields []*Field
+	Name     string // UpperIdent
+	Fields   []*Field
+	IsRecord bool
 }
 
 // RecordBody is `{ f1: T1, f2: T2, … }`.
@@ -262,7 +266,8 @@ type FnType struct {
 
 func (*FnType) isType() {}
 
-// TupleType is `(T1, T2, …)` with at least two elements.
+// TupleType is `(T1, T2, …)` with at least one element. A 1-tuple is written
+// `(T,)` (the trailing comma distinguishes it from a parenthesized type).
 type TupleType struct {
 	span
 	Elems []Type
@@ -368,16 +373,34 @@ type ConPath struct {
 	Leading bool      // true for a leading-dot `.C`
 }
 
-// ConPat is a constructor pattern `T.C(p…)` / `.C(p…)` / `C(p…)`.
+// ConPat is a constructor pattern `T.C(p…)` / `.C(p…)` / `C(p…)`, or the
+// record-form `.C { f, f: p, … }` (then Fields is set instead of Args).
 type ConPat struct {
 	span
-	Con  ConPath
-	Args []Pattern // nil when the constructor takes no fields
+	Con    ConPath
+	Args   []Pattern   // positional sub-patterns; nil when niladic or record-form
+	Fields []*FieldPat // record-form sub-patterns `.C { f, f: p }`
 }
 
 func (*ConPat) isPattern() {}
 
-// TuplePat is `(p1, p2, …)`.
+// FieldPat is one field of a record/record-variant pattern: `name: pat`, or the
+// punned shorthand `name` (Pat nil) which binds `name`.
+type FieldPat struct {
+	span
+	Name string
+	Pat  Pattern // nil for the punning shorthand `{ name }`
+}
+
+// RecordPat is `{ f, f: p, … }` — destructures a record by field name.
+type RecordPat struct {
+	span
+	Fields []*FieldPat
+}
+
+func (*RecordPat) isPattern() {}
+
+// TuplePat is `(p1, p2, …)`. A 1-tuple pattern is written `(p,)`.
 type TuplePat struct {
 	span
 	Elems []Pattern
@@ -468,7 +491,8 @@ type Downcast struct {
 
 func (*Downcast) isExpr() {}
 
-// TupleLit is `(e1, e2, …)` with at least two elements.
+// TupleLit is `(e1, e2, …)` with at least one element. A 1-tuple is written
+// `(e,)` (the trailing comma distinguishes it from a parenthesized expression).
 type TupleLit struct {
 	span
 	Elems []Expr
@@ -616,11 +640,13 @@ type UnsafeExpr struct {
 
 func (*UnsafeExpr) isExpr() {}
 
-// Constructor is a constructor expression `T.C(args)` / `.C(args)` / `C(args)`.
+// Constructor is a constructor expression `T.C(args)` / `.C(args)` / `C(args)`,
+// or the record-form `T.C { f: e, … }` (then Fields is set instead of Args).
 type Constructor struct {
 	span
 	Con       ConPath
-	Args      []Expr // nil when applied with no parens / niladic
+	Args      []Expr       // positional payload; nil when niladic or record-form
+	Fields    []*FieldInit // record-form payload `C { f: e, … }`
 	HasParens bool
 }
 

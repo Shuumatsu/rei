@@ -11,7 +11,7 @@ stdout '^2$'
 ! stderr .
 
 -- adt.rei --
-type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+type Shape = Circle(Float) | Rect(Float, Float)
 
 type Color = Red | Green | Blue
 

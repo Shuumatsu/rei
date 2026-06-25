@@ -18,7 +18,7 @@ stdout '^5$'
 ! stderr .
 
 -- inherent.rei --
-type Box<t> = Full(value: t) | Empty
+type Box<t> = Full(t) | Empty
 
 impl Box {
   fn mapped(&self, f: fn(t) -> u) -> u {
@@ -39,7 +39,7 @@ interface Mapper {
 fn main() -> Unit { () }
 
 -- ok.rei --
-type Box<t> = Full(value: t) | Empty
+type Box<t> = Full(t) | Empty
 
 impl Box {
   fn get_or(&self, fallback: t) -> t {

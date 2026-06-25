@@ -167,8 +167,10 @@ type adtDef struct {
 }
 
 type variantDef struct {
-	name   string
-	fields []types.Type // positional field types, referencing the adt's params
+	name       string
+	fields     []types.Type // field types (positional order), referencing the adt's params
+	fieldNames []string     // labels for a record-form variant; aligned with fields
+	isRecord   bool         // declared in record form `C { f: T, … }`
 }
 
 func (a *adtDef) variant(name string) (*variantDef, bool) {
@@ -393,9 +395,10 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 	case *ast.SumBody:
 		def := &adtDef{name: td.Name, params: params, paramBounds: paramBounds}
 		for _, v := range body.Variants {
-			vd := &variantDef{name: v.Name}
+			vd := &variantDef{name: v.Name, isRecord: v.IsRecord}
 			for _, f := range v.Fields {
 				vd.fields = append(vd.fields, c.resolveType(f.Type))
+				vd.fieldNames = append(vd.fieldNames, f.Name)
 			}
 			if _, dup := def.variant(v.Name); dup {
 				c.bag.Errorf(posOf(v), "duplicate variant %q in type %s", v.Name, td.Name)

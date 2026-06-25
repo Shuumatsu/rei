@@ -380,20 +380,31 @@ func (p *parser) parseTypeBody() ast.TypeBody {
 // newline, or `derive`. We treat a leading UIDENT as a sum only when a `|`
 // appears before the statement ends or a `(` immediately follows.
 func (p *parser) looksLikeSum() bool {
-	// A leading `Variant(...)` (a variant with a field list) is unambiguously a
-	// sum even with a single variant; a bare `Name`/`Name<...>` is an alias.
-	if p.toks[p.pos].Kind == token.UIDENT && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Kind == token.LPAREN {
-		return true
+	// A leading `Variant(...)` / `Variant { … }` (a variant with a payload) is
+	// unambiguously a sum even with a single variant; a bare `Name`/`Name<...>`
+	// is an alias.
+	if p.toks[p.pos].Kind == token.UIDENT && p.pos+1 < len(p.toks) {
+		if k := p.toks[p.pos+1].Kind; k == token.LPAREN || k == token.LBRACE {
+			return true
+		}
 	}
 	// Otherwise it is a sum only if a `|` separates variants before the end.
 	depth := 0
 	for i := p.pos; i < len(p.toks); i++ {
 		k := p.toks[i].Kind
 		switch k {
-		case token.LPAREN, token.LBRACK, token.LT:
+		case token.LPAREN, token.LBRACK, token.LT, token.LBRACE:
 			depth++
 		case token.RPAREN, token.RBRACK, token.GT, token.SHR:
 			depth--
+		case token.RBRACE:
+			// A `}` closing a record-variant payload we opened drops depth; a `}`
+			// at the top level ends the type body (so this is not a sum).
+			if depth > 0 {
+				depth--
+			} else {
+				return false
+			}
 		case token.PIPE:
 			if depth == 0 {
 				return true
@@ -410,7 +421,7 @@ func (p *parser) looksLikeSum() bool {
 				}
 				return j < len(p.toks) && p.toks[j].Kind == token.PIPE
 			}
-		case token.SEMI, token.EOF, token.DERIVE, token.RBRACE:
+		case token.SEMI, token.EOF, token.DERIVE:
 			if depth <= 0 {
 				return false
 			}
@@ -444,8 +455,14 @@ func (p *parser) parseVariant() *ast.Variant {
 	start := p.at().Pos
 	name := p.expect(token.UIDENT)
 	v := &ast.Variant{Name: name.Lit}
-	if p.is(token.LPAREN) {
-		v.Fields = p.parseFieldList()
+	switch {
+	case p.is(token.LPAREN):
+		// Positional payload `C(T, …)`.
+		v.Fields = p.parseVariantTypes()
+	case p.is(token.LBRACE):
+		// Record payload `C { f: T, … }` (reuses the record field loop).
+		v.Fields = p.parseRecordBody(p.at().Pos).Fields
+		v.IsRecord = true
 	}
 	v.NewSpanInto(start, p.prevEnd())
 	return v
@@ -473,18 +490,17 @@ func (p *parser) parseRecordBody(start token.Pos) *ast.RecordBody {
 	return body
 }
 
-// parseFieldList parses `( name: T, … )` for variant payloads.
-func (p *parser) parseFieldList() []*ast.Field {
+// parseVariantTypes parses a positional variant payload `( T, … )`: a
+// comma-separated list of types with no field labels.
+func (p *parser) parseVariantTypes() []*ast.Field {
 	p.expect(token.LPAREN)
 	p.pushSuppress(true)
 	defer p.popSuppress()
 	var fields []*ast.Field
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
 		fs := p.at().Pos
-		name := p.expect(token.IDENT)
-		p.expect(token.COLON)
 		ty := p.parseType()
-		f := &ast.Field{Name: name.Lit, Type: ty}
+		f := &ast.Field{Type: ty}
 		f.NewSpanInto(fs, p.prevEnd())
 		fields = append(fields, f)
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -943,6 +959,8 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 		return p.parseConPattern(start)
 	case token.LPAREN:
 		return p.parseTuplePattern(start)
+	case token.LBRACE:
+		return p.parseRecordPattern(start)
 	case token.LBRACK:
 		return p.parseListPattern(start)
 	default:
@@ -975,9 +993,42 @@ func (p *parser) parseConPattern(start token.Pos) ast.Pattern {
 		}
 		p.popSuppress()
 		p.expect(token.RPAREN)
+	} else if p.is(token.LBRACE) {
+		// Record-form constructor pattern `.C { f, f: p, … }`.
+		cp.Fields = p.parseFieldPats()
 	}
 	cp.NewSpanInto(start, p.prevEnd())
 	return cp
+}
+
+// parseFieldPats parses `{ name, name: pat, … }` for record and record-variant
+// patterns. A bare `name` (no `:`) is field-punning, binding `name`.
+func (p *parser) parseFieldPats() []*ast.FieldPat {
+	var fields []*ast.FieldPat
+	p.expect(token.LBRACE)
+	p.pushSuppress(true)
+	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+		fs := p.at().Pos
+		name := p.expect(token.IDENT)
+		fp := &ast.FieldPat{Name: name.Lit}
+		if _, ok := p.accept(token.COLON); ok {
+			fp.Pat = p.parsePattern()
+		}
+		fp.NewSpanInto(fs, p.prevEnd())
+		fields = append(fields, fp)
+		if _, ok := p.accept(token.COMMA); !ok {
+			break
+		}
+	}
+	p.popSuppress()
+	p.expect(token.RBRACE)
+	return fields
+}
+
+func (p *parser) parseRecordPattern(start token.Pos) ast.Pattern {
+	rp := &ast.RecordPat{Fields: p.parseFieldPats()}
+	rp.NewSpanInto(start, p.prevEnd())
+	return rp
 }
 
 func (p *parser) parseConPath(start token.Pos) ast.ConPath {

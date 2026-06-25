@@ -71,14 +71,14 @@ import "rei.dev/std/result"
 func ToGo[T any](r result.Result[T, error]) (T, error) {
 	if e, ok := r.(result.ResultErr[T, error]); ok {
 		var zero T
-		return zero, e.Error
+		return zero, e.F0
 	}
-	return r.(result.ResultOk[T, error]).Value, nil
+	return r.(result.ResultOk[T, error]).F0, nil
 }
 
 // Ok and Err construct a rei Result from Go, to pass into a rei function.
-func Ok[T any](v T) result.Result[T, error]     { return result.ResultOk[T, error]{Value: v} }
-func Err[T any](e error) result.Result[T, error] { return result.ResultErr[T, error]{Error: e} }
+func Ok[T any](v T) result.Result[T, error]     { return result.ResultOk[T, error]{F0: v} }
+func Err[T any](e error) result.Result[T, error] { return result.ResultErr[T, error]{F0: e} }
 `
 
 // usesStd reports whether any generated Go imports the shared std module (i.e.

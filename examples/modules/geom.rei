@@ -4,12 +4,12 @@
 // order), so the cross-module calls into it resolve and type-check.
 import "mathx"
 
-pub type Shape = Circle(radius: Int) | Rect(width: Int, height: Int)
+pub type Shape = Circle(Int) | Rect { width: Int, height: Int }
 
 pub fn area(s: Shape) -> Int {
   match s {
-    .Circle(r)  -> 3 * mathx.square(r)
-    .Rect(w, h) -> w * h
+    .Circle(r)              -> 3 * mathx.square(r)
+    .Rect { width, height } -> width * height
   }
 }
 

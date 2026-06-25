@@ -33,10 +33,17 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 		e.usedResult = true
 	}
 	e.noteForeign(ref.ADT) // cross-module constructor: pull in the owning package
-	return &goast.CompositeLit{
-		Type: instantiate(variantType(ref.ADT, ref.Variant), e.typeArgsOf(x)),
-		Elts: e.exprs(x.Args),
+	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), e.typeArgsOf(x))}
+	if x.Fields != nil {
+		// Record-form `C { f: e, … }`: a keyed composite literal (a record variant
+		// has named Go fields).
+		for _, fi := range x.Fields {
+			lit.Elts = append(lit.Elts, &goast.KeyValueExpr{Key: ident(exported(fi.Name)), Value: e.fieldValue(fi)})
+		}
+		return lit
 	}
+	lit.Elts = e.exprs(x.Args) // positional, in field order
+	return lit
 }
 
 // variantType builds the Go type for an ADT variant struct, handling a possibly
@@ -70,6 +77,9 @@ func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
 	scrutT := types.Force(e.info.Types[x.Scrutinee])
 	if con, ok := scrutT.(*types.Con); ok && e.isADT(con) {
 		return e.typeSwitchStmts(x, con, rt)
+	}
+	if con, ok := scrutT.(*types.Con); ok && e.info.Records[con.Name] {
+		return e.recordMatchStmts(x, rt)
 	}
 	if _, ok := scrutT.(*types.Tuple); ok {
 		return e.tupleMatchStmts(x, rt)
@@ -235,18 +245,26 @@ func (e *emitter) unreachableDefault() *goast.CaseClause {
 }
 
 // bindConFields binds a constructor pattern's simple sub-patterns to the matched
-// struct's fields (one level; nested destructuring is a later refinement).
+// struct's fields (one level; nested destructuring is a later refinement). It
+// handles both positional `.C(p…)` and record-form `.C { f, f: p }` patterns.
 func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []goast.Stmt {
 	v := e.variants[ref.ADT+"."+ref.Variant]
 	if v == nil {
 		return nil
+	}
+	if p.Fields != nil { // record-form: bind by field label
+		var stmts []goast.Stmt
+		for _, fp := range p.Fields {
+			stmts = append(stmts, e.bindFieldPat(fp, sel(ident(tmp), exported(fp.Name)))...)
+		}
+		return stmts
 	}
 	var stmts []goast.Stmt
 	for i, sub := range p.Args {
 		if i >= len(v.Fields) {
 			break
 		}
-		field := exported(v.Fields[i].Name)
+		field := variantFieldName(v.Fields[i], i)
 		switch sp := sub.(type) {
 		case *ast.BindPat:
 			stmts = append(stmts, define(ident(e.declare(sp.Name)), sel(ident(tmp), field)))
@@ -257,6 +275,56 @@ func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []g
 		}
 	}
 	return stmts
+}
+
+// bindFieldPat binds one record/record-variant field sub-pattern `fp` to the
+// already-selected Go field access `path`. Punning `{ f }` binds f; `{ f: p }`
+// binds p (one level).
+func (e *emitter) bindFieldPat(fp *ast.FieldPat, path goast.Expr) []goast.Stmt {
+	if fp.Pat == nil { // punning `{ f }` binds f to the field
+		return []goast.Stmt{define(ident(e.declare(fp.Name)), path)}
+	}
+	switch sp := fp.Pat.(type) {
+	case *ast.BindPat:
+		return []goast.Stmt{define(ident(e.declare(sp.Name)), path)}
+	case *ast.WildcardPat:
+		return nil
+	default:
+		return []goast.Stmt{rawStmt("// match: nested record pattern not yet supported (codegen)")}
+	}
+}
+
+// recordMatchStmts lowers a match on a record scrutinee. A record has a single
+// shape, so a record-destructuring `{ … }` or binder pattern is irrefutable and
+// the first arm always matches (literal/nested record sub-patterns are not yet
+// supported, mirroring constructor patterns).
+func (e *emitter) recordMatchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
+	tmp := e.freshTmp()
+	out := []goast.Stmt{define(ident(tmp), e.expr(x.Scrutinee))}
+	if len(x.Arms) == 0 {
+		return out
+	}
+	arm := x.Arms[0]
+	pat := flattenOr(arm.Pat)[0]
+	out = append(out, e.recordPatBinds(pat, ident(tmp))...)
+	return append(out, e.armBody(arm, rt)...)
+}
+
+// recordPatBinds binds a record scrutinee's fields for a `{ … }` destructuring or
+// a whole-value binder pattern.
+func (e *emitter) recordPatBinds(p ast.Pattern, path goast.Expr) []goast.Stmt {
+	switch p := p.(type) {
+	case *ast.RecordPat:
+		var out []goast.Stmt
+		for _, fp := range p.Fields {
+			out = append(out, e.bindFieldPat(fp, sel(path, exported(fp.Name)))...)
+		}
+		return out
+	case *ast.BindPat:
+		return []goast.Stmt{define(ident(e.declare(p.Name)), path)}
+	default: // wildcard binds nothing
+		return nil
+	}
 }
 
 func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
@@ -424,6 +492,15 @@ func typeSwitchBinds(x *ast.MatchExpr) bool {
 			case *ast.ConPat:
 				for _, sub := range p.Args {
 					if _, ok := sub.(*ast.BindPat); ok {
+						return true
+					}
+				}
+				for _, fp := range p.Fields {
+					// Record-form: punning `{ f }` binds f; `{ f: x }` binds x.
+					if fp.Pat == nil {
+						return true
+					}
+					if _, ok := fp.Pat.(*ast.BindPat); ok {
 						return true
 					}
 				}

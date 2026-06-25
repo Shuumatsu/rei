@@ -1,0 +1,26 @@
+# `rei fmt` round-trips a 1-tuple `(x,)`: the trailing comma is required so the
+# form does not re-parse as a parenthesized expression. Output is idempotent and
+# still compiles/runs.
+exec rei fmt t.rei
+stdout '\(7,\)'
+stdout '\(x,\)'
+cp stdout formatted.rei
+
+# idempotent
+exec rei fmt formatted.rei
+cmp stdout formatted.rei
+
+# still runs: first(t)=7 plus t.0=7
+exec rei run formatted.rei
+stdout '^14$'
+
+-- t.rei --
+fn first(t: (Int,)) -> Int {
+  let (x,) = t
+  x
+}
+
+fn main() -> Unit {
+  let t = (7,)
+  print_int(first(t) + t.0)
+}

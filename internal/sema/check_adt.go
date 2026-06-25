@@ -96,20 +96,78 @@ func (c *checker) applyConstructor(e *ast.Constructor, adt *adtDef, vd *variantD
 			}
 		}
 	}
-	if len(e.Args) != len(vd.fields) {
-		c.bag.Errorf(posOf(e), "constructor %s.%s expects %d argument(s), found %d", adt.name, vd.name, len(vd.fields), len(e.Args))
-	}
-	for i, arg := range e.Args {
-		if i < len(vd.fields) {
-			c.checkExpr(arg, types.Substitute(vd.fields[i], sub))
-		} else {
-			c.synthExpr(arg)
+	if vd.isRecord {
+		c.checkConstructorRecordFields(e, adt, vd, sub)
+	} else {
+		if e.Fields != nil {
+			c.bag.Errorf(posOf(e), "constructor %s.%s has positional fields; construct it as %s(...)", adt.name, vd.name, vd.name)
+		}
+		if len(e.Args) != len(vd.fields) {
+			c.bag.Errorf(posOf(e), "constructor %s.%s expects %d argument(s), found %d", adt.name, vd.name, len(vd.fields), len(e.Args))
+		}
+		for i, arg := range e.Args {
+			if i < len(vd.fields) {
+				c.checkExpr(arg, types.Substitute(vd.fields[i], sub))
+			} else {
+				c.synthExpr(arg)
+			}
 		}
 	}
 	c.info.Cons[e] = &ConRef{ADT: adt.name, Variant: vd.name}
 	t := &types.Con{Name: adt.name, Args: args}
 	c.record(e, t)
 	return t
+}
+
+// checkConstructorRecordFields checks a record-form constructor `C { f: e, … }`:
+// every declared field must appear exactly once, its value (or a punned local of
+// the same name) matching the field type.
+func (c *checker) checkConstructorRecordFields(e *ast.Constructor, adt *adtDef, vd *variantDef, sub map[*types.Var]types.Type) {
+	if e.Fields == nil {
+		c.bag.Errorf(posOf(e), "constructor %s.%s is a record variant; construct it as %s { … }", adt.name, vd.name, vd.name)
+		for _, a := range e.Args {
+			c.synthExpr(a)
+		}
+		return
+	}
+	idx := map[string]int{}
+	for i, n := range vd.fieldNames {
+		idx[n] = i
+	}
+	seen := map[string]bool{}
+	for _, fi := range e.Fields {
+		i, ok := idx[fi.Name]
+		if !ok {
+			start, _ := fi.Span()
+			c.bag.Errorf(start, "constructor %s.%s has no field %q", adt.name, vd.name, fi.Name)
+			if fi.Value != nil {
+				c.synthExpr(fi.Value)
+			}
+			continue
+		}
+		if seen[fi.Name] {
+			start, _ := fi.Span()
+			c.bag.Errorf(start, "duplicate field %q", fi.Name)
+		}
+		seen[fi.Name] = true
+		want := types.Substitute(vd.fields[i], sub)
+		if fi.Value != nil {
+			c.checkExpr(fi.Value, want)
+		} else if b, found := c.lookup(fi.Name); found {
+			if err := types.Unify(want, b.typ); err != nil {
+				start, _ := fi.Span()
+				c.bag.Errorf(start, "%s", err)
+			}
+		} else {
+			start, _ := fi.Span()
+			c.bag.Errorf(start, "undefined name %q in field shorthand", fi.Name)
+		}
+	}
+	for _, n := range vd.fieldNames {
+		if !seen[n] {
+			c.bag.Errorf(posOf(e), "missing field %q in %s.%s", n, adt.name, vd.name)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +254,8 @@ func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
 		c.checkTuplePattern(p, t)
 	case *ast.ConPat:
 		c.checkConPattern(p, t)
+	case *ast.RecordPat:
+		c.checkRecordPattern(p, t)
 	case *ast.ListPat:
 		c.checkListPattern(p, t)
 	default:
@@ -237,15 +297,82 @@ func (c *checker) checkConPattern(p *ast.ConPat, t types.Type) {
 		return
 	}
 	sub := paramSubVars(adt.params, con.Args)
-	if len(p.Args) != len(vd.fields) {
-		c.bag.Errorf(posOf(p), "constructor pattern %s expects %d field(s), found %d", vd.name, len(vd.fields), len(p.Args))
-	}
-	for i, sub2 := range p.Args {
-		if i < len(vd.fields) {
-			c.checkPattern(sub2, types.Substitute(vd.fields[i], sub))
+	if vd.isRecord {
+		c.checkConPatternRecordFields(p, adt, vd, sub)
+	} else {
+		if p.Fields != nil {
+			c.bag.Errorf(posOf(p), "constructor %s.%s has positional fields; match it as .%s(...)", adt.name, vd.name, vd.name)
+		}
+		if len(p.Args) != len(vd.fields) {
+			c.bag.Errorf(posOf(p), "constructor pattern %s expects %d field(s), found %d", vd.name, len(vd.fields), len(p.Args))
+		}
+		for i, sub2 := range p.Args {
+			if i < len(vd.fields) {
+				c.checkPattern(sub2, types.Substitute(vd.fields[i], sub))
+			}
 		}
 	}
 	c.info.Cons[p] = &ConRef{ADT: adt.name, Variant: vd.name}
+}
+
+// checkConPatternRecordFields checks a record-form constructor pattern
+// `.C { f, f: p, … }`; a bare `{ f }` binds the field's value to `f`.
+func (c *checker) checkConPatternRecordFields(p *ast.ConPat, adt *adtDef, vd *variantDef, sub map[*types.Var]types.Type) {
+	if p.Fields == nil {
+		c.bag.Errorf(posOf(p), "constructor %s.%s is a record variant; match it as .%s { … }", adt.name, vd.name, vd.name)
+		for _, a := range p.Args {
+			c.checkPattern(a, c.fresh())
+		}
+		return
+	}
+	c.bindFieldPats(p.Fields, vd.fieldNames, vd.fields, sub, adt.name+"."+vd.name)
+}
+
+// bindFieldPats checks record-style field sub-patterns (shared by record-variant
+// and plain-record patterns): each name must be a declared field; `{ f }` punning
+// binds `f` to the field value, `{ f: p }` matches p against the field type.
+func (c *checker) bindFieldPats(fps []*ast.FieldPat, names []string, fieldTypes []types.Type, sub map[*types.Var]types.Type, owner string) {
+	idx := map[string]int{}
+	for i, n := range names {
+		idx[n] = i
+	}
+	for _, fp := range fps {
+		i, ok := idx[fp.Name]
+		if !ok {
+			start, _ := fp.Span()
+			c.bag.Errorf(start, "%s has no field %q", owner, fp.Name)
+			if fp.Pat != nil {
+				c.checkPattern(fp.Pat, c.fresh())
+			}
+			continue
+		}
+		ft := types.Substitute(fieldTypes[i], sub)
+		if fp.Pat != nil {
+			c.checkPattern(fp.Pat, ft)
+		} else {
+			c.bind(fp.Name, ft, false)
+		}
+	}
+}
+
+// checkRecordPattern checks a plain record-destructuring pattern `{ f, f: p, … }`.
+func (c *checker) checkRecordPattern(p *ast.RecordPat, t types.Type) {
+	con, ok := types.Force(t).(*types.Con)
+	if !ok {
+		c.bag.Errorf(posOf(p), "record pattern used against non-record type %s", t)
+		return
+	}
+	def, ok := c.records[con.Name]
+	if !ok {
+		c.bag.Errorf(posOf(p), "type %s is not a record", con.Name)
+		return
+	}
+	names := make([]string, len(def.fields))
+	ftypes := make([]types.Type, len(def.fields))
+	for i, f := range def.fields {
+		names[i], ftypes[i] = f.name, f.typ
+	}
+	c.bindFieldPats(p.Fields, names, ftypes, paramSub(def, con.Args), def.name)
 }
 
 func (c *checker) checkListPattern(p *ast.ListPat, t types.Type) {

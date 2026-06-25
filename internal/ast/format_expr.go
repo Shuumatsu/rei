@@ -78,6 +78,10 @@ func fmtExprPrec(e Expr) (string, int) {
 	case *Downcast:
 		return "as<" + fmtType(e.Type) + ">(" + fmtExpr(e.X, 0) + ")", precAtom
 	case *TupleLit:
+		if len(e.Elems) == 1 {
+			// A 1-tuple needs the trailing comma so it does not re-parse as grouping.
+			return "(" + fmtExpr(e.Elems[0], 0) + ",)", precAtom
+		}
 		return "(" + joinExprs(e.Elems) + ")", precAtom
 	case *ListLit:
 		s := "[" + joinExprs(e.Elems)
@@ -113,7 +117,9 @@ func fmtExprPrec(e Expr) (string, int) {
 		return fmtClosure(e), precAtom
 	case *Constructor:
 		s := conPathSrc(e.Con)
-		if e.HasParens {
+		if e.Fields != nil {
+			s += " { " + fmtFieldInits(e.Fields) + " }"
+		} else if e.HasParens {
 			s += "(" + joinExprs(e.Args) + ")"
 		}
 		return s, precPostfix
@@ -223,6 +229,20 @@ func fmtFieldInits(fs []*FieldInit) string {
 	return strings.Join(parts, ", ")
 }
 
+// fmtFieldPats renders record/record-variant pattern fields: `name` (punning) or
+// `name: pat`.
+func fmtFieldPats(fps []*FieldPat) string {
+	parts := make([]string, len(fps))
+	for i, fp := range fps {
+		if fp.Pat == nil {
+			parts[i] = fp.Name
+		} else {
+			parts[i] = fp.Name + ": " + fmtPattern(fp.Pat)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
 func conPathSrc(c ConPath) string {
 	switch {
 	case c.Leading:
@@ -255,7 +275,9 @@ func fmtPattern(p Pattern) string {
 		return p.Name
 	case *ConPat:
 		s := conPathSrc(p.Con)
-		if len(p.Args) > 0 {
+		if p.Fields != nil {
+			s += " { " + fmtFieldPats(p.Fields) + " }"
+		} else if len(p.Args) > 0 {
 			parts := make([]string, len(p.Args))
 			for i, a := range p.Args {
 				parts[i] = fmtPattern(a)
@@ -263,10 +285,16 @@ func fmtPattern(p Pattern) string {
 			s += "(" + strings.Join(parts, ", ") + ")"
 		}
 		return s
+	case *RecordPat:
+		return "{ " + fmtFieldPats(p.Fields) + " }"
 	case *TuplePat:
 		parts := make([]string, len(p.Elems))
 		for i, e := range p.Elems {
 			parts[i] = fmtPattern(e)
+		}
+		if len(parts) == 1 {
+			// A 1-tuple pattern needs the trailing comma so it does not re-parse as grouping.
+			return "(" + parts[0] + ",)"
 		}
 		return "(" + strings.Join(parts, ", ") + ")"
 	case *ListPat:

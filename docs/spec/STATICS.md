@@ -54,11 +54,11 @@ e ::= ℓ                          literal (Int/Float/String/Bool/Byte/Unit)
     | e(e,…)                     application
     | |x,…| e                    closure
     | { s; … ; e }               block (statements then a result expression)
-    | (e,…,e)                    tuple   (n≥2)
+    | (e,…)                      tuple   (n≥1; a 1-tuple is `(e,)`)
     | [e,…]  | [e,…, ..e]        list literal (optional spread tail)
     | D { f: e, … }              record literal
     | { ..e, f: e, … }           record update
-    | D.C(e,…) | .C(e,…)         constructor (qualified | contextual)
+    | D.C(e,…) | .C(e,…) | D.C { f: e, … }   constructor (positional | contextual | record-form)
     | e.f                        field / module member
     | e.m(e,…)                   method call
     | &e | &mut e | *e           reference / dereference
@@ -245,9 +245,13 @@ A block synthesizes from its result expression after threading its statements (�
 ```
 
 Record literal and record update check field-wise against `D`'s declared field types
-(congruence; omitted). **Ambiguity is a static error, not a default:** if a checking-only
-form appears where no expected type is available (for example a bare `.C`, or `None` with
-no expected type), the program is **ill-typed** — there is no rule that types it.
+(congruence; omitted). A **record-form** constructor `D.C { f: e, … }` checks the same way
+against the variant's labelled fields — every declared field present exactly once — while a
+**positional** variant uses `D.C(ē)`, checked by arity (S-Con). Using the wrong form (a
+`{…}` payload on a positional variant, or `(…)` on a record variant) is a static error.
+**Ambiguity is a static error, not a default:** if a checking-only form appears where no
+expected type is available (for example a bare `.C`, or `None` with no expected type), the
+program is **ill-typed** — there is no rule that types it.
 
 ---
 
@@ -287,7 +291,9 @@ D.C : fn(τ̄)->D<σ̄>    (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)          (Σ;Ξ 
 Σ;Ξ ⊢ x@p ⇐ τ ⊣ Γ_p ⊕ {x:(τ,imm)}                  Σ;Ξ ⊢ p₁|p₂ ⇐ τ ⊣ Γ      (same Γ both)
 ```
 
-A contextual `.C(p̄)` resolves `D` from the scrutinee type `τ`. `P-Or` requires
+A contextual `.C(p̄)` resolves `D` from the scrutinee type `τ`. A **record-form** constructor
+pattern `D.C { f̄ }` and a plain **record pattern** `{ f̄ }` match field-wise by label (the
+record analogue of P-Con); field-punning `{ f }` binds `f` to that field. `P-Or` requires
 **identical** binding sets and types on both sides. `_` binds nothing and may repeat; the
 `x` binders within one pattern must be distinct.
 

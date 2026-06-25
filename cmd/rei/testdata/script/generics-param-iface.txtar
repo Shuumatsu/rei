@@ -24,7 +24,7 @@ interface Container<t> {
   fn get(&self) -> t
 }
 
-type Box<a> = Hold(value: a) | Empty(default: a)
+type Box<a> = Hold(a) | Empty(a)
 
 impl Box {
   fn get(&self) -> a {
@@ -35,7 +35,7 @@ impl Box {
   }
 }
 
-type IntBox = MkIntBox(v: Int)
+type IntBox = MkIntBox(Int)
 
 impl IntBox {
   fn get(&self) -> Int {
@@ -61,7 +61,7 @@ interface Container<t> {
   fn get(&self) -> t
 }
 
-type Box<a> = Hold(value: a)
+type Box<a> = Hold(a)
 
 impl Box {
   fn get(&self) -> a {

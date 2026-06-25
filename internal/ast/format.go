@@ -194,10 +194,7 @@ func fmtTypeDecl(d *TypeDecl) string {
 	case *SumBody:
 		parts := make([]string, len(body.Variants))
 		for i, v := range body.Variants {
-			parts[i] = v.Name
-			if len(v.Fields) > 0 {
-				parts[i] += "(" + fmtFields(v.Fields) + ")"
-			}
+			parts[i] = fmtVariant(v)
 		}
 		b.WriteString(strings.Join(parts, " | "))
 	case *RecordBody:
@@ -217,6 +214,22 @@ func fmtFields(fs []*Field) string {
 		parts[i] = f.Name + ": " + fmtType(f.Type)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// fmtVariant renders an ADT variant: nullary `C`, positional `C(T, …)` (types
+// only), or record `C { f: T, … }`.
+func fmtVariant(v *Variant) string {
+	if len(v.Fields) == 0 {
+		return v.Name
+	}
+	if v.IsRecord {
+		return v.Name + " { " + fmtFields(v.Fields) + " }"
+	}
+	parts := make([]string, len(v.Fields))
+	for i, f := range v.Fields {
+		parts[i] = fmtType(f.Type)
+	}
+	return v.Name + "(" + strings.Join(parts, ", ") + ")"
 }
 
 func fmtTypeParams(ps []string) string {
@@ -277,6 +290,10 @@ func fmtType(t Type) string {
 		es := make([]string, len(t.Elems))
 		for i, e := range t.Elems {
 			es[i] = fmtType(e)
+		}
+		if len(es) == 1 {
+			// A 1-tuple type needs the trailing comma so it does not re-parse as grouping.
+			return "(" + es[0] + ",)"
 		}
 		return "(" + strings.Join(es, ", ") + ")"
 	default:

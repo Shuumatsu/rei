@@ -88,7 +88,7 @@ import "a"
 
 pub fn fb(n: Int) -> Int { a.fa(n) }
 -- types/shapes.rei --
-pub type Shape = Circle(radius: Int) | Rect(width: Int, height: Int)
+pub type Shape = Circle(Int) | Rect(Int, Int)
 
 pub fn area(s: Shape) -> Int {
   match s {

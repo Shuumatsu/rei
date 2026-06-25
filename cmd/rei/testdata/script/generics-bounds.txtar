@@ -12,7 +12,7 @@ stdout '^9$'
 ! stderr .
 
 -- bounds.rei --
-type Pair<t> where t: Ord = MkPair(a: t, b: t)
+type Pair<t> where t: Ord = MkPair(t, t)
 
 impl Pair {
   fn larger(&self) -> t {

@@ -24,13 +24,13 @@ func chain(n int) Option[int] {
 	if _, __is := __m1.(OptionNone[int]); __is {
 		return OptionNone[int]{}
 	}
-	a := __m1.(OptionSome[int]).Value
+	a := __m1.(OptionSome[int]).F0
 	_ = a
 	__m2 := half(a)
 	if _, __is := __m2.(OptionNone[int]); __is {
 		return OptionNone[int]{}
 	}
-	b := __m2.(OptionSome[int]).Value
+	b := __m2.(OptionSome[int]).F0
 	_ = b
 	return OptionSome[int]{b + 1}
 }
@@ -51,7 +51,7 @@ func main() {
 	r := func() int {
 		switch __m3 := chain(8).(type) {
 		case OptionSome[int]:
-			v := __m3.Value
+			v := __m3.F0
 			return v
 		case OptionNone[int]:
 			return -1

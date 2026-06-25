@@ -86,10 +86,12 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 		usedModuleF:    map[string]bool{},
 	}
 	// Built-in ADT variants, so constructor/match codegen resolves Option/Result.
-	e.variants["Option.Some"] = &ast.Variant{Name: "Some", Fields: []*ast.Field{{Name: "value"}}}
+	// Positional single-payload variants: their Go struct field is F0 (see
+	// variantFieldName), matching the migrated stdlib Option/Result declarations.
+	e.variants["Option.Some"] = &ast.Variant{Name: "Some", Fields: []*ast.Field{{}}}
 	e.variants["Option.None"] = &ast.Variant{Name: "None"}
-	e.variants["Result.Ok"] = &ast.Variant{Name: "Ok", Fields: []*ast.Field{{Name: "value"}}}
-	e.variants["Result.Err"] = &ast.Variant{Name: "Err", Fields: []*ast.Field{{Name: "error"}}}
+	e.variants["Result.Ok"] = &ast.Variant{Name: "Ok", Fields: []*ast.Field{{}}}
+	e.variants["Result.Err"] = &ast.Variant{Name: "Err", Fields: []*ast.Field{{}}}
 	for _, d := range m.Decls {
 		switch d := d.(type) {
 		case *ast.FnDecl:
@@ -551,8 +553,8 @@ func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
 	for _, v := range sum.Variants {
 		structName := td.Name + v.Name
 		fields := &goast.FieldList{}
-		for _, f := range v.Fields {
-			fields.List = append(fields.List, field(exported(f.Name), e.goTypeAST(f.Type)))
+		for i, f := range v.Fields {
+			fields.List = append(fields.List, field(variantFieldName(f, i), e.goTypeAST(f.Type)))
 		}
 		decls = append(decls, &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
 			Name:       ident(structName),
@@ -1121,6 +1123,17 @@ func exported(name string) string {
 	r := []rune(name)
 	r[0] = unicode.ToUpper(r[0])
 	return string(r)
+}
+
+// variantFieldName is the Go struct field name for the i-th field of an ADT
+// variant. A positional field (written `C(T, …)`, so no source label) uses the
+// tuple-style `F0, F1, …` convention on its own dedicated struct; a record-form
+// field (`C { f: T, … }`) uses its exported label.
+func variantFieldName(f *ast.Field, i int) string {
+	if f.Name == "" {
+		return fmt.Sprintf("F%d", i)
+	}
+	return exported(f.Name)
 }
 
 // goType translates a rei type to Go (DYNAMICS.md §2), tracking which runtime

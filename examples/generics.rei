@@ -7,7 +7,7 @@
 // Run it:  rei run examples/generics.rei
 
 // A generic ADT. Its parameter `a` is in scope in its `impl` block.
-type Box<a> = MkBox(value: a)
+type Box<a> = MkBox(a)
 
 // Methods on a generic type: the receiver carries the owner's parameters, and a
 // method may use only those parameters (`a` here). A method that needed its own
@@ -31,7 +31,7 @@ fn box_map(b: Box<a>, f: fn(a) -> b) -> Box<b> {
 // A generic type may declare bounds on its parameters; its methods inherit them.
 // `Pair`'s `t: Ord` is in scope inside `larger`, so the method can use `>` without
 // restating the bound (a method never adds bounds of its own).
-type Pair<t> where t: Ord = MkPair(a: t, b: t)
+type Pair<t> where t: Ord = MkPair(t, t)
 
 impl Pair<t> {
   fn larger(&self) -> t {

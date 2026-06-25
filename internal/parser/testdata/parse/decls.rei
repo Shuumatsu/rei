@@ -5,7 +5,7 @@ pub type Color = Red | Green | Blue derive(Eq, Ord, Show)
 
 type Point = { x: Int, y: Int }
 
-type Tree<a> where a: Ord = Leaf | Node(left: Tree<a>, value: a, right: Tree<a>)
+type Tree<a> where a: Ord = Leaf | Node { left: Tree<a>, value: a, right: Tree<a> }
 
 interface Show {
   fn show(&self) -> String

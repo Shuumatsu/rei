@@ -22,14 +22,14 @@ stderr 'type variable t has no method "area"'
 -- iface.rei --
 interface Area { fn area(&self) -> Int }
 
-type Sq = MkSq(s: Int)
+type Sq = MkSq(Int)
 impl Sq { fn area(&self) -> Int { match self { .MkSq(s) -> s * s } } }
 
 fn total(a: t, b: t) -> Int where t: Area {
   a.area() + b.area()
 }
 
-type Holder<t> where t: Area = Hold(item: t)
+type Holder<t> where t: Area = Hold(t)
 
 impl Holder {
   fn total(&self) -> Int {

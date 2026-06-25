@@ -6,7 +6,7 @@ import (
 )
 
 const colorDecl = "type Color = Red | Green | Blue\n"
-const shapeDecl = "type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)\n"
+const shapeDecl = "type Shape = Circle(Float) | Rect(Float, Float)\n"
 
 func TestExhaustiveMatchOK(t *testing.T) {
 	src := colorDecl + "fn f(c: Color) -> Int { match c { .Red -> 1, .Green -> 2, .Blue -> 3 } }"

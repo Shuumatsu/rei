@@ -88,12 +88,12 @@ The generated Go is built as a `go/ast` and printed with `go/format`, so it is
 ```rei
 import "strconv"
 
-type Tree<a> = Leaf | Node(left: Tree<a>, value: a, right: Tree<a>)
+type Tree<a> = Leaf | Node { left: Tree<a>, value: a, right: Tree<a> }
 
 fn sum(t: Tree<Int>) -> Int {
   match t {
     .Leaf -> 0
-    .Node(l, v, r) -> sum(l) + v + sum(r)
+    .Node { left, value, right } -> sum(left) + value + sum(right)
   }
 }
 

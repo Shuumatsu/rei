@@ -224,7 +224,8 @@ TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
 DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
 
 SumBody    := "|"? Variant ("|" Variant)*       // constructor ADT; variants are namespaced under the type
-Variant    := UpperIdent ("(" FieldList ")")?   // referenced as Type.Variant / .Variant (never bare, except prelude)
+Variant    := UpperIdent (PosPayload | RecordBody)?   // nullary C, positional C(T,…), or record C { f: T,… }
+PosPayload := "(" Type ("," Type)* ","? ")"     // positional fields: types only, no labels
 RecordBody := "{" FieldList "}"
 FieldList  := Field ("," Field)* ","?
 Field      := lowerIdent ":" Type
@@ -278,7 +279,7 @@ embedded interfaces (instantiated at the given type arguments), and embedding mu
 Type       := RefType | FnType | TupleType | AppType | TypeVar | "(" Type ")"
 RefType    := "&" "mut"? Type                   // &T shared-read, &mut T read-write
 FnType     := "fn" "(" (Type ("," Type)*)? ")" "->" Type
-TupleType  := "(" Type ("," Type)+ ")"
+TupleType  := "(" Type "," ")" | "(" Type ("," Type)+ ","? ")"   // (T,) 1-tuple; (T1, T2, …) n-tuple
 AppType    := QualName ("<" Type ("," Type)* ">")?
 TypeVar    := lowerIdent
 QualName   := (lowerIdent ".")? UpperIdent      // List, Option, http.Client
@@ -312,7 +313,7 @@ Atom       := Literal | Path | Grouped | TupleLit | Block | ListLit | RecordLit 
 Literal    := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | UnitLit
 Path       := (lowerIdent ".")* lowerIdent          // x, pkg.func; value.field-or-method via postfix
 Grouped    := "(" Expr (":" Type)? ")"              // grouping, or type ascription
-TupleLit   := "(" Expr "," Expr ("," Expr)* ")"     // (a, b), (a, b, c, …); 2+ elements
+TupleLit   := "(" Expr "," ")" | "(" Expr ("," Expr)+ ","? ")"   // (a,) 1-tuple; (a, b), (a, b, c, …)
 ListLit    := "[" (Expr ("," Expr)*)? ("," ".." Expr)? "]"   // optional spread tail [x, ..rest]
 
 Closure    := ClParams ("->" Type Block | Expr)
@@ -328,7 +329,8 @@ IfExpr     := "if" Expr Block ("else" (IfExpr | Block))?
 UnsafeExpr := "unsafe" Block
 Downcast   := "as" "<" Type ">" "(" Expr ")"        // checked downcast of a Dynamic → Option<T>
 
-Constructor:= ConPath ("(" ArgList? ")")?           // Shape.Circle(radius: 1.0), .Circle(1.0)
+Constructor:= ConPath (("(" ArgList? ")") | RecordArgs)?   // positional Shape.Rect(3, 4) / .Circle(1.0), or record-form .Rect { width: 3, height: 4 }
+RecordArgs := "{" (FieldInit ("," FieldInit)*)? ","? "}"   // record-form payload (a record variant)
 ConPath    := TypeName "." UpperIdent               // qualified:  Shape.Circle
             | "." UpperIdent                        // contextual: .Circle   (type known from context)
             | UpperIdent                            // bare: prelude constructors only (Ok Err Some None)
@@ -347,7 +349,7 @@ never does, so it is always unambiguous.
 
 The `(` forms are disambiguated by the token following the first expression: `)` ⇒
 `UnitLit` `()`; `e )` ⇒ `Grouped`; `e :` ⇒ ascription; `e ,` ⇒ `TupleLit`. A 1-tuple
-does not exist — `(e)` is always grouping.
+is written `(e,)` with a trailing comma; `(e)` without it is always grouping.
 
 The postfix forms are applied by the precedence parser at level 2:
 
@@ -364,12 +366,15 @@ Method     := Expr "." lowerIdent "(" ArgList? ")"  // method call
 Pattern    := "_"                                   // wildcard
             | Literal                               // literal pattern
             | lowerIdent                            // binding (or "_" to ignore)
-            | ConPath ("(" PatFields? ")")?         // constructor pattern: Shape.Circle(r) / .Circle(r) / Some(x)
+            | ConPath (("(" PatFields? ")") | RecordPat)?   // constructor pattern: .Circle(r) (positional) or .Rect { width, height } (record)
+            | RecordPat                             // record destructuring: { x, y } / { x: p }
             | (lowerIdent "@")? Pattern             // as-pattern: whole @ Shape.Circle(r)
-            | "(" Pattern ("," Pattern)+ ")"        // tuple pattern
+            | "(" Pattern "," ")" | "(" Pattern ("," Pattern)+ ","? ")"   // tuple pattern; (p,) is the 1-tuple
             | "[" (Pattern ("," Pattern)*)? ("," ".." lowerIdent?)? "]"  // list, optional ..rest
             | Pattern "|" Pattern                   // or-pattern
 PatFields  := Pattern ("," Pattern)* ","?           // positional, by field order
+RecordPat  := "{" (FieldPat ("," FieldPat)*)? ","? "}"
+FieldPat   := lowerIdent (":" Pattern)?             // punning { f } binds f; { f: p } matches p against the field
 ```
 
 Or-patterns use the same `|`; it is unambiguous because patterns occur only in pattern
@@ -426,7 +431,7 @@ a < b                    // expression: < is comparison (never type args)
 p.x = 5                  // place assignment (p must be a mut place)
 (None : Option<Int>)     // ascription supplies the type argument (no turbofish)
 [head, ..tail]           // list literal with spread tail
-Shape.Circle(radius: 1)  // namespaced constructor (qualified)
+Shape.Circle(1)          // namespaced constructor (qualified)
 let c: Color = .Green    // leading-dot constructor (type from context)
 Ok(5)                    // bare ⇒ prelude constructor only
 match s { .Circle(r) -> r, .Rect(w, h) -> w * h }   // leading-dot constructor patterns

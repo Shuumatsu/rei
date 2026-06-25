@@ -22,15 +22,15 @@ func safe_div(a int, b int) Result[int, string] {
 func compute(a int, b int, c int) Result[int, string] {
 	__m1 := safe_div(a, b)
 	if __m2, __is := __m1.(ResultErr[int, string]); __is {
-		return ResultErr[int, string]{__m2.Error}
+		return ResultErr[int, string]{__m2.F0}
 	}
-	x := __m1.(ResultOk[int, string]).Value
+	x := __m1.(ResultOk[int, string]).F0
 	_ = x
 	__m3 := safe_div(x, c)
 	if __m4, __is := __m3.(ResultErr[int, string]); __is {
-		return ResultErr[int, string]{__m4.Error}
+		return ResultErr[int, string]{__m4.F0}
 	}
-	y := __m3.(ResultOk[int, string]).Value
+	y := __m3.(ResultOk[int, string]).F0
 	_ = y
 	return ResultOk[int, string]{y + 1}
 }
@@ -39,7 +39,7 @@ func main() {
 	r := func() int {
 		switch __m5 := compute(100, 5, 2).(type) {
 		case ResultOk[int, string]:
-			v := __m5.Value
+			v := __m5.F0
 			return v
 		case ResultErr[int, string]:
 			return -1
@@ -50,7 +50,7 @@ func main() {
 	bad := func() int {
 		switch __m6 := compute(100, 0, 2).(type) {
 		case ResultOk[int, string]:
-			v__1 := __m6.Value
+			v__1 := __m6.F0
 			return v__1
 		case ResultErr[int, string]:
 			return -99

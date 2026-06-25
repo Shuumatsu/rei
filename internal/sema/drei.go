@@ -25,8 +25,17 @@ func EmitDRei(iface *ModuleIface) string {
 		fmt.Fprintf(&b, "(adt %s (%s)", name, joinVarNames(a.params))
 		for _, v := range a.variants {
 			fmt.Fprintf(&b, " (variant %s", v.name)
-			for _, f := range v.fields {
-				b.WriteString(" " + encodeType(f))
+			if v.isRecord {
+				// Record-form payload: `(record (field type) …)`, preserving labels.
+				b.WriteString(" (record")
+				for i, f := range v.fields {
+					fmt.Fprintf(&b, " (%s %s)", v.fieldNames[i], encodeType(f))
+				}
+				b.WriteString(")")
+			} else {
+				for _, f := range v.fields {
+					b.WriteString(" " + encodeType(f))
+				}
 			}
 			b.WriteString(")")
 		}
@@ -75,10 +84,21 @@ func LoadDRei(text string) (*ModuleIface, error) {
 		case "adt":
 			a := &adtDef{name: atom(l.items[1]), params: decodeVars(l.items[2])}
 			for _, it := range l.items[3:] {
-				vl := it.(*sexprList) // (variant Name fieldtype...)
+				vl := it.(*sexprList) // (variant Name <payload>)
 				vd := &variantDef{name: atom(vl.items[1])}
-				for _, ft := range vl.items[2:] {
-					vd.fields = append(vd.fields, decodeType(ft))
+				rest := vl.items[2:]
+				if rec, ok := recordPayload(rest); ok {
+					// Record-form payload `(record (field type) …)`.
+					vd.isRecord = true
+					for _, it := range rec {
+						fl := it.(*sexprList) // (fieldname type)
+						vd.fieldNames = append(vd.fieldNames, atom(fl.items[0]))
+						vd.fields = append(vd.fields, decodeType(fl.items[1]))
+					}
+				} else {
+					for _, ft := range rest {
+						vd.fields = append(vd.fields, decodeType(ft))
+					}
 				}
 				a.variants = append(a.variants, vd)
 			}
@@ -103,6 +123,22 @@ func LoadDRei(text string) (*ModuleIface, error) {
 // ---------------------------------------------------------------------------
 // type encoding
 // ---------------------------------------------------------------------------
+
+// recordPayload reports whether a `(variant Name …)` payload is the record form
+// `(record (field type) …)`, returning the field forms when so.
+func recordPayload(rest []sexpr) ([]sexpr, bool) {
+	if len(rest) != 1 {
+		return nil, false
+	}
+	rl, ok := rest[0].(*sexprList)
+	if !ok || len(rl.items) == 0 {
+		return nil, false
+	}
+	if h, ok := rl.items[0].(*sexprAtom); !ok || h.text != "record" {
+		return nil, false
+	}
+	return rl.items[1:], true
+}
 
 func encodeType(t types.Type) string {
 	switch t := types.Force(t).(type) {

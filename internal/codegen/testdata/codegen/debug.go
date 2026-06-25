@@ -76,13 +76,13 @@ func reiShowStruct(rv reflect.Value) string {
 	name := rv.Type().Name()
 	switch {
 	case strings.HasPrefix(name, "OptionSome"):
-		return "Some(" + reiShow(rv.FieldByName("Value").Interface()) + ")"
+		return "Some(" + reiShow(rv.FieldByName("F0").Interface()) + ")"
 	case strings.HasPrefix(name, "OptionNone"):
 		return "None"
 	case strings.HasPrefix(name, "ResultOk"):
-		return "Ok(" + reiShow(rv.FieldByName("Value").Interface()) + ")"
+		return "Ok(" + reiShow(rv.FieldByName("F0").Interface()) + ")"
 	case strings.HasPrefix(name, "ResultErr"):
-		return "Err(" + reiShow(rv.FieldByName("Error").Interface()) + ")"
+		return "Err(" + reiShow(rv.FieldByName("F0").Interface()) + ")"
 	case strings.HasPrefix(name, "Tuple"):
 		parts := make([]string, rv.NumField())
 		for i := range parts {
@@ -91,17 +91,34 @@ func reiShowStruct(rv reflect.Value) string {
 		return "(" + strings.Join(parts, ", ") + ")"
 	}
 	t := rv.Type()
-	parts := make([]string, rv.NumField())
-	for i := range parts {
-		parts[i] = reiLowerFirst(t.Field(i).Name) + ": " + reiShow(rv.Field(i).Interface())
-	}
 	if base, _, ok := strings.Cut(name, "["); ok {
 		name = base // drop generic type arguments from the displayed name
 	}
-	if len(parts) == 0 {
+	if rv.NumField() == 0 {
 		return name
 	}
+	parts := make([]string, rv.NumField())
+	// A positional variant struct (fields F0, F1, …) shows as Name(v0, …); a
+	// record shows with its field labels.
+	if reiPositionalFields(t) {
+		for i := range parts {
+			parts[i] = reiShow(rv.Field(i).Interface())
+		}
+		return name + "(" + strings.Join(parts, ", ") + ")"
+	}
+	for i := range parts {
+		parts[i] = reiLowerFirst(t.Field(i).Name) + ": " + reiShow(rv.Field(i).Interface())
+	}
 	return name + "{" + strings.Join(parts, ", ") + "}"
+}
+
+func reiPositionalFields(t reflect.Type) bool {
+	for i := 0; i < t.NumField(); i++ {
+		if t.Field(i).Name != "F"+strconv.Itoa(i) {
+			return false
+		}
+	}
+	return true
 }
 
 // reiLowerFirst inverts codegen's field export (radius -> Radius), so a record
@@ -125,15 +142,15 @@ type Shape interface {
 }
 
 type ShapeCircle struct {
-	Radius float64
+	F0 float64
 }
 
 func (ShapeCircle) isShape() {
 }
 
 type ShapeRect struct {
-	W float64
-	H float64
+	F0 float64
+	F1 float64
 }
 
 func (ShapeRect) isShape() {

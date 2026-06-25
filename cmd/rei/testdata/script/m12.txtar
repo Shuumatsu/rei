@@ -9,7 +9,7 @@ exec rei run formatted.rei
 stdout '^25$'
 
 -- messy.rei --
-type Shape=Circle(side: Int)|Rect(w: Int, h: Int)
+type Shape=Circle(Int)|Rect(Int, Int)
 pub   fn area(s: Shape)->Int{match s{.Circle(r)->r*r
 .Rect(w,h)->w*h}}
 fn main()->Unit{ let sq = Shape.Rect(5, 5)

@@ -21,7 +21,7 @@ func TestUnknownMethod(t *testing.T) {
 }
 
 func TestMethodOnADT(t *testing.T) {
-	src := "type Shape = Sq(s: Int) | Rect(w: Int, h: Int)\n" +
+	src := "type Shape = Sq(Int) | Rect(Int, Int)\n" +
 		"impl Shape { fn area(&self) -> Int { match self { .Sq(s) -> s * s, .Rect(w, h) -> w * h } } }\n" +
 		"fn f(s: Shape) -> Int { s.area() }"
 	if got := checkSrc(t, src); got != "" {
@@ -31,7 +31,7 @@ func TestMethodOnADT(t *testing.T) {
 
 func TestStructuralSatisfaction(t *testing.T) {
 	// A type satisfies an interface — with no declaration — by covering its methods.
-	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(s: Int)\n" +
+	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(Int)\n" +
 		"impl S { fn area(&self) -> Int { match self { .Sq(x) -> x * x } } }\n" +
 		"fn need(a: Area) -> Int { a.area() }\nfn f() -> Int { need(S.Sq(3)) }"
 	if got := checkSrc(t, src); got != "" {
@@ -41,7 +41,7 @@ func TestStructuralSatisfaction(t *testing.T) {
 
 func TestStructuralSatisfactionMissingMethod(t *testing.T) {
 	// Lacking the method, S does not satisfy Area where the interface is expected.
-	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(s: Int)\n" +
+	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(Int)\n" +
 		"fn need(a: Area) -> Int { 0 }\nfn f() -> Int { need(S.Sq(1)) }"
 	if got := checkSrc(t, src); !strings.Contains(got, "Area") {
 		t.Errorf("expected S not to satisfy Area, got: %q", got)
@@ -50,7 +50,7 @@ func TestStructuralSatisfactionMissingMethod(t *testing.T) {
 
 func TestStructuralSatisfactionWrongSignature(t *testing.T) {
 	// area->Bool does not match Area's area->Int, so S does not satisfy Area.
-	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(s: Int)\n" +
+	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(Int)\n" +
 		"impl S { fn area(&self) -> Bool { true } }\n" +
 		"fn need(a: Area) -> Int { 0 }\nfn f() -> Int { need(S.Sq(1)) }"
 	if got := checkSrc(t, src); !strings.Contains(got, "Area") {
@@ -95,7 +95,7 @@ func TestListOfInterfaceCoerces(t *testing.T) {
 	// A heterogeneous list of concrete types is a List<Iface> by element coercion
 	// (the expected element type is pushed into each element).
 	src := "interface Area { fn area(&self) -> Int }\n" +
-		"type Sq = MkSq(s: Int)\ntype Disk = MkDisk(r: Int)\n" +
+		"type Sq = MkSq(Int)\ntype Disk = MkDisk(Int)\n" +
 		"impl Sq { fn area(&self) -> Int { match self { .MkSq(s) -> s * s } } }\n" +
 		"impl Disk { fn area(&self) -> Int { match self { .MkDisk(r) -> r } } }\n" +
 		"fn count(xs: List<Area>) -> Int { 0 }\n" +
@@ -106,7 +106,7 @@ func TestListOfInterfaceCoerces(t *testing.T) {
 }
 
 func TestGenericMethodRejected(t *testing.T) {
-	src := "type Box<t> = Full(value: t) | Empty\n" +
+	src := "type Box<t> = Full(t) | Empty\n" +
 		"impl Box { fn mapped(&self, f: fn(t) -> u) -> u { match self { .Full(v) -> f(v), .Empty -> f(v) } } }"
 	if got := checkSrc(t, src); !strings.Contains(got, "generic methods are not supported") {
 		t.Errorf("expected a generic-method rejection, got: %q", got)

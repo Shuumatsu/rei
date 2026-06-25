@@ -52,7 +52,7 @@ func TestPipeTyping(t *testing.T) {
 }
 
 func TestIfLetTyping(t *testing.T) {
-	prog := "type Opt = Has(value: Int) | Empty\n"
+	prog := "type Opt = Has(Int) | Empty\n"
 	if got := checkSrc(t, prog+"fn f(o: Opt) -> Int { if let .Has(x) = o { x } else { 0 } }"); got != "" {
 		t.Errorf("if-let errored: %s", got)
 	}

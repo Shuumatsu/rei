@@ -32,7 +32,7 @@ type Tuple2[T0 any, T1 any] struct {
 // reilib_result_from_go folds a Go (value, error) pair into a Result.
 func reilib_result_from_go[A any](pair Tuple2[A, Option[error]]) Result[A, error] {
 	if e, ok := pair.F1.(OptionSome[error]); ok {
-		return ResultErr[A, error]{e.Value}
+		return ResultErr[A, error]{e.F0}
 	}
 	return ResultOk[A, error]{pair.F0}
 }
@@ -43,9 +43,9 @@ func parse_and_double(s string) Result[int, error] {
 		return Tuple2[int, Option[error]]{__m2, reiOptErr(__m3)}
 	}())
 	if __m4, __is := __m1.(ResultErr[int, error]); __is {
-		return ResultErr[int, error]{__m4.Error}
+		return ResultErr[int, error]{__m4.F0}
 	}
-	n := __m1.(ResultOk[int, error]).Value
+	n := __m1.(ResultOk[int, error]).F0
 	_ = n
 	return ResultOk[int, error]{n * 2}
 }
@@ -55,7 +55,7 @@ func main() {
 	r := func() int {
 		switch __m5 := parse_and_double("21").(type) {
 		case ResultOk[int, error]:
-			v := __m5.Value
+			v := __m5.F0
 			return v
 		case ResultErr[int, error]:
 			return -1
@@ -66,7 +66,7 @@ func main() {
 	bad := func() int {
 		switch __m6 := parse_and_double("xyz").(type) {
 		case ResultOk[int, error]:
-			v__1 := __m6.Value
+			v__1 := __m6.F0
 			return v__1
 		case ResultErr[int, error]:
 			return -1

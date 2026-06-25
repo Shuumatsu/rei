@@ -4,7 +4,7 @@ interface Area {
   fn area(&self) -> Int
 }
 
-type Shape = Square(side: Int) | Wide(w: Int, h: Int)
+type Shape = Square(Int) | Wide(Int, Int)
 
 impl Point {
   fn manhattan(&self) -> Int {

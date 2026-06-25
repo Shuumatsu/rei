@@ -24,10 +24,10 @@ interface Container<a> {
 // Unrelated types. None names an interface, yet each satisfies the ones whose
 // methods it covers — purely by structure. (ADT methods lower to value receivers,
 // so an ADT value flows wherever its method set fits.)
-type Square = MkSquare(side: Int)
-type Disk = MkDisk(radius: Int)
-type Cube = MkCube(side: Int)
-type Wrapped = MkWrapped(n: Int)
+type Square = MkSquare(Int)
+type Disk = MkDisk(Int)
+type Cube = MkCube(Int)
+type Wrapped = MkWrapped(Int)
 
 impl Square {
   fn area(&self) -> Int { match self { .MkSquare(s) -> s * s } }

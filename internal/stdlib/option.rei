@@ -1,7 +1,7 @@
 // The `option` module of the rei standard library, written in rei itself and
 // auto-imported as part of the prelude. Option models a value that may be
 // absent; its `Some`/`None` constructors are available unqualified everywhere.
-pub type Option<a> = Some(value: a) | None
+pub type Option<a> = Some(a) | None
 
 // map applies f to the contained value, if any.
 pub fn map(o: Option<a>, f: fn(a) -> b) -> Option<b> {

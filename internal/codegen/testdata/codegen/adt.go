@@ -9,15 +9,15 @@ type Shape interface {
 }
 
 type ShapeCircle struct {
-	Radius float64
+	F0 float64
 }
 
 func (ShapeCircle) isShape() {
 }
 
 type ShapeRect struct {
-	W float64
-	H float64
+	Width  float64
+	Height float64
 }
 
 func (ShapeRect) isShape() {
@@ -49,12 +49,12 @@ func Area(s Shape) float64 {
 	return func() float64 {
 		switch __m1 := s.(type) {
 		case ShapeCircle:
-			r := __m1.Radius
+			r := __m1.F0
 			return 3.14159 * r * r
 		case ShapeRect:
-			w := __m1.W
-			h := __m1.H
-			return w * h
+			width := __m1.Width
+			height := __m1.Height
+			return width * height
 		default:
 			panic("unreachable: non-exhaustive match")
 		}

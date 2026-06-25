@@ -1,6 +1,6 @@
 type Point = { x: Int, y: Int }
 
-type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+type Shape = Circle(Float) | Rect(Float, Float)
 
 fn main() -> Unit {
   let p = Point { x: 1, y: 2 }

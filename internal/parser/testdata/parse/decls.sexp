@@ -2,7 +2,7 @@
 (import "net/http" as http)
 (type pub Color (sum (variant Red) (variant Green) (variant Blue)) (derive Eq Ord Show))
 (type Point (record (x Int) (y Int)))
-(type Tree (tparams a) (where (a Ord)) (sum (variant Leaf) (variant Node (left (Tree a)) (value a) (right (Tree a)))))
+(type Tree (tparams a) (where (a Ord)) (sum (variant Leaf) (variant Node (record (left (Tree a)) (value a) (right (Tree a))))))
 (interface Show (sig show &self (params) (result String)))
 (interface Named (embeds Show) (sig name &self (params) (result String)))
 (impl Point (method show &self (params) (result String) (block (field self label))))

@@ -401,28 +401,28 @@ func Sorted[A cmp.Ordered](xs []A) []A { … }
 ### ADT: namespaced constructors + contextual dot
 
 ```rei
-type Shape = Circle(radius: Float) | Rect(w: Float, h: Float)
+type Shape = Circle(Float) | Rect { width: Float, height: Float }
 
 pub fn area(s: Shape) -> Float {
   match s {
-    .Circle(r)  -> 3.14159 * r * r     // .Circle resolved from scrutinee type Shape
-    .Rect(w, h) -> w * h
+    .Circle(r)              -> 3.14159 * r * r   // .Circle resolved from scrutinee type Shape
+    .Rect { width, height } -> width * height
   }
 }
 ```
 ```go
 type Shape interface{ isShape() }
-type ShapeCircle struct{ Radius float64 }
-type ShapeRect   struct{ W, H float64 }
+type ShapeCircle struct{ F0 float64 }            // positional variant → F0, F1, …
+type ShapeRect   struct{ Width, Height float64 } // record variant → named fields
 func (ShapeCircle) isShape() {}
 func (ShapeRect) isShape()   {}
 
 func Area(s Shape) float64 {
 	switch s := s.(type) {
 	case ShapeCircle:
-		return 3.14159 * s.Radius * s.Radius
+		return 3.14159 * s.F0 * s.F0
 	case ShapeRect:
-		return s.W * s.H
+		return s.Width * s.Height
 	default:
 		panic("unreachable")
 	}

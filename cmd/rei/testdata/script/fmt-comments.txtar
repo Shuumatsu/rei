@@ -19,7 +19,7 @@ stdout '^25$'
 
 -- c.rei --
 // a doc comment on the type
-type Shape = Circle(side: Int) | Rect(w: Int, h: Int)
+type Shape = Circle(Int) | Rect(Int, Int)
 
 pub fn area(s: Shape) -> Int {
   // dispatch on the variant

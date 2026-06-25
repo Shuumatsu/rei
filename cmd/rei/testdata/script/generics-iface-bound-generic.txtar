@@ -15,7 +15,7 @@ interface Container<a> {
   fn get(&self) -> a
 }
 
-type Boxed = MkBoxed(v: Int)
+type Boxed = MkBoxed(Int)
 
 impl Boxed {
   fn get(&self) -> Int { match self { .MkBoxed(v) -> v } }
