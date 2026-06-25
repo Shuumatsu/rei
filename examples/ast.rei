@@ -17,18 +17,25 @@
 // functional encoding: an `Expr` simply *is* one of finitely many shapes, and a
 // `match` over it is checked for exhaustiveness.
 //
+// VARIANT PAYLOADS. A variant carries its payload in one of two shapes:
+//   • positional — `Ident(String)`, `Binary(...)`: fields by order, no labels;
+//   • record     — `Binary { op: TokKind, left: Expr, right: Expr }`: named fields.
+// A Go struct has named fields, so the multi-field variants here use the **record**
+// form — it mirrors the struct and reads at the use site (`.Binary { left, right }`).
+// One-field variants stay positional (the variant name already says what it holds);
+// niladic variants take no payload at all.
+//
+//     pub type Expr     = { span: Span, kind: ExprKind }       // a located node
+//     pub type ExprKind = Ident(String) | Binary { op, left, right } | …   // the shape
+//
 // SPANS. In Go every node embeds a `span{Start, End token.Pos}` for free via
 // struct embedding. rei has no struct embedding for data, so a node carries its
 // span explicitly. Rather than repeat a `span` field across ~40 variants, the
 // sum-typed categories use the "annotated tree" idiom — a node is its *location*
-// plus its *shape*:
-//
-//     pub type Expr     = { span: Span, kind: ExprKind }   // a located node
-//     pub type ExprKind = Ident(...) | Binary(...) | ...    // the shape
-//
-// Plain (non-sum) nodes carry a `span` field directly. The payoff is a *uniform*
-// `n.span` on every node — cleaner than Go's `n.Span()` method. (Per-node encoding
-// divergences are flagged inline as `FRICTION:`.)
+// plus its *shape* (the `{ span, kind }` wrapper above). Plain (non-sum) nodes
+// carry a `span` field directly. The payoff is a *uniform* `n.span` on every node
+// — cleaner than Go's `n.Span()` method. (Per-node encoding divergences are flagged
+// inline as `FRICTION:`.)
 //
 // Go's `Node` interface (the Span() contract shared by every node) has no rei
 // counterpart: it dissolves into that uniform `span` field. The other six
@@ -99,11 +106,12 @@ pub type Import = { span: Span, path: String, alias: Option<String> }
 // Decl is a top-level declaration: a located DeclKind.
 pub type Decl = { span: Span, kind: DeclKind }
 pub type DeclKind =
-  | FnDecl(Bool, String, List<Param>, Type, List<Bound>, Block)
-  | TypeDecl(Bool, String, List<String>, List<Bound>, TypeBody, List<String>)
-  | InterfaceDecl(Bool, String, List<String>, List<Type>, List<MethodSig>)
+  // `where` → `bounds`, `pub` → `is_pub` (both rei keywords as field names).
+  | FnDecl { is_pub: Bool, name: String, params: List<Param>, result: Type, bounds: List<Bound>, body: Block }
+  | TypeDecl { is_pub: Bool, name: String, params: List<String>, bounds: List<Bound>, body: TypeBody, derives: List<String> }
+  | InterfaceDecl { is_pub: Bool, name: String, params: List<String>, embeds: List<Type>, methods: List<MethodSig> }
   // satisfaction is structural, so there is no `impl I for T` — just methods on a type.
-  | ImplDecl(TypeName, List<Method>)
+  | ImplDecl { ty: TypeName, methods: List<Method> }
 
 // Param is an annotated parameter `name: Type`.
 pub type Param = { span: Span, name: String, ty: Type }
@@ -126,14 +134,17 @@ pub type Method = { span: Span, is_pub: Bool, name: String, recv: Receiver,
 
 pub type TypeBody = { span: Span, kind: TypeBodyKind }
 pub type TypeBodyKind =
-  | SumBody(List<Variant>)    // C1(...) | C2 | …
+  | SumBody(List<Variant>)    // C1(...) | C2 | C3 { … } | …
   | RecordBody(List<Field>)   // { f1: T1, … }
   | AliasBody(Type)           // type Name = Type
 
-// Variant is one ADT constructor; `fields` is empty for a niladic variant.
-pub type Variant = { span: Span, name: String, fields: List<Field> }
+// Variant is one ADT constructor. `is_record` is true when the payload was written
+// in record form `C { f: T, … }` (so each Field is labelled); it is false for a
+// positional `C(T, …)` (the Fields carry types, names empty) or a niladic `C`.
+pub type Variant = { span: Span, name: String, fields: List<Field>, is_record: Bool }
 
-// Field is a record or variant field `name: Type`.
+// Field is a record field or a variant field; `name` is "" for a positional
+// variant field (which has only a type).
 pub type Field = { span: Span, name: String, ty: Type }
 
 // ---------------------------------------------------------------------------
@@ -142,11 +153,11 @@ pub type Field = { span: Span, name: String, ty: Type }
 
 pub type Type = { span: Span, kind: TypeKind }
 pub type TypeKind =
-  | NamedType(Option<String>, String, List<Type>)  // Mod.Name<args>
-  | VarType(String)                                 // a lowerIdent type var
-  | RefType(Bool, Type)                             // &T / &mut T
-  | FnType(List<Type>, Type)                        // fn(T,…) -> R
-  | TupleType(List<Type>)                           // (T1, T2, …)
+  | NamedType { module: Option<String>, name: String, args: List<Type> }  // Mod.Name<args>
+  | VarType(String)                          // a lowerIdent type var
+  | RefType { mutable: Bool, elem: Type }    // &T / &mut T
+  | FnType { params: List<Type>, result: Type }   // fn(T,…) -> R
+  | TupleType(List<Type>)                    // (T1, T2, …); a 1-tuple is (T,)
 
 // TypeName is a possibly module-qualified type/constructor name (no args).
 pub type TypeName = { span: Span, module: Option<String>, name: String }
@@ -162,10 +173,10 @@ pub type Block = { span: Span, stmts: List<Stmt> }
 
 pub type Stmt = { span: Span, kind: StmtKind }
 pub type StmtKind =
-  | SBlock(Block)                                  // a block used as a statement
-  | LetStmt(Bool, Pattern, Option<Type>, Expr)     // mutable, pat, ty (None = inferred), init
-  | UseStmt(List<Pattern>, Expr)                   // use p,… <- call
-  | AssignStmt(Expr, TokKind, Expr)                // lvalue op= value
+  | SBlock(Block)                                            // a block used as a statement
+  | LetStmt { mutable: Bool, pat: Pattern, ty: Option<Type>, init: Expr }  // ty None = inferred
+  | UseStmt { pats: List<Pattern>, call: Expr }              // use p,… <- call
+  | AssignStmt { lvalue: Expr, op: TokKind, value: Expr }    // lvalue op= value
   | ExprStmt(Expr)
 
 // ---------------------------------------------------------------------------
@@ -175,19 +186,26 @@ pub type StmtKind =
 pub type Pattern = { span: Span, kind: PatternKind }
 pub type PatternKind =
   | WildcardPat                        // _
-  | LitPat(TokKind, String)            // a literal
+  | LitPat { kind: TokKind, lit: String }   // a literal
   | BindPat(String)                    // a binding; `_name` suppresses the lint
-  | ConPat(ConPath, List<Pattern>)     // T.C(p…) / .C(p…) / C(p…); empty args = niladic
-  | TuplePat(List<Pattern>)            // (p1, p2, …)
+  // A constructor pattern: positional `.C(p…)` fills `args`, record-form `.C { f, f: p }`
+  // fills `fields`; the other list is empty. Niladic `.C` leaves both empty.
+  | ConPat { con: ConPath, args: List<Pattern>, fields: List<FieldPat> }
+  | RecordPat(List<FieldPat>)          // record destructuring: { f, f: p, … }
+  | TuplePat(List<Pattern>)            // (p1, p2, …); a 1-tuple pattern is (p,)
   // FRICTION: Go's ListPat is `Elems, HasRest bool, Rest string`. Collapsed here:
   // rest None = no `..`; Some("") = anonymous `..`; Some(name) = `..name`.
-  | ListPat(List<Pattern>, Option<String>)
+  | ListPat { elems: List<Pattern>, rest: Option<String> }
   | OrPat(List<Pattern>)               // p1 | p2
-  | AsPat(String, Pattern)             // name @ pat
+  | AsPat { name: String, pat: Pattern }   // name @ pat
 
 // ConPath names a constructor: qualified `T.C`, contextual `.C`, or bare `C`.
 // `ty` is None for the contextual/bare forms; `leading` marks a leading-dot `.C`.
 pub type ConPath = { span: Span, ty: Option<TypeName>, name: String, leading: Bool }
+
+// FieldPat is one field of a record / record-variant pattern: `name: pat`, or the
+// punned `name` (pat None) which binds `name`.
+pub type FieldPat = { span: Span, name: String, pat: Option<Pattern> }
 
 // ---------------------------------------------------------------------------
 // Expressions (GRAMMAR.md §9.4)
@@ -196,36 +214,38 @@ pub type ConPath = { span: Span, ty: Option<TypeName>, name: String, leading: Bo
 pub type Expr = { span: Span, kind: ExprKind }
 pub type ExprKind =
   | Ident(String)                            // value reference / path segment
-  | Literal(TokKind, String)                 // int/float/string/byte/bool/unit
+  | Literal { kind: TokKind, lit: String }   // int/float/string/byte/bool/unit
   | Paren(Expr)                              // ( e ) grouping
-  | Ascription(Expr, Type)                   // (e : T)
-  | Downcast(Type, Expr)                     // as<T>(e) -> Option<T>
-  | TupleLit(List<Expr>)                     // (e1, e2, …)
+  | Ascription { x: Expr, ty: Type }         // (e : T)
+  | Downcast { ty: Type, x: Expr }           // as<T>(e) -> Option<T>
+  | TupleLit(List<Expr>)                     // (e1, e2, …); a 1-tuple is (e,)
   // FRICTION: Go's `HasTail bool` + `Tail Expr` collapse to one Option here.
-  | ListLit(List<Expr>, Option<Expr>)        // [e1, …, ..tail?]
-  | Unary(TokKind, Bool, Expr)               // -e !e *e &e &mut e (Bool = &mut)
-  | Binary(TokKind, Expr, Expr)              // infix operator
-  | Pipe(Expr, Expr)                         // lhs |> rhs
-  | Call(Expr, List<Expr>)                   // fn(args)   (`fn` is a keyword → callee)
-  | Index(Expr, Expr)                        // recv[i]
-  | FieldAccess(Expr, String)                // recv.name
-  | TupleField(Expr, Int)                    // recv.0
-  | MethodCall(Expr, String, List<Expr>)     // recv.name(args)
-  | Closure(List<ClosureParam>, Option<Type>, Expr)  // |p| e / |p| -> T { … }
-  | MatchExpr(Expr, List<MatchArm>)
+  | ListLit { elems: List<Expr>, tail: Option<Expr> }   // [e1, …, ..tail?]
+  | Unary { op: TokKind, mutable: Bool, x: Expr }   // -e !e *e &e &mut e (mutable = &mut)
+  | Binary { op: TokKind, left: Expr, right: Expr }    // infix operator
+  | Pipe { left: Expr, right: Expr }         // lhs |> rhs
+  | Call { callee: Expr, args: List<Expr> }  // fn(args)   (`fn` is a keyword → callee)
+  | Index { recv: Expr, index: Expr }        // recv[i]
+  | FieldAccess { recv: Expr, name: String } // recv.name
+  | TupleField { recv: Expr, index: Int }    // recv.0
+  | MethodCall { recv: Expr, name: String, args: List<Expr> }   // recv.name(args)
+  | Closure { params: List<ClosureParam>, result: Option<Type>, body: Expr }  // |p| e / |p| -> T { … }
+  | MatchExpr { scrutinee: Expr, arms: List<MatchArm> }
   // FRICTION: Go discriminates `if` vs `if let` by which of several nil-able fields
   // is set. A sum (IfHead) states the exclusive choice directly — and is exhaustive.
-  | IfExpr(IfHead, Block, Option<Expr>)      // else: None / Block / nested IfExpr
+  | IfExpr { head: IfHead, then: Block, else_: Option<Expr> }   // else_: None / Block / nested IfExpr
   | UnsafeExpr(Block)
-  | Constructor(ConPath, List<Expr>, Bool)   // T.C(args)/.C/C; Bool: C() vs bare C
-  | RecordLit(TypeName, List<FieldInit>)     // T { f: e, … }
-  | RecordUpd(Expr, List<FieldInit>)         // { ..base, f: e, … }
+  // A constructor application: positional `.C(args)` fills `args`, record-form
+  // `.C { f: e }` fills `fields`; has_parens distinguishes niladic `C()` from bare `C`.
+  | Constructor { con: ConPath, args: List<Expr>, fields: List<FieldInit>, has_parens: Bool }
+  | RecordLit { ty: TypeName, fields: List<FieldInit> }   // T { f: e, … }
+  | RecordUpd { base: Expr, fields: List<FieldInit> }     // { ..base, f: e, … }
   | EBlock(Block)                            // a block used as an expression
 
 // IfHead is the condition of an `if` — exactly one of the two forms.
 pub type IfHead =
   | IfCond(Expr)                  // if cond { … }
-  | IfLet(Pattern, Expr)          // if let pat = expr { … }
+  | IfLet { pat: Pattern, expr: Expr }   // if let pat = expr { … }
 
 // MatchArm is `pat (if guard)? -> body`; guard is None when absent.
 pub type MatchArm = { span: Span, pat: Pattern, guard: Option<Expr>, body: Expr }
@@ -233,8 +253,8 @@ pub type MatchArm = { span: Span, pat: Pattern, guard: Option<Expr>, body: Expr 
 // ClosureParam is one closure parameter; ty is None when inferred.
 pub type ClosureParam = { span: Span, pat: Pattern, ty: Option<Type> }
 
-// FieldInit is one field in a record literal/update: `name: e`, or punned `name`
-// (value None).
+// FieldInit is one field in a record literal/update or a record-form constructor:
+// `name: e`, or the punned `name` (value None).
 pub type FieldInit = { span: Span, name: String, value: Option<Expr> }
 
 // ===========================================================================
@@ -250,20 +270,22 @@ fn span0() -> Span {
 
 // Smart constructors: thread the span so callers build trees concisely. These are
 // the kind of "functional definition" an AST library exposes alongside its data.
+// The kind is built with the record-form constructor `ExprKind.K { … }`.
 fn int_lit(text: String) -> Expr {
-  Expr { span: span0(), kind: ExprKind.Literal(TokKind.IntLit, text) }
+  Expr { span: span0(), kind: ExprKind.Literal { kind: TokKind.IntLit, lit: text } }
 }
 fn binary(op: TokKind, left: Expr, right: Expr) -> Expr {
-  Expr { span: span0(), kind: ExprKind.Binary(op, left, right) }
+  Expr { span: span0(), kind: ExprKind.Binary { op, left, right } }   // field-punning
 }
 
 // size counts the nodes in an expression. It recurses through the compound forms
 // the demo builds and treats everything else as a leaf — a structural fold, the
-// canonical functional operation over an AST.
+// canonical functional operation over an AST. The record-form arms bind by label
+// and may omit fields they don't need (`.Binary { left, right }` ignores `op`).
 fn size(e: Expr) -> Int {
   match e.kind {
-    .Binary(_, left, right) -> 1 + size(left) + size(right)
-    .Unary(_, _, x)         -> 1 + size(x)
+    .Binary { left, right } -> 1 + size(left) + size(right)
+    .Unary { x }            -> 1 + size(x)
     .Paren(x)               -> 1 + size(x)
     _                       -> 1
   }
