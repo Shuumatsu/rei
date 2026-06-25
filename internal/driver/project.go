@@ -46,10 +46,12 @@ func projectModulePath(dir string) string {
 // ProjectResult is the outcome of building a project: one ModuleBuild per module
 // plus project-level diagnostics (discovery, duplicate names, import cycles).
 type ProjectResult struct {
-	Dir     string
-	Modules []*ModuleBuild
-	Bag     *diag.Bag
-	file    *source.File // placeholder for rendering project-level diagnostics
+	Dir         string
+	Modules     []*ModuleBuild
+	Bag         *diag.Bag
+	file        *source.File                 // placeholder for rendering project-level diagnostics
+	ifaces      map[string]*sema.ModuleIface // full Go import path -> checked interface
+	depProjects []*ProjectResult             // source projects compiled from the active go.work
 }
 
 // ModuleBuild is one module's compile result.
@@ -91,7 +93,30 @@ func IsDir(path string) bool {
 
 // BuildProject discovers, type-checks, and code-generates every module in dir.
 func BuildProject(dir string) *ProjectResult {
-	pr := &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, "")}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	ctx, err := newProjectBuildContext(abs)
+	if err != nil {
+		pr := &ProjectResult{Dir: abs, Bag: &diag.Bag{}, file: source.New(abs, ""), ifaces: map[string]*sema.ModuleIface{}}
+		pr.Bag.Errorf(token.Pos{}, "cannot load Go workspace: %v", err)
+		return pr
+	}
+	pr := buildProject(ctx, abs)
+	ctx.finishTop(abs, pr)
+	return pr
+}
+
+func buildProject(ctx *projectBuildContext, dir string) *ProjectResult {
+	if pr := ctx.built[dir]; pr != nil {
+		return pr
+	}
+	if !ctx.enter(dir) {
+		return &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*sema.ModuleIface{}}
+	}
+	pr := &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*sema.ModuleIface{}}
+	defer ctx.leave(dir, pr)
 
 	units, err := discoverModules(dir)
 	if err != nil {
@@ -122,9 +147,17 @@ func BuildProject(dir string) *ProjectResult {
 
 	// External rei dependencies (M-C): imports that are neither siblings nor Go
 	// FFI, resolved to their published `.d.rei` interfaces via the project go.mod.
-	reiExtern, depErrs := resolveReiDeps(dir, allImportPaths(units))
+	importPaths := allImportPaths(units)
+	reiExtern, depErrs := resolveReiDeps(dir, importPaths)
 	for _, e := range depErrs {
 		pr.Bag.Errorf(token.Pos{}, "%v", e)
+	}
+	reiSource, sourceErrs := ctx.sourceInterfaces(dir, importPaths)
+	for _, e := range sourceErrs {
+		pr.Bag.Errorf(token.Pos{}, "%v", e)
+	}
+	for path, iface := range reiSource {
+		reiExtern[path] = iface
 	}
 
 	// Check and emit each module after its dependencies, carrying interfaces
@@ -156,6 +189,7 @@ func BuildProject(dir string) *ProjectResult {
 		iface.GoImportPath = u.goImport
 		iface.GoPkgName = u.goPkg
 		ifaces[u.name] = iface
+		pr.ifaces[u.goImport] = iface
 
 		if !mb.Bag.HasErrors() {
 			goSrc, err := codegen.EmitPackage(u.path, u.mod, info, u.goPkg)
@@ -352,6 +386,10 @@ func RunProject(dir string) (int, *ProjectResult, error) {
 		return 1, pr, err
 	}
 	defer os.RemoveAll(tmp)
+
+	if len(pr.depProjects) > 0 {
+		return runWorkspaceBuild(tmp, pr)
+	}
 
 	for _, m := range pr.Modules {
 		dst := filepath.Join(tmp, m.GoPath)
