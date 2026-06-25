@@ -30,6 +30,9 @@ impl Box {
 
 pub type Keyed<k, v> where k: Comparable = { key: k, val: v }
 
+pub using Id = Int
+pub using Maker<a> = fn(a) -> Box<a>
+
 pub interface Drawable { fn draw(self) -> String }
 
 impl Shape {
@@ -139,6 +142,14 @@ func TestDReiCarriesFullSurface(t *testing.T) {
 	shapeMethods := m.Methods["Shape"]
 	if shapeMethods["area"] == nil || shapeMethods["draw"] == nil {
 		t.Errorf("Shape methods not preserved: %+v", shapeMethods)
+	}
+
+	// Transparent aliases: monomorphic and generic (with a parameter).
+	if id := m.Aliases["Id"]; id == nil || len(id.params) != 0 {
+		t.Errorf("monomorphic alias Id not preserved: %+v", id)
+	}
+	if mk := m.Aliases["Maker"]; mk == nil || len(mk.params) != 1 {
+		t.Errorf("generic alias Maker not preserved: %+v", mk)
 	}
 
 	// fn `where` bound.
@@ -263,7 +274,8 @@ func TestDReiPreludeRoundTrip(t *testing.T) {
 // round-trip and resolves transparently in a consumer: `mod.Id` is usable exactly
 // as its target type.
 func TestCrossModuleAlias(t *testing.T) {
-	lib := ifaceFromSrc(t, "pub type P = { x: Int }\npub using Id = Int\npub using PAlias = P\npub fn make() -> Id { 0 }")
+	lib := ifaceFromSrc(t, "pub type Box<a> = { item: a }\npub type P = { x: Int }\n"+
+		"pub using Id = Int\npub using PAlias = P\npub using BoxAlias<a> = Box<a>\npub fn make() -> Id { 0 }")
 
 	text, err := EmitDRei(lib)
 	if err != nil {
@@ -276,12 +288,17 @@ func TestCrossModuleAlias(t *testing.T) {
 	if dep.Aliases["Id"] == nil || dep.Aliases["PAlias"] == nil {
 		t.Fatalf("aliases not serialized: %+v", dep.Aliases)
 	}
+	if ba := dep.Aliases["BoxAlias"]; ba == nil || len(ba.params) != 1 {
+		t.Fatalf("generic alias BoxAlias not serialized: %+v", ba)
+	}
 
-	// A consumer uses lib.Id where an Int is wanted (transparency) and lib.PAlias
-	// where the underlying record's field is read.
+	// A consumer uses lib.Id where an Int is wanted (transparency), lib.PAlias where
+	// the underlying record's field is read, and the GENERIC lib.BoxAlias<Int>
+	// (which expands to lib.Box<Int>, whose `item` field is then read).
 	src := "import \"lib\"\n" +
 		"fn use_id(x: lib.Id) -> Int { x + 1 }\n" +
-		"fn use_alias(p: lib.PAlias) -> Int { p.x }\n"
+		"fn use_alias(p: lib.PAlias) -> Int { p.x }\n" +
+		"fn use_box(b: lib.BoxAlias<Int>) -> Int { b.item }\n"
 	mod, pbag := parser.Parse(src)
 	if pbag.HasErrors() {
 		t.Fatalf("parse: %v", pbag.All())

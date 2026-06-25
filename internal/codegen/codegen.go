@@ -245,15 +245,17 @@ func (e *emitter) typeDecl(td *ast.TypeDecl) []goast.Decl {
 	return decls
 }
 
-// usingDecl emits a transparent type alias `using Name = T` as a Go type alias
-// `type Name = T` (the `=` form, so Name and T are identical in Go too). The
-// checker has already substituted Name->T in value positions; this keeps the name
-// available where the surface type is printed (e.g. a struct field typed Name).
+// usingDecl emits a transparent type alias `using Name<ā> = T` as a Go type alias
+// `type Name[Ā any] = T` (the `=` form, so Name and T are identical in Go too;
+// generic aliases require Go 1.24+). The checker has already substituted the alias
+// away in value positions; this keeps the name available where the surface type
+// is printed.
 func (e *emitter) usingDecl(u *ast.UsingDecl) goast.Decl {
 	return &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
-		Name:   ident(u.Name),
-		Assign: 1, // non-zero Pos selects the `type X = T` alias form
-		Type:   e.goTypeAST(u.Type),
+		Name:       ident(u.Name),
+		TypeParams: typeParamClause(u.Params),
+		Assign:     1, // non-zero Pos selects the `type X = T` alias form
+		Type:       e.goTypeAST(u.Type),
 	}}}
 }
 

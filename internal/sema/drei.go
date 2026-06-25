@@ -108,16 +108,24 @@ func LoadDRei(text string) (*ModuleIface, error) {
 			if err != nil {
 				return nil, err
 			}
-			targetForm, err := l.at(2)
+			paramsForm, err := l.listAt(2)
 			if err != nil {
 				return nil, err
 			}
-			resolve, _ := newVarScope(nil)
+			pnames, err := names(paramsForm)
+			if err != nil {
+				return nil, err
+			}
+			resolve, binders := newVarScope(pnames)
+			targetForm, err := l.at(3)
+			if err != nil {
+				return nil, err
+			}
 			target, err := decodeType(targetForm, resolve)
 			if err != nil {
 				return nil, err
 			}
-			iface.Aliases[name] = target
+			iface.Aliases[name] = &aliasDef{params: binders, target: target}
 		case "fn":
 			name, sch, err := decodeScheme(l)
 			if err != nil {
@@ -168,11 +176,12 @@ func encodeIface(iface *ModuleIface) ([]sexpr, error) {
 		forms = append(forms, f)
 	}
 	for _, name := range sortedMapKeys(iface.Aliases) {
-		target, err := encodeType(iface.Aliases[name])
+		ad := iface.Aliases[name]
+		target, err := encodeType(ad.target)
 		if err != nil {
 			return nil, err
 		}
-		forms = append(forms, sl(sa("alias"), sa(name), target))
+		forms = append(forms, sl(sa("alias"), sa(name), varList(ad.params), target))
 	}
 	for _, name := range sortedMapKeys(iface.Funcs) {
 		f, err := encodeScheme(name, iface.Funcs[name])

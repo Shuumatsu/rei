@@ -97,10 +97,9 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 		sigma:          map[string]*types.Scheme{},
 		records:        map[string]*recordDef{},
 		adts:           map[string]*adtDef{},
-		aliases:        map[string]ast.Type{},
-		aliasTypes:     map[string]types.Type{},
+		aliases:        map[string]*aliasInfo{},
 		aliasResolving: map[string]bool{},
-		reiAliases:     map[string]types.Type{},
+		reiAliases:     map[string]*aliasDef{},
 		ifaces:         map[string]*ifaceDef{},
 		methods:        map[string]map[string]*methodInfo{},
 		genericMethods: map[string]map[string]bool{},
@@ -134,10 +133,9 @@ type checker struct {
 	sigma          map[string]*types.Scheme          // top-level function schemes
 	records        map[string]*recordDef             // record type definitions, by name
 	adts           map[string]*adtDef                // ADT (sum type) definitions, by name
-	aliases        map[string]ast.Type               // transparent type aliases (`using X = T`): name -> RHS
-	aliasTypes     map[string]types.Type             // resolved target of each local alias, for export
+	aliases        map[string]*aliasInfo             // transparent type aliases (`using X<ā> = T`), by name
 	aliasResolving map[string]bool                   // alias names mid-resolution, for cycle detection
-	reiAliases     map[string]types.Type             // imported alias's Go-qualified name -> resolved target
+	reiAliases     map[string]*aliasDef              // imported alias's Go-qualified name -> its params + target
 	ifaces         map[string]*ifaceDef              // interface definitions, by name
 	methods        map[string]map[string]*methodInfo // ownerType -> method -> info
 	genericMethods map[string]map[string]bool        // ownerType/iface -> method rejected as generic
@@ -249,8 +247,8 @@ func (c *checker) collect(m *ast.Module) {
 	// so errors in an unused alias still surface.
 	for _, d := range m.Decls {
 		if u, ok := d.(*ast.UsingDecl); ok {
-			if rhs, ok := c.aliases[u.Name]; ok {
-				c.resolveAlias(u.Name, rhs, posOf(u))
+			if a, ok := c.aliases[u.Name]; ok {
+				c.resolveAlias(u.Name, a, posOf(u))
 			}
 		}
 	}
@@ -429,6 +427,23 @@ func (c *checker) typeExists(name string) bool {
 
 // collectUsing registers a transparent type alias `using Name = Type`. The RHS is
 // stored unresolved and resolved on demand (resolveType / resolveAlias).
+// aliasInfo is a declared transparent alias: its type parameters and (lazily
+// resolved) target body, which references those parameters. A monomorphic alias
+// has no parameters.
+type aliasInfo struct {
+	params []*types.Var
+	byName map[string]*types.Var // parameter name -> Var, for resolving the body
+	rhs    ast.Type              // unresolved body
+	target types.Type            // resolved body (cached); references params
+}
+
+// aliasDef is the published view of an alias: its parameters and resolved target.
+// `mod.Name<ā>` instantiates target by substituting the parameters with ā.
+type aliasDef struct {
+	params []*types.Var
+	target types.Type
+}
+
 func (c *checker) collectUsing(u *ast.UsingDecl) {
 	if _, ok := types.LookupBase(u.Name); ok {
 		c.bag.Errorf(posOf(u), "cannot redefine built-in type %q", u.Name)
@@ -438,21 +453,62 @@ func (c *checker) collectUsing(u *ast.UsingDecl) {
 		c.bag.Errorf(posOf(u), "type %q is already declared", u.Name)
 		return
 	}
-	c.aliases[u.Name] = u.Type
+	params, byName := varsOf(u.Params)
+	c.aliases[u.Name] = &aliasInfo{params: params, byName: byName, rhs: u.Type}
 }
 
 // resolveAlias resolves a transparent alias's RHS, guarding against cycles
 // (`using A = B`, `using B = A`).
-func (c *checker) resolveAlias(name string, rhs ast.Type, pos token.Pos) types.Type {
+// resolveAlias resolves a transparent alias's body once (cached on the
+// aliasInfo), with its type parameters in scope so the body can reference them,
+// and guarding against cycles (`using A<a> = B<a>`, `using B<a> = A<a>`). A body
+// that mentions a type variable that is not one of the alias's parameters is an
+// error (a free variable has no meaning in a transparent alias).
+func (c *checker) resolveAlias(name string, a *aliasInfo, pos token.Pos) types.Type {
+	if a.target != nil {
+		return a.target
+	}
 	if c.aliasResolving[name] {
 		c.bag.Errorf(pos, "type alias %q is recursive", name)
 		return c.fresh()
 	}
 	c.aliasResolving[name] = true
 	defer delete(c.aliasResolving, name)
-	t := c.resolveType(rhs)
-	c.aliasTypes[name] = t // cache the resolved target so exportedIface can publish it
-	return t
+
+	savedTvars, savedXi := c.tvars, c.xi
+	c.tvars, c.xi = a.byName, nil
+	target := c.resolveType(a.rhs)
+	c.tvars, c.xi = savedTvars, savedXi
+
+	allowed := map[*types.Var]bool{}
+	for _, v := range a.params {
+		allowed[v] = true
+	}
+	types.Map(target, func(n types.Type) types.Type {
+		if v, ok := n.(*types.Var); ok && !allowed[v] {
+			c.bag.Errorf(pos, "type alias %q references undefined type variable %q", name, v.Name)
+		}
+		return n
+	})
+	a.target = target
+	return target
+}
+
+// instantiateAlias expands an alias application `Name<ā>`: it substitutes the
+// alias's parameters with the resolved arguments in its target. Arity is checked.
+func (c *checker) instantiateAlias(name string, params []*types.Var, target types.Type, args []ast.Type, pos token.Pos) types.Type {
+	if len(args) != len(params) {
+		c.bag.Errorf(pos, "type alias %s expects %d type argument(s), found %d", name, len(params), len(args))
+		return target
+	}
+	if len(params) == 0 {
+		return target
+	}
+	sub := make(map[*types.Var]types.Type, len(params))
+	for i, p := range params {
+		sub[p] = c.resolveType(args[i])
+	}
+	return types.Substitute(target, sub)
 }
 
 func posOf(n ast.Node) token.Pos {
@@ -472,11 +528,11 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 		if t.Module != "" {
 			if iface := c.reiModules[t.Module]; iface != nil {
 				name := iface.GoPkgName + "." + t.Name
-				// A `pub using` alias is transparent: resolve `mod.Alias` to the
-				// dependency's (already-qualified) target type. v1 aliases take no
-				// arguments, so any are ignored here.
-				if target, ok := c.reiAliases[name]; ok {
-					return target
+				// A `pub using` alias is transparent: resolve `mod.Alias<ā>` to the
+				// dependency's (already-qualified) target with its parameters
+				// substituted.
+				if ad, ok := c.reiAliases[name]; ok {
+					return c.instantiateAlias(name, ad.params, ad.target, t.Args, posOf(t))
 				}
 				args := make([]types.Type, len(t.Args))
 				for i, a := range t.Args {
@@ -502,14 +558,18 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 			c.bag.Errorf(posOf(t), "module %q is not imported; add `import` to name %s.%s", t.Module, t.Module, t.Name)
 			return c.fresh()
 		}
-		if t.Module == "" && len(t.Args) == 0 {
-			if base, ok := types.LookupBase(t.Name); ok {
-				return base
+		if t.Module == "" {
+			if len(t.Args) == 0 {
+				if base, ok := types.LookupBase(t.Name); ok {
+					return base
+				}
 			}
-			// A transparent alias resolves to its target, so unification sees the
-			// underlying type rather than a fresh nominal Con.
-			if rhs, ok := c.aliases[t.Name]; ok {
-				return c.resolveAlias(t.Name, rhs, posOf(t))
+			// A transparent alias resolves to its target (with type arguments
+			// substituted), so unification sees the underlying type rather than a
+			// fresh nominal Con.
+			if a, ok := c.aliases[t.Name]; ok {
+				target := c.resolveAlias(t.Name, a, posOf(t))
+				return c.instantiateAlias(t.Name, a.params, target, t.Args, posOf(t))
 			}
 		}
 		args := make([]types.Type, len(t.Args))

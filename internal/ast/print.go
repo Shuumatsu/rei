@@ -75,7 +75,11 @@ func declStr(d Decl) string {
 		b.WriteByte(')')
 		return b.String()
 	case *UsingDecl:
-		return fmt.Sprintf("(using%s %s %s)", pubStr(d.Pub), d.Name, typeStr(d.Type))
+		params := ""
+		if len(d.Params) > 0 {
+			params = fmt.Sprintf(" (tparams %s)", strings.Join(d.Params, " "))
+		}
+		return fmt.Sprintf("(using%s %s%s %s)", pubStr(d.Pub), d.Name, params, typeStr(d.Type))
 	case *InterfaceDecl:
 		var b strings.Builder
 		fmt.Fprintf(&b, "(interface%s %s", pubStr(d.Pub), d.Name)

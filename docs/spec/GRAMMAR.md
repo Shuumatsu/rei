@@ -219,7 +219,7 @@ Import     := "import" StringLit ("as" lowerIdent)?
 Decl       := "pub"? (TypeDecl | UsingDecl | InterfaceDecl | ImplDecl | FnDecl)
 
 TypeDecl   := "type" UpperIdent TypeParams? WhereClause? "=" (SumBody | RecordBody | Type) DeriveClause?
-UsingDecl  := "using" UpperIdent "=" Type     // transparent alias: Name is interchangeable with Type
+UsingDecl  := "using" UpperIdent TypeParams? "=" Type   // transparent alias: Name<ā> is interchangeable with Type
 TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
 DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
 
@@ -260,7 +260,11 @@ occur only in `impl` and `interface` blocks.
 A `using` declaration introduces a **transparent alias**: `using X = T` makes `X`
 fully interchangeable with `T` (it resolves to `T` during checking and lowers to a
 Go alias `type X = T`). This contrasts with a `type X = T` declaration, whose body
-is a fresh **nominal** type. Aliases take no type parameters in v1.
+is a fresh **nominal** type. An alias may be **parameterized** — `using Parser<a> =
+fn(State) -> Result<Parsed<a>, ParseError>` — and an application `Parser<Int>`
+resolves to the body with its parameters substituted (lowering to a Go generic
+alias `type Parser[A any] = …`). The body may reference only the alias's own
+parameters; a free type variable is an error.
 
 An `impl` on a generic type names its parameters positionally (`impl Box<a>`): they are the
 type's own parameters, carrying the same declared bounds, and a method may introduce **no**

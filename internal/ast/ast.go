@@ -101,15 +101,17 @@ type TypeDecl struct {
 
 func (*TypeDecl) isDecl() {}
 
-// UsingDecl is `using Name = Type`: a transparent type alias. Unlike a `type`
-// declaration (which introduces a fresh nominal type), Name is fully
-// interchangeable with Type — it resolves to Type during checking and lowers to
-// a Go alias `type Name = T`.
+// UsingDecl is `using Name<params> = Type`: a transparent type alias, optionally
+// parameterized. Unlike a `type` declaration (which introduces a fresh nominal
+// type), Name is fully interchangeable with Type — `Name<ā>` resolves to Type
+// with its parameters substituted during checking, and it lowers to a Go alias
+// `type Name[Ā any] = T`.
 type UsingDecl struct {
 	span
-	Pub  bool
-	Name string
-	Type Type
+	Pub    bool
+	Name   string
+	Params []string // type parameter names (lowerIdent); nil for a monomorphic alias
+	Type   Type
 }
 
 func (*UsingDecl) isDecl() {}

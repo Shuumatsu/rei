@@ -201,6 +201,45 @@ func TestProjectConsumesTransitiveType(t *testing.T) {
 	}
 }
 
+// TestGenericAliasCompiles proves a generic `using` alias lowers to a valid Go
+// generic type alias (`type Name[A any] = T`, Go 1.24+) and that a use of it,
+// transparently expanded, compiles.
+func TestGenericAliasCompiles(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	mustMkdir(t, src)
+	mustWrite(t, filepath.Join(src, "go.mod"), "module example.com/g\n\ngo 1.26\n")
+	mustWrite(t, filepath.Join(src, "boxlib.rei"),
+		"pub type Box<a> = { item: a }\n\n"+
+			"pub using Maker<a> = fn(a) -> Box<a>\n\n"+
+			"pub fn use_maker(m: Maker<Int>, x: Int) -> Box<Int> { m(x) }\n")
+	pr := BuildProject(src)
+	if ProjectHasErrors(pr) {
+		t.Fatalf("build failed:\n%s", RenderProjectDiagnostics(pr))
+	}
+	var mb *ModuleBuild
+	for _, m := range pr.Modules {
+		if m.Name == "boxlib" {
+			mb = m
+		}
+	}
+	if mb == nil {
+		t.Fatal("no boxlib module built")
+	}
+	if !strings.Contains(mb.Go, "type Maker[A any] = func(A) Box[A]") {
+		t.Errorf("expected a generic Go alias `type Maker[A any] = …`, got:\n%s", mb.Go)
+	}
+	out := filepath.Join(root, "out")
+	mustMkdir(t, out)
+	mustWrite(t, filepath.Join(out, "go.mod"), "module example.com/g\n\ngo 1.26\n")
+	mustWrite(t, filepath.Join(out, "boxlib.go"), mb.Go)
+	cmd := exec.Command("go", "build", "./...")
+	cmd.Dir = out
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated generic-alias Go failed to compile: %v\n%s", err, combined)
+	}
+}
+
 // TestLooksLikeDRei guards the heuristic that distinguishes a malformed rei
 // interface (which a `(module …)` header self-identifies) from an unrelated file
 // that merely shares the <base>.d.rei name in a Go FFI package — the latter must

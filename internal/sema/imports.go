@@ -146,10 +146,12 @@ func (c *checker) surfaceReiTypes(iface *ModuleIface) {
 		}
 		c.methods[q] = qm
 	}
-	for name, target := range iface.Aliases {
-		// A transparent alias: record its (qualified) target so `mod.Alias` resolves
-		// to it. resolveType consults c.reiAliases before treating mod.T as nominal.
-		c.reiAliases[pkg+"."+name] = qual(target)
+	for name, ad := range iface.Aliases {
+		// A transparent alias: record its parameters and (qualified) target so
+		// `mod.Alias<ā>` expands to it. resolveType consults c.reiAliases before
+		// treating mod.T as nominal. Parameters are the alias's own Vars (left
+		// intact); only the target's references to this module's types are qualified.
+		c.reiAliases[pkg+"."+name] = &aliasDef{params: ad.params, target: qual(ad.target)}
 	}
 }
 

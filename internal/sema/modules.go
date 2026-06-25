@@ -31,7 +31,7 @@ type ModuleIface struct {
 	Records      map[string]*recordDef             // exported record type -> definition (by bare name)
 	Interfaces   map[string]*ifaceDef              // exported interface -> definition (by bare name)
 	Methods      map[string]map[string]*methodInfo // exported type -> its method set (from impl blocks)
-	Aliases      map[string]types.Type             // exported `pub using` alias -> resolved (transparent) target
+	Aliases      map[string]*aliasDef              // exported `pub using` alias -> its params + resolved target
 	Deps         []string                          // Go import paths of the rei modules this one depends on
 }
 
@@ -44,7 +44,7 @@ func newModuleIface() *ModuleIface {
 		Records:    map[string]*recordDef{},
 		Interfaces: map[string]*ifaceDef{},
 		Methods:    map[string]map[string]*methodInfo{},
-		Aliases:    map[string]types.Type{},
+		Aliases:    map[string]*aliasDef{},
 	}
 }
 
@@ -82,8 +82,8 @@ func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
 			}
 		case *ast.UsingDecl:
 			if d.Pub {
-				if target, ok := c.aliasTypes[d.Name]; ok {
-					iface.Aliases[d.Name] = target
+				if a, ok := c.aliases[d.Name]; ok && a.target != nil {
+					iface.Aliases[d.Name] = &aliasDef{params: a.params, target: a.target}
 				}
 			}
 		}

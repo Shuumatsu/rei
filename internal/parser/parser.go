@@ -276,14 +276,16 @@ func (p *parser) parseOptWhere() []*ast.Bound {
 	return bounds
 }
 
-// parseUsingDecl parses a transparent type alias `using Name = Type`. Unlike
-// `type`, it takes no parameters, `where`, or `derive` in v1.
+// parseUsingDecl parses a transparent type alias `using Name<params> = Type`.
+// Like `type`, the name may take type parameters; unlike `type` it has no
+// `where` or `derive`.
 func (p *parser) parseUsingDecl(pub bool, start token.Pos) *ast.UsingDecl {
 	p.expect(token.USING)
 	name := p.expect(token.UIDENT)
+	params := p.parseOptTypeParams()
 	p.expect(token.ASSIGN)
 	p.skipNewlines()
-	u := &ast.UsingDecl{Pub: pub, Name: name.Lit, Type: p.parseType()}
+	u := &ast.UsingDecl{Pub: pub, Name: name.Lit, Params: params, Type: p.parseType()}
 	u.NewSpanInto(start, p.prevEnd())
 	return u
 }

@@ -15,6 +15,31 @@ func TestFFINamedTypeMethod(t *testing.T) {
 	}
 }
 
+// TestGenericUsingAlias covers parameterized transparent aliases: an applied
+// alias resolves to its substituted body, arity is checked, and a free type
+// variable on an alias body (one not bound by the alias's parameters) is an
+// error.
+func TestGenericUsingAlias(t *testing.T) {
+	ok := "pub type Box<a> = { item: a }\n" +
+		"pub using Maker<a> = fn(a) -> Box<a>\n" +
+		"pub fn use_maker(m: Maker<Int>, x: Int) -> Box<Int> { m(x) }"
+	if got := checkSrc(t, ok); got != "" {
+		t.Errorf("generic alias should type-check, got: %s", got)
+	}
+
+	arity := "pub using P<a> = fn(a) -> a\nfn f(g: P<Int, Int>) -> Int { 0 }"
+	if got := checkSrc(t, arity); !strings.Contains(got, "expects 1 type argument") {
+		t.Errorf("expected an arity error, got: %q", got)
+	}
+
+	// A non-generic alias whose body mentions a bare type variable is rejected
+	// (previously it silently produced invalid Go).
+	free := "using F = fn(a) -> a\nfn f() -> Int { 0 }"
+	if got := checkSrc(t, free); !strings.Contains(got, "undefined type variable") {
+		t.Errorf("expected a free-variable error, got: %q", got)
+	}
+}
+
 func TestInherentMethod(t *testing.T) {
 	src := "type P = { x: Int, y: Int }\nimpl P { fn sum(&self) -> Int { self.x + self.y } }\n" +
 		"fn f(p: P) -> Int { p.sum() }"
