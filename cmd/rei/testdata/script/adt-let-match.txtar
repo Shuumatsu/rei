@@ -1,0 +1,16 @@
+# A let-bound ADT value matched in the same scope: the binding must carry the ADT
+# interface type (not the concrete variant struct), else the Go type-switch the
+# match lowers to would be ill-typed ("x is not an interface").
+exec rei run prog.rei
+stdout '^7$'
+
+-- prog.rei --
+type Opt = Has(Int) | Empty
+
+fn main() -> Unit {
+  let o = Opt.Has(7)
+  match o {
+    .Has(v) -> print_int(v)
+    .Empty  -> print_int(0)
+  }
+}

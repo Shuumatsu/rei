@@ -443,6 +443,12 @@ func isUnitType(t ast.Type) bool {
 // comparability/ordering and only contribute capabilities (handled in the
 // checker), so they need no method here.
 func (e *emitter) deriveMethods(td *ast.TypeDecl) []goast.Decl {
+	// An ADT is a Go interface, which cannot be a method receiver — the derived
+	// methods live on each variant struct instead (the param/result types that
+	// name the owner use the ADT interface).
+	if sum, ok := td.Body.(*ast.SumBody); ok {
+		return e.deriveMethodsADT(td, sum)
+	}
 	recv := func() *goast.FieldList {
 		return &goast.FieldList{List: []*goast.Field{field("self", instantiate(ident(td.Name), typeParamArgs(td.Params)))}}
 	}
@@ -470,6 +476,46 @@ func (e *emitter) deriveMethods(td *ast.TypeDecl) []goast.Decl {
 				Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(recvT())},
 				Body: &goast.BlockStmt{List: []goast.Stmt{ret(ident("self"))}},
 			})
+		}
+	}
+	return decls
+}
+
+// deriveMethodsADT emits a sum type's derived methods on each variant struct
+// (an ADT is a Go interface, so it cannot be the receiver). Param/result types
+// that name the owner use the ADT interface, so the signatures are uniform
+// across variants and match the interface's method set.
+func (e *emitter) deriveMethodsADT(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
+	ifaceT := func() goast.Expr { return instantiate(ident(td.Name), typeParamArgs(td.Params)) }
+	recvOf := func(structName string) *goast.FieldList {
+		return &goast.FieldList{List: []*goast.Field{field("self", instantiate(ident(structName), typeParamArgs(td.Params)))}}
+	}
+	var decls []goast.Decl
+	for _, d := range td.Derives {
+		for _, v := range sum.Variants {
+			structName := td.Name + v.Name
+			switch d {
+			case "Show":
+				e.imports["fmt"] = true
+				decls = append(decls, &goast.FuncDecl{
+					Recv: recvOf(structName), Name: ident("Show"),
+					Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(ident("string"))},
+					Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("fmt", "Sprintf"), strLit("%v"), ident("self")))}},
+				})
+			case "Eq":
+				e.imports["reflect"] = true
+				decls = append(decls, &goast.FuncDecl{
+					Recv: recvOf(structName), Name: ident("Eq"),
+					Type: &goast.FuncType{Params: &goast.FieldList{List: []*goast.Field{field("o", ifaceT())}}, Results: results(ident("bool"))},
+					Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("reflect", "DeepEqual"), ident("self"), ident("o")))}},
+				})
+			case "Clone":
+				decls = append(decls, &goast.FuncDecl{
+					Recv: recvOf(structName), Name: ident("Clone"),
+					Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(ifaceT())},
+					Body: &goast.BlockStmt{List: []goast.Stmt{ret(ident("self"))}},
+				})
+			}
 		}
 	}
 	return decls
@@ -771,17 +817,34 @@ func (e *emitter) useStmt(u *ast.UseStmt, expected types.Type) []goast.Stmt {
 func (e *emitter) letDecl(goName string, s *ast.LetStmt, rhs goast.Expr) goast.Stmt {
 	if s.Type != nil {
 		if t := e.info.Types[s.Init]; t != nil && (types.IsIntegral(t) || types.IsFloating(t)) {
-			return &goast.DeclStmt{Decl: &goast.GenDecl{
-				Tok: gotoken.VAR,
-				Specs: []goast.Spec{&goast.ValueSpec{
-					Names:  []*goast.Ident{ident(goName)},
-					Type:   e.goType(t),
-					Values: []goast.Expr{rhs},
-				}},
-			}}
+			return varDecl(goName, e.goType(t), rhs)
+		}
+	}
+	// A constructor RHS lowers to a *concrete* variant struct; if the binding's
+	// type is an ADT (a sealed interface), bind it at the interface type — else Go
+	// `:=` infers the concrete variant and a later `match` (a type-switch, which
+	// requires an interface) would not type-check.
+	if _, isCon := s.Init.(*ast.Constructor); isCon {
+		if t := types.Force(e.info.Types[s.Init]); t != nil {
+			if con, ok := t.(*types.Con); ok && e.isADT(con) {
+				return varDecl(goName, e.goType(t), rhs)
+			}
 		}
 	}
 	return define(ident(goName), rhs)
+}
+
+// varDecl emits `var name Type = value` (used where a `:=` would infer the wrong
+// Go type — a pinned numeric width, or an ADT interface over a concrete variant).
+func varDecl(name string, goType, value goast.Expr) goast.Stmt {
+	return &goast.DeclStmt{Decl: &goast.GenDecl{
+		Tok: gotoken.VAR,
+		Specs: []goast.Spec{&goast.ValueSpec{
+			Names:  []*goast.Ident{ident(name)},
+			Type:   goType,
+			Values: []goast.Expr{value},
+		}},
+	}}
 }
 
 // stmt emits one statement; rest is the statements that follow it in the block,

@@ -72,6 +72,6 @@ func (self ShapeWide) Area() int {
 
 func main() {
 	p := Point{X: 3, Y: 4}
-	sq := ShapeSquare{5}
+	var sq Shape = ShapeSquare{5}
 	fmt.Println(p.Manhattan() + sq.Area())
 }

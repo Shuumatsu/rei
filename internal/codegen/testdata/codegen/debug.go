@@ -158,8 +158,8 @@ func (ShapeRect) isShape() {
 
 func main() {
 	p := Point{X: 1, Y: 2}
-	s := ShapeRect{3.0, 4.0}
-	opt := OptionSome[int]{42}
+	var s Shape = ShapeRect{3.0, 4.0}
+	var opt Option[int] = OptionSome[int]{42}
 	pair := Tuple2[int, string]{7, "hi"}
 	xs := []int{10, 20, 30}
 	os.Stderr.WriteString(reiShow(p) + "\n")

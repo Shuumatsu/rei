@@ -77,7 +77,7 @@ func name(c Color) int {
 }
 
 func main() {
-	s := ShapeCircle{2.0}
+	var s Shape = ShapeCircle{2.0}
 	_ = s
 	fmt.Println(name(ColorGreen{}))
 }
