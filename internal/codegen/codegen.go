@@ -802,6 +802,9 @@ func (e *emitter) blockStmts(b *ast.Block, expected types.Type) []goast.Stmt {
 // statement when the surrounding type is Unit.
 func (e *emitter) tailStmt(x ast.Expr, expected types.Type) []goast.Stmt {
 	if types.IsUnit(expected) || expected == nil {
+		if isUnitLiteral(x) {
+			return nil
+		}
 		return []goast.Stmt{&goast.ExprStmt{X: e.expr(x)}}
 	}
 	return []goast.Stmt{ret(e.expr(x))}
@@ -882,6 +885,9 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 			return []goast.Stmt{rawStmt("/* unsupported let pattern */")}
 		}
 	case *ast.ExprStmt:
+		if isUnitLiteral(s.X) {
+			return nil
+		}
 		return []goast.Stmt{&goast.ExprStmt{X: e.expr(s.X)}}
 	case *ast.AssignStmt:
 		return []goast.Stmt{&goast.AssignStmt{
@@ -892,6 +898,11 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 	default:
 		return []goast.Stmt{rawStmt("/* unsupported statement */")}
 	}
+}
+
+func isUnitLiteral(x ast.Expr) bool {
+	lit, ok := x.(*ast.Literal)
+	return ok && lit.Lit == "()"
 }
 
 func mentionsAny(name string, stmts []ast.Stmt) bool {

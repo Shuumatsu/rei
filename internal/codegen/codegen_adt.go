@@ -8,6 +8,7 @@ import (
 
 	"rei/internal/ast"
 	"rei/internal/sema"
+	"rei/internal/token"
 	"rei/internal/types"
 )
 
@@ -80,6 +81,9 @@ func (e *emitter) iife(rt types.Type, body []goast.Stmt) goast.Expr {
 // type-switch; Bool/literal scrutinees a value switch.
 func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
 	scrutT := types.Force(e.info.Types[x.Scrutinee])
+	if matchNeedsIfChain(x) {
+		return e.ifChainMatchStmts(x, scrutT, rt)
+	}
 	if con, ok := scrutT.(*types.Con); ok && e.isADT(con) {
 		return e.typeSwitchStmts(x, con, rt)
 	}
@@ -90,6 +94,279 @@ func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
 		return e.tupleMatchStmts(x, rt)
 	}
 	return e.valueSwitchStmts(x, rt)
+}
+
+// matchNeedsIfChain reports whether a match uses forms that cannot be represented
+// by a plain Go switch/type-switch case without losing semantics: guards, list
+// patterns, or nested refutable sub-patterns such as `.Ok(true)`.
+func matchNeedsIfChain(x *ast.MatchExpr) bool {
+	for _, arm := range x.Arms {
+		if arm.Guard != nil || patternNeedsIfChain(arm.Pat, true) {
+			return true
+		}
+	}
+	return false
+}
+
+func patternNeedsIfChain(p ast.Pattern, top bool) bool {
+	switch p := p.(type) {
+	case *ast.OrPat:
+		for _, alt := range p.Alts {
+			if patternNeedsIfChain(alt, top) {
+				return true
+			}
+		}
+	case *ast.AsPat:
+		return true
+	case *ast.ListPat:
+		return true
+	case *ast.ConPat:
+		if !top {
+			return true
+		}
+		for _, sub := range p.Args {
+			if patternNeedsIfChain(sub, false) {
+				return true
+			}
+		}
+		for _, fp := range p.Fields {
+			if fp.Pat != nil && patternNeedsIfChain(fp.Pat, false) {
+				return true
+			}
+		}
+	case *ast.RecordPat:
+		if !top {
+			return true
+		}
+		for _, fp := range p.Fields {
+			if fp.Pat != nil && patternNeedsIfChain(fp.Pat, false) {
+				return true
+			}
+		}
+	case *ast.TuplePat:
+		if !top {
+			return true
+		}
+		for _, sub := range p.Elems {
+			if patternNeedsIfChain(sub, false) {
+				return true
+			}
+		}
+	case *ast.LitPat:
+		return !top
+	}
+	return false
+}
+
+type patLowering struct {
+	prologue []goast.Stmt
+	cond     goast.Expr
+	binds    []goast.Stmt
+}
+
+func (e *emitter) ifChainMatchStmts(x *ast.MatchExpr, scrutT, rt types.Type) []goast.Stmt {
+	tmp := e.freshTmp()
+	out := []goast.Stmt{define(ident(tmp), e.expr(x.Scrutinee))}
+	done := false
+	for _, arm := range x.Arms {
+		for _, pat := range flattenOr(arm.Pat) {
+			e.pushScope()
+			lowered := e.lowerPattern(pat, ident(tmp), scrutT)
+			body := append([]goast.Stmt{}, lowered.binds...)
+			if arm.Guard != nil {
+				body = append(body, &goast.IfStmt{
+					Cond: e.expr(arm.Guard),
+					Body: &goast.BlockStmt{List: e.matchArmExit(arm, rt)},
+				})
+			} else {
+				body = append(body, e.matchArmExit(arm, rt)...)
+			}
+			e.popScope()
+
+			if lowered.cond == nil && arm.Guard == nil {
+				out = append(out, &goast.BlockStmt{List: append(lowered.prologue, body...)})
+				done = true
+				break
+			}
+			ifBody := &goast.BlockStmt{List: body}
+			block := append([]goast.Stmt{}, lowered.prologue...)
+			block = append(block, &goast.IfStmt{Cond: trueExpr(lowered.cond), Body: ifBody})
+			out = append(out, &goast.BlockStmt{List: block})
+		}
+		if done {
+			break
+		}
+	}
+	if !done {
+		out = append(out, &goast.ExprStmt{X: call(ident("panic"), strLit("unreachable: non-exhaustive match"))})
+	}
+	return out
+}
+
+func (e *emitter) matchArmExit(arm *ast.MatchArm, rt types.Type) []goast.Stmt {
+	body := e.tailStmt(arm.Body, rt)
+	if rt == nil || types.IsUnit(rt) {
+		body = append(body, &goast.ReturnStmt{})
+	}
+	return body
+}
+
+func trueExpr(cond goast.Expr) goast.Expr {
+	if cond == nil {
+		return ident("true")
+	}
+	return cond
+}
+
+func andCond(left, right goast.Expr) goast.Expr {
+	switch {
+	case left == nil:
+		return right
+	case right == nil:
+		return left
+	default:
+		return &goast.BinaryExpr{X: left, Op: gotoken.LAND, Y: right}
+	}
+}
+
+func (e *emitter) lowerPattern(p ast.Pattern, path goast.Expr, typ types.Type) patLowering {
+	switch p := p.(type) {
+	case *ast.WildcardPat:
+		return patLowering{}
+	case *ast.BindPat:
+		return patLowering{binds: e.bindPatternName(p.Name, path)}
+	case *ast.LitPat:
+		return patLowering{cond: binaryExpr(token.EQ, path, litPatGo(p))}
+	case *ast.AsPat:
+		lowered := e.lowerPattern(p.Pat, path, typ)
+		lowered.binds = append(lowered.binds, e.bindPatternName(p.Name, path)...)
+		return lowered
+	case *ast.TuplePat:
+		var out patLowering
+		for i, sub := range p.Elems {
+			subLower := e.lowerPattern(sub, sel(path, "F"+strconv.Itoa(i)), nil)
+			out.prologue = append(out.prologue, subLower.prologue...)
+			out.cond = andCond(out.cond, subLower.cond)
+			out.binds = append(out.binds, subLower.binds...)
+		}
+		return out
+	case *ast.ListPat:
+		return e.lowerListPattern(p, path)
+	case *ast.ConPat:
+		return e.lowerConPattern(p, path, typ)
+	case *ast.RecordPat:
+		var out patLowering
+		for _, fp := range p.Fields {
+			subPath := sel(path, exported(fp.Name))
+			if fp.Pat == nil {
+				out.binds = append(out.binds, e.bindPatternName(fp.Name, subPath)...)
+				continue
+			}
+			subLower := e.lowerPattern(fp.Pat, subPath, nil)
+			out.prologue = append(out.prologue, subLower.prologue...)
+			out.cond = andCond(out.cond, subLower.cond)
+			out.binds = append(out.binds, subLower.binds...)
+		}
+		return out
+	default:
+		return patLowering{}
+	}
+}
+
+func (e *emitter) lowerListPattern(p *ast.ListPat, path goast.Expr) patLowering {
+	n := len(p.Elems)
+	lenCall := call(ident("len"), path)
+	op := gotoken.EQL
+	if p.HasRest {
+		op = gotoken.GEQ
+	}
+	out := patLowering{cond: &goast.BinaryExpr{
+		X:  lenCall,
+		Op: op,
+		Y:  &goast.BasicLit{Kind: gotoken.INT, Value: strconv.Itoa(n)},
+	}}
+	for i, sub := range p.Elems {
+		elem := &goast.IndexExpr{
+			X:     path,
+			Index: &goast.BasicLit{Kind: gotoken.INT, Value: strconv.Itoa(i)},
+		}
+		subLower := e.lowerPattern(sub, elem, nil)
+		out.prologue = append(out.prologue, subLower.prologue...)
+		out.cond = andCond(out.cond, subLower.cond)
+		out.binds = append(out.binds, subLower.binds...)
+	}
+	if p.HasRest && p.Rest != "" {
+		rest := &goast.SliceExpr{
+			X:   path,
+			Low: &goast.BasicLit{Kind: gotoken.INT, Value: strconv.Itoa(n)},
+		}
+		out.binds = append(out.binds, e.bindPatternName(p.Rest, rest)...)
+	}
+	return out
+}
+
+func (e *emitter) lowerConPattern(p *ast.ConPat, path goast.Expr, typ types.Type) patLowering {
+	ref := e.info.Cons[p]
+	if ref == nil {
+		return patLowering{}
+	}
+	e.noteADT(ref.ADT)
+	con, _ := types.Force(typ).(*types.Con)
+	var targs []goast.Expr
+	if con != nil {
+		targs = e.goTypeArgs(con.Args)
+	}
+	valueTmp := e.freshTmp()
+	okTmp := e.freshTmp()
+	out := patLowering{
+		prologue: []goast.Stmt{&goast.AssignStmt{
+			Lhs: []goast.Expr{ident(valueTmp), ident(okTmp)},
+			Tok: gotoken.DEFINE,
+			Rhs: []goast.Expr{&goast.TypeAssertExpr{
+				X:    path,
+				Type: instantiate(variantType(ref.ADT, ref.Variant), targs),
+			}},
+		}, blank(ident(valueTmp))},
+		cond: ident(okTmp),
+	}
+	v := e.variants[ref.ADT+"."+ref.Variant]
+	if v == nil {
+		return out
+	}
+	if p.Fields != nil {
+		for _, fp := range p.Fields {
+			subPath := sel(ident(valueTmp), exported(fp.Name))
+			if fp.Pat == nil {
+				out.binds = append(out.binds, e.bindPatternName(fp.Name, subPath)...)
+				continue
+			}
+			subLower := e.lowerPattern(fp.Pat, subPath, nil)
+			out.prologue = append(out.prologue, subLower.prologue...)
+			out.cond = andCond(out.cond, subLower.cond)
+			out.binds = append(out.binds, subLower.binds...)
+		}
+		return out
+	}
+	for i, sub := range p.Args {
+		if i >= len(v.Fields) {
+			break
+		}
+		field := variantFieldName(v.Fields[i], i)
+		subLower := e.lowerPattern(sub, sel(ident(valueTmp), field), nil)
+		out.prologue = append(out.prologue, subLower.prologue...)
+		out.cond = andCond(out.cond, subLower.cond)
+		out.binds = append(out.binds, subLower.binds...)
+	}
+	return out
+}
+
+func (e *emitter) bindPatternName(name string, rhs goast.Expr) []goast.Stmt {
+	if name == "_" {
+		return nil
+	}
+	goName := e.declare(name)
+	id := ident(goName)
+	return []goast.Stmt{define(id, rhs), blank(id)}
 }
 
 // tupleMatchStmts lowers a match on a tuple scrutinee to an if-else chain. A

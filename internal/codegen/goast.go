@@ -110,7 +110,17 @@ var assignToks = map[token.Kind]gotoken.Token{
 
 // binaryExpr builds a Go binary operation from a rei operator kind.
 func binaryExpr(op token.Kind, x, y goast.Expr) goast.Expr {
-	return &goast.BinaryExpr{X: x, Op: binaryToks[op], Y: y}
+	return &goast.BinaryExpr{X: binaryOperand(x), Op: binaryToks[op], Y: binaryOperand(y)}
+}
+
+// binaryOperand parenthesizes composite literals in binary expressions. Go's
+// grammar otherwise parses `if x == T{} {` ambiguously as the start of the `if`
+// block; `(T{})` is the valid expression operand.
+func binaryOperand(x goast.Expr) goast.Expr {
+	if _, ok := x.(*goast.CompositeLit); ok {
+		return &goast.ParenExpr{X: x}
+	}
+	return x
 }
 
 // unaryExpr builds a Go prefix operation from a rei unary operator kind.
