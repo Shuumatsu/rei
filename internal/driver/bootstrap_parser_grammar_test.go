@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"rei.dev/shared/token"
 	"rei/internal/lexer"
-	"rei/internal/token"
 )
 
 func TestBootstrapParserParsesRepresentativeModule(t *testing.T) {

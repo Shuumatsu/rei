@@ -5,7 +5,7 @@ import (
 	gotoken "go/token"
 	"strconv"
 
-	"rei/internal/token"
+	"rei.dev/shared/token"
 )
 
 // Low-level go/ast construction helpers. The code generator builds a real Go

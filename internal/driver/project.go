@@ -19,12 +19,12 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"rei.dev/shared/diag"
+	"rei.dev/shared/source"
+	"rei.dev/shared/token"
 	"rei/internal/ast"
 	"rei/internal/codegen"
-	"rei/internal/diag"
 	"rei/internal/sema"
-	"rei/internal/source"
-	"rei/internal/token"
 )
 
 // projModulePath is the default Go module path for a project with no go.mod;

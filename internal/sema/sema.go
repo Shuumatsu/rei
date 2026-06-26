@@ -9,10 +9,10 @@
 package sema
 
 import (
+	"rei.dev/shared/diag"
+	"rei.dev/shared/token"
 	"rei/internal/ast"
-	"rei/internal/diag"
 	"rei/internal/ffi"
-	"rei/internal/token"
 	"rei/internal/types"
 )
 

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/source"
-	"rei/internal/token"
+	"rei.dev/shared/source"
+	"rei.dev/shared/token"
 )
 
 func TestRenderCaret(t *testing.T) {

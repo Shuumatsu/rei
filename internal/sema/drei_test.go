@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/diag"
+	"rei.dev/shared/diag"
+	"rei.dev/shared/token"
 	"rei/internal/parser"
 	"rei/internal/stdlib"
-	"rei/internal/token"
 	"rei/internal/types"
 )
 

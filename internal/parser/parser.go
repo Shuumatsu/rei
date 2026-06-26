@@ -21,10 +21,10 @@ package parser
 import (
 	"fmt"
 
+	"rei.dev/shared/diag"
+	"rei.dev/shared/token"
 	"rei/internal/ast"
-	"rei/internal/diag"
 	"rei/internal/lexer"
-	"rei/internal/token"
 )
 
 type parser struct {

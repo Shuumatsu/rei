@@ -1,8 +1,8 @@
 package sema
 
 import (
+	"rei.dev/shared/diag"
 	"rei/internal/ast"
-	"rei/internal/diag"
 	"rei/internal/types"
 )
 

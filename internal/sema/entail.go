@@ -1,7 +1,7 @@
 package sema
 
 import (
-	"rei/internal/token"
+	"rei.dev/shared/token"
 	"rei/internal/types"
 )
 

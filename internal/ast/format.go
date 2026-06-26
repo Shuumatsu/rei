@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rei/internal/token"
+	"rei.dev/shared/token"
 )
 
 // Format pretty-prints a Module back to canonical rei source (the `rei fmt`

@@ -3,7 +3,7 @@ package lexer
 import (
 	"testing"
 
-	"rei/internal/token"
+	"rei.dev/shared/token"
 )
 
 // kinds lexes src and returns the token kinds, dropping the trailing EOF. It

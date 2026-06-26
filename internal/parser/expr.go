@@ -3,8 +3,8 @@ package parser
 import (
 	"strconv"
 
+	"rei.dev/shared/token"
 	"rei/internal/ast"
-	"rei/internal/token"
 )
 
 // Expression parsing: a Pratt (precedence-climbing) parser over the operator

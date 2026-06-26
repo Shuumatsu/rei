@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rei/internal/token"
+	"rei.dev/shared/token"
 )
 
 // Expression and pattern formatting for `rei fmt`. fmtExpr parenthesizes a

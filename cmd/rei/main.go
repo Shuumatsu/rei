@@ -11,13 +11,13 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"rei.dev/shared/diag"
+	"rei.dev/shared/source"
+	"rei.dev/shared/token"
 	"rei/internal/ast"
-	"rei/internal/diag"
 	"rei/internal/driver"
 	"rei/internal/lexer"
 	"rei/internal/parser"
-	"rei/internal/source"
-	"rei/internal/token"
 )
 
 func main() {

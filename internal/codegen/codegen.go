@@ -22,10 +22,10 @@ import (
 	"strings"
 	"unicode"
 
+	"rei.dev/shared/token"
 	"rei/internal/ast"
 	"rei/internal/ffi"
 	"rei/internal/sema"
-	"rei/internal/token"
 	"rei/internal/types"
 )
 

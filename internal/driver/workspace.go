@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"rei.dev/shared/token"
 	"rei/internal/sema"
-	"rei/internal/token"
 )
 
 // workspaceTarget is one rei package provided by a Go workspace module.

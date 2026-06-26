@@ -5,7 +5,7 @@
 // checking without churning the tree.
 package ast
 
-import "rei/internal/token"
+import "rei.dev/shared/token"
 
 // Node is any AST node; every node reports the span it covers.
 type Node interface {

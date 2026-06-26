@@ -7,6 +7,7 @@ require (
 	github.com/urfave/cli/v3 v3.10.0
 	golang.org/x/mod v0.37.0
 	golang.org/x/tools v0.46.0
+	rei.dev/shared v0.0.0
 )
 
 require (

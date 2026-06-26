@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"rei/internal/source"
-	"rei/internal/token"
+	"rei.dev/shared/source"
+	"rei.dev/shared/token"
 )
 
 // Severity classifies a diagnostic.

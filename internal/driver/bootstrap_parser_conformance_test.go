@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"rei.dev/shared/token"
 	"rei/internal/lexer"
-	"rei/internal/token"
 )
 
 func TestBootstrapParserAcceptsExistingFixtures(t *testing.T) {

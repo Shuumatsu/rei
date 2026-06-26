@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"rei.dev/shared/token"
 	"rei/internal/ast"
 	"rei/internal/sema"
-	"rei/internal/token"
 	"rei/internal/types"
 )
 

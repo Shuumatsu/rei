@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rei/internal/token"
+	"rei.dev/shared/token"
 )
 
 // Print renders a Module as a deterministic S-expression — one import/declaration

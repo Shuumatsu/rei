@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"strings"
 
-	"rei/internal/diag"
-	"rei/internal/token"
+	"rei.dev/shared/diag"
+	"rei.dev/shared/token"
 )
 
 // Lexer scans a single source string.
