@@ -3,9 +3,9 @@ package sema
 import (
 	"strings"
 
+	"rei.dev/ffi"
 	"rei.dev/syntax/ast"
-	"rei/internal/ffi"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // This file handles interfaces, impl blocks, methods, and `derive` (STATICS.md

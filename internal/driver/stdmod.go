@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"rei.dev/stdlib"
 	"rei/internal/codegen"
 	"rei/internal/sema"
-	"rei/internal/stdlib"
 )
 
 // stdModulePath is the Go module path of the shared rei standard library; it must

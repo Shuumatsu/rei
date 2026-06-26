@@ -2,7 +2,7 @@ package sema
 
 import (
 	"rei.dev/syntax/ast"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // Typing for closures (C-Lam), tuples (S-Tup), list literals (C-List), indexing,

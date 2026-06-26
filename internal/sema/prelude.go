@@ -5,9 +5,9 @@ import (
 	"sync"
 
 	"rei.dev/shared/token"
+	"rei.dev/stdlib"
 	"rei.dev/syntax/ast"
-	"rei/internal/stdlib"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // The prelude (STATICS.md §4, DYNAMICS.md §3/§5). Option and Result are built-in

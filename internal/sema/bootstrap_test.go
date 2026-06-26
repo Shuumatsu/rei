@@ -3,8 +3,8 @@ package sema_test
 import (
 	"testing"
 
+	"rei.dev/stdlib"
 	"rei/internal/sema"
-	"rei/internal/stdlib"
 )
 
 // TestStdlibBootstraps checks that every rei standard-library module type-checks

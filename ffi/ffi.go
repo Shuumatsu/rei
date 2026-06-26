@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // FnSig is an imported function or method surfaced as a rei signature. All

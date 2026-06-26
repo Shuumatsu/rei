@@ -4,9 +4,9 @@ import (
 	"strconv"
 	"strings"
 
+	"rei.dev/ffi"
 	"rei.dev/syntax/ast"
-	"rei/internal/ffi"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // Import handling (DYNAMICS.md §6): each `import "pkg"` loads the Go package and

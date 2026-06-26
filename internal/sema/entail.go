@@ -2,7 +2,7 @@ package sema
 
 import (
 	"rei.dev/shared/token"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // Bound entailment Σ;Ξ ⊨ τ : κ (STATICS.md §5): "type τ has capability κ".

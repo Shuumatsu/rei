@@ -9,11 +9,11 @@
 package sema
 
 import (
+	"rei.dev/ffi"
 	"rei.dev/shared/diag"
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
-	"rei/internal/ffi"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // Info carries the results of checking that code generation consumes.

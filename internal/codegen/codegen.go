@@ -22,11 +22,11 @@ import (
 	"strings"
 	"unicode"
 
+	"rei.dev/ffi"
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
-	"rei/internal/ffi"
+	"rei.dev/typesys"
 	"rei/internal/sema"
-	"rei/internal/types"
 )
 
 type emitter struct {

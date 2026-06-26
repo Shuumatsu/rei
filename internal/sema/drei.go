@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"rei.dev/syntax/ast"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // .d.rei is the serialized public interface of a compiled rei module — the

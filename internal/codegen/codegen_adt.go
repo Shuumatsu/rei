@@ -8,8 +8,8 @@ import (
 
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
+	"rei.dev/typesys"
 	"rei/internal/sema"
-	"rei/internal/types"
 )
 
 // This file emits constructors and control-flow expressions (match, if, block).

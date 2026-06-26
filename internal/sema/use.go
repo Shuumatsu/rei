@@ -2,7 +2,7 @@ package sema
 
 import (
 	"rei.dev/syntax/ast"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // `use` — the monadic flattener (GRAMMAR.md §10, DYNAMICS.md §1/§5).

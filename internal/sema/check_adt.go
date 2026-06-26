@@ -3,7 +3,7 @@ package sema
 import (
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // This file types constructors, `match`, `if`, and patterns (STATICS.md §7, §9).

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"rei.dev/syntax/ast"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // Exhaustiveness checking via Maranget's usefulness algorithm (STATICS.md §9.2):

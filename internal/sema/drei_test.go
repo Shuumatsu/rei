@@ -6,9 +6,9 @@ import (
 
 	"rei.dev/shared/diag"
 	"rei.dev/shared/token"
+	"rei.dev/stdlib"
 	"rei.dev/syntax/parser"
-	"rei/internal/stdlib"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // richModule exercises every part of a module's public surface that the .d.rei

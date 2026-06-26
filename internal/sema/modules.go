@@ -3,7 +3,7 @@ package sema
 import (
 	"rei.dev/shared/diag"
 	"rei.dev/syntax/ast"
-	"rei/internal/types"
+	"rei.dev/typesys"
 )
 
 // Cross-module references (the rei side of the module system): a rei `import` of
