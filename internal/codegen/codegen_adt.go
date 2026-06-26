@@ -24,15 +24,7 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 	if ref == nil {
 		return rawExpr("/* unresolved constructor */")
 	}
-	// A constructor is enough to require its runtime, even when the Option/Result
-	// type never flows through goType (e.g. it is only built and then reiShow-n).
-	switch ref.ADT {
-	case "Option":
-		e.usedOption = true
-	case "Result":
-		e.usedResult = true
-	}
-	e.noteForeign(ref.ADT) // cross-module constructor: pull in the owning package
+	e.noteADT(ref.ADT)
 	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), e.typeArgsOf(x))}
 	if x.Fields != nil {
 		// Record-form `C { f: e, … }`: a keyed composite literal (a record variant
@@ -44,6 +36,19 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 	}
 	lit.Elts = e.exprs(x.Args) // positional, in field order
 	return lit
+}
+
+// noteADT records runtime/import requirements whenever an ADT is constructed or
+// inspected. Matching a Result/Option returned by another module may never route
+// through goType, but still needs the local aliases for the shared stdlib types.
+func (e *emitter) noteADT(adt string) {
+	switch adt {
+	case "Option":
+		e.usedOption = true
+	case "Result":
+		e.usedResult = true
+	}
+	e.noteForeign(adt)
 }
 
 // variantType builds the Go type for an ADT variant struct, handling a possibly
@@ -164,6 +169,7 @@ func (e *emitter) isADT(con *types.Con) bool {
 }
 
 func (e *emitter) typeSwitchStmts(x *ast.MatchExpr, con *types.Con, rt types.Type) []goast.Stmt {
+	e.noteADT(con.Name)
 	tmp := e.freshTmp()
 	targs := e.goTypeArgs(con.Args)
 	// Go rejects an unused type-switch binding, so use the blank form unless some
@@ -406,6 +412,7 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 		if ref == nil {
 			return []goast.Stmt{rawStmt("// if let: unresolved constructor")}
 		}
+		e.noteADT(ref.ADT)
 		con, _ := types.Force(e.info.Types[x.LetExpr]).(*types.Con)
 		var targs []goast.Expr
 		if con != nil {
@@ -424,7 +431,6 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 		} else {
 			assign = &goast.ExprStmt{X: &goast.TypeAssertExpr{X: scrut}}
 		}
-		e.noteForeign(ref.ADT) // cross-module `if let` arm
 		var caseStmts []goast.Stmt
 		if binds {
 			caseStmts = append(caseStmts, e.bindConFields(tmp, ref, p)...)

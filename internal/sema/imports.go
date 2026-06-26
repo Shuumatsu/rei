@@ -85,6 +85,9 @@ func (c *checker) surfaceReiModule(name string, iface *ModuleIface) {
 // local name to call `mod.fn(…)` or write `mod.T` through.
 func (c *checker) surfaceReiTypes(iface *ModuleIface) {
 	local, pkg := iface.localTypeNames(), iface.GoPkgName
+	if pkg != "" {
+		c.info.ReiTypeModules[pkg] = iface
+	}
 	qual := func(t types.Type) types.Type { return qualifyType(t, local, pkg) }
 	qualCon := func(con *types.Con) *types.Con { return qual(con).(*types.Con) }
 	qualBounds := func(pb [][]*types.Con) [][]*types.Con {

@@ -46,6 +46,10 @@ type Info struct {
 	// binding plus exported schemes), so cross-module `mod.fn(…)` calls resolve and
 	// codegen can emit the qualified Go call and its import.
 	ReiModules map[string]*ModuleIface
+	// ReiTypeModules contains every surfaced rei module, including transitive
+	// dependencies that are available types-only. Codegen uses it to import a
+	// dependency type exposed through another module's public signature.
+	ReiTypeModules map[string]*ModuleIface
 	// TypeParamBounds gives each declared record/ADT's per-parameter capability
 	// bounds (from its `where` clause), so codegen can lower them to Go type
 	// constraints on the struct, the sealed interface, and the shared method
@@ -118,6 +122,7 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 			FFI:             map[string]*ffi.Package{},
 			ForeignTypes:    map[string]*ffi.ForeignType{},
 			ReiModules:      map[string]*ModuleIface{},
+			ReiTypeModules:  map[string]*ModuleIface{},
 			TypeParamBounds: map[string][][]*types.Con{},
 		},
 	}

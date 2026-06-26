@@ -159,6 +159,12 @@ func buildProject(ctx *projectBuildContext, dir string) *ProjectResult {
 	for path, iface := range reiSource {
 		reiExtern[path] = iface
 	}
+	// Preserve the complete dependency interface closure on the project result.
+	// A workspace consumer may need a transitive type exposed by one of this
+	// project's public functions without importing that dependency directly.
+	for path, iface := range reiExtern {
+		pr.ifaces[path] = iface
+	}
 
 	// Check and emit each module after its dependencies, carrying interfaces
 	// forward so cross-module `mod.fn(…)` calls resolve.

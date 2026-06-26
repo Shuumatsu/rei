@@ -119,7 +119,7 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	for _, ft := range info.ForeignTypes {
 		e.foreignImport[ft.PkgName] = ft.ImportPath
 	}
-	for _, mod := range info.ReiModules {
+	for _, mod := range info.ReiTypeModules {
 		e.foreignImport[mod.GoPkgName] = mod.GoImportPath
 		for _, t := range mod.CodegenTypes() {
 			if !t.IsSum {
