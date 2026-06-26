@@ -122,7 +122,7 @@ cd ../bootstrap/ast && go test ./...
 cd ../parser && go test ./...
 ```
 
-Expected output: each command exits 0. The bootstrap modules may report no Go packages if they only contain Rei sources and generated artifacts are absent.
+Expected output: compiler module commands exit 0. The bootstrap modules may report `no packages to test` and exit non-zero when they only contain Rei sources and generated artifacts are absent; that is acceptable if the subsequent Rei bootstrap check/build commands pass.
 
 For final Rei bootstrap validation, run from the `cli` module so the command is independent of whether `go run ./cli/cmd/rei` is accepted from a workspace root with no root `go.mod`:
 
@@ -1065,7 +1065,7 @@ cd ../bootstrap/ast && go test ./...
 cd ../parser && go test ./...
 ```
 
-Expected: every module command exits 0.
+Expected: every compiler module command exits 0. The bootstrap module commands may report `no packages to test` and exit non-zero when generated Go is absent; treat that as acceptable if the subsequent bootstrap parser check/build commands pass.
 
 - [ ] **Step 4: Run final bootstrap parser validation**
 
