@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
-	"rei/internal/sema"
+	"rei.dev/sema"
 )
 
 // resolveReiDeps loads the interfaces of any external rei dependencies among the

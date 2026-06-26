@@ -699,6 +699,7 @@ Expected: commit succeeds.
 
 **Files:**
 - Move: `internal/sema/*.go` -> `sema/`
+- Move: `internal/sema/testdata/` -> `sema/testdata/`
 - Move: `internal/codegen/*.go` -> `codegen/`
 - Move: `internal/codegen/testdata/` -> `codegen/testdata/`
 - Modify imports in: `cmd/rei/*.go`, `internal/**/*.go`, `sema/**/*.go`, `codegen/**/*.go`
@@ -711,6 +712,7 @@ Run:
 
 ```bash
 mv internal/sema/*.go sema/
+mv internal/sema/testdata sema/testdata
 rmdir internal/sema
 ```
 

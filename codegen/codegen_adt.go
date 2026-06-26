@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"rei.dev/sema"
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
 	"rei.dev/typesys"
-	"rei/internal/sema"
 )
 
 // This file emits constructors and control-flow expressions (match, if, block).

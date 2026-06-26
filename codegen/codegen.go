@@ -23,10 +23,10 @@ import (
 	"unicode"
 
 	"rei.dev/ffi"
+	"rei.dev/sema"
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
 	"rei.dev/typesys"
-	"rei/internal/sema"
 )
 
 type emitter struct {

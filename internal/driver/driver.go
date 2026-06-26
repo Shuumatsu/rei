@@ -9,13 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"rei.dev/codegen"
+	"rei.dev/sema"
 	"rei.dev/shared/diag"
 	"rei.dev/shared/source"
 	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
 	"rei.dev/syntax/parser"
-	"rei/internal/codegen"
-	"rei/internal/sema"
 )
 
 // Result holds everything a CLI command needs after a compile stage.

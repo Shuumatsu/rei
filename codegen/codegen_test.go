@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"rei.dev/sema"
 	"rei.dev/syntax/parser"
-	"rei/internal/sema"
 )
 
 var update = flag.Bool("update", false, "rewrite golden .go files")
