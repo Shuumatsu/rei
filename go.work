@@ -1,4 +1,4 @@
-go 1.26
+go 1.26.4
 
 use (
 	./bootstrap/ast
@@ -7,6 +7,7 @@ use (
 	./codegen
 	./driver
 	./ffi
+	./lsp
 	./sema
 	./shared
 	./stdlib

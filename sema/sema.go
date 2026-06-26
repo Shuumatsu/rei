@@ -55,6 +55,28 @@ type Info struct {
 	// constraints on the struct, the sealed interface, and the shared method
 	// functions (cmp.Ordered / comparable / a user interface) rather than `any`.
 	TypeParamBounds map[string][][]*types.Con
+	// Idents records how each identifier expression resolved during checking
+	// (local/parameter vs top-level function vs built-in). It exists for editor
+	// tooling (the LSP semantic-token highlighter) so a use site can be classified
+	// without re-deriving scope. Best-effort: only identifiers reached during a
+	// successful-enough check appear here.
+	Idents map[*ast.Ident]IdentInfo
+}
+
+// IdentKind classifies how an identifier expression resolved (S-Var, STATICS.md §7).
+type IdentKind uint8
+
+const (
+	IdentUnknown IdentKind = iota
+	IdentLocal             // a local binding or parameter (resolved through scope)
+	IdentFunc              // a top-level function (Σ)
+	IdentBuiltin           // a temporary built-in value (print_int / print_string)
+)
+
+// IdentInfo is the resolution recorded for one identifier expression.
+type IdentInfo struct {
+	Kind IdentKind
+	Mut  bool // for IdentLocal: whether the bound place is mutable (`let mut`)
 }
 
 // UseInfo is the elaboration of a `use` statement.
@@ -124,6 +146,7 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 			ReiModules:      map[string]*ModuleIface{},
 			ReiTypeModules:  map[string]*ModuleIface{},
 			TypeParamBounds: map[string][][]*types.Con{},
+			Idents:          map[*ast.Ident]IdentInfo{},
 		},
 	}
 }
@@ -1049,13 +1072,16 @@ func (c *checker) checkOneFieldInit(fi *ast.FieldInit, def *recordDef, sub map[*
 
 func (c *checker) synthIdent(e *ast.Ident) types.Type {
 	if b, ok := c.lookup(e.Name); ok {
+		c.info.Idents[e] = IdentInfo{Kind: IdentLocal, Mut: b.mut}
 		return b.typ
 	}
 	start, _ := e.Span()
 	if sch, ok := c.sigma[e.Name]; ok {
+		c.info.Idents[e] = IdentInfo{Kind: IdentFunc}
 		return c.instantiate(sch, start)
 	}
 	if sch, ok := builtins[e.Name]; ok {
+		c.info.Idents[e] = IdentInfo{Kind: IdentBuiltin}
 		return c.instantiate(sch, start)
 	}
 	c.bag.Errorf(start, "undefined name %q", e.Name)

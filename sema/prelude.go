@@ -154,6 +154,15 @@ var preludeModules = map[string]bool{"option": true, "result": true, "list": tru
 // module-function call rather than a method call).
 func isModule(name string) bool { return preludeModules[name] }
 
+// IsPreludeModule reports whether name is a built-in prelude module
+// (option/result/list/map/debug/chan). Exported for editor tooling (the LSP
+// highlighter) to mark a module qualifier as a default-library namespace.
+func IsPreludeModule(name string) bool { return preludeModules[name] }
+
+// IsPreludeConstructor reports whether name is a bare prelude constructor
+// (Some/None/Ok/Err). Exported for editor tooling.
+func IsPreludeConstructor(name string) bool { _, ok := bareConstructors[name]; return ok }
+
 // synthModuleCall types a call `mod.fn(ā)` to a prelude module function.
 func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
 	if mod == "debug" {
