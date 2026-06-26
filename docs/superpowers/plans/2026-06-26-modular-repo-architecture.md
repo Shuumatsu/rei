@@ -80,6 +80,8 @@ go.work
 
 The root `go.mod` and `go.sum` are removed in the final task because the root should no longer own compiler packages.
 
+The root `go.work` owns local module resolution. Because compiler modules require each other at `v0.0.0`, keep version-specific workspace `replace` directives in `go.work` for each local `rei.dev/*` module. Do not add module-local `replace` directives.
+
 ## Verification commands
 
 Use these commands throughout the plan. Run commands from the repo root unless the step says to change directory.
@@ -370,6 +372,17 @@ use (
 	./cli
 	./bootstrap/ast
 	./bootstrap/parser
+)
+
+replace (
+	rei.dev/codegen v0.0.0 => ./codegen
+	rei.dev/driver v0.0.0 => ./driver
+	rei.dev/ffi v0.0.0 => ./ffi
+	rei.dev/sema v0.0.0 => ./sema
+	rei.dev/shared v0.0.0 => ./shared
+	rei.dev/stdlib v0.0.0 => ./stdlib
+	rei.dev/syntax v0.0.0 => ./syntax
+	rei.dev/typesys v0.0.0 => ./typesys
 )
 ```
 
@@ -937,6 +950,17 @@ use (
 	./bootstrap/ast
 	./bootstrap/parser
 )
+
+replace (
+	rei.dev/codegen v0.0.0 => ./codegen
+	rei.dev/driver v0.0.0 => ./driver
+	rei.dev/ffi v0.0.0 => ./ffi
+	rei.dev/sema v0.0.0 => ./sema
+	rei.dev/shared v0.0.0 => ./shared
+	rei.dev/stdlib v0.0.0 => ./stdlib
+	rei.dev/syntax v0.0.0 => ./syntax
+	rei.dev/typesys v0.0.0 => ./typesys
+)
 ```
 
 - [ ] **Step 5: Format CLI**
@@ -1021,7 +1045,7 @@ Run:
 go work edit -json
 ```
 
-Expected: `Use` entries include `./shared`, `./syntax`, `./typesys`, `./ffi`, `./stdlib`, `./sema`, `./codegen`, `./driver`, `./cli`, `./bootstrap/ast`, and `./bootstrap/parser`; no entry is `"."`.
+Expected: `Use` entries include `./shared`, `./syntax`, `./typesys`, `./ffi`, `./stdlib`, `./sema`, `./codegen`, `./driver`, `./cli`, `./bootstrap/ast`, and `./bootstrap/parser`; no entry is `"."`. `Replace` entries include version-specific replacements for `rei.dev/codegen`, `rei.dev/driver`, `rei.dev/ffi`, `rei.dev/sema`, `rei.dev/shared`, `rei.dev/stdlib`, `rei.dev/syntax`, and `rei.dev/typesys` at `v0.0.0`.
 
 - [ ] **Step 3: Run module-local tests**
 

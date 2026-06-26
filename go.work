@@ -4,4 +4,24 @@ use (
 	.
 	./bootstrap/ast
 	./bootstrap/parser
+	./cli
+	./codegen
+	./driver
+	./ffi
+	./sema
+	./shared
+	./stdlib
+	./syntax
+	./typesys
+)
+
+replace (
+	rei.dev/codegen v0.0.0 => ./codegen
+	rei.dev/driver v0.0.0 => ./driver
+	rei.dev/ffi v0.0.0 => ./ffi
+	rei.dev/sema v0.0.0 => ./sema
+	rei.dev/shared v0.0.0 => ./shared
+	rei.dev/stdlib v0.0.0 => ./stdlib
+	rei.dev/syntax v0.0.0 => ./syntax
+	rei.dev/typesys v0.0.0 => ./typesys
 )
