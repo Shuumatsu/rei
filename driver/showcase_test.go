@@ -11,7 +11,7 @@ import (
 // M-B (the rei-sourced prelude, an inlined `Option`), and M-C (an external rei
 // dependency resolved through go.mod and its committed `.d.rei`, `geomkit.Scale`).
 func TestShowcaseProjectBuilds(t *testing.T) {
-	pr := BuildProject("../../examples/showcase")
+	pr := BuildProject(repoPath(t, "examples", "showcase"))
 	if ProjectHasErrors(pr) {
 		t.Fatalf("examples/showcase failed to build:\n%s", RenderProjectDiagnostics(pr))
 	}

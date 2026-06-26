@@ -44,8 +44,8 @@ fn compute(s: Shape<Int>) -> Result<Int, String> {
 	root := t.TempDir()
 	app := filepath.Join(root, "app")
 	mustMkdir(t, app)
-	astDir, _ := filepath.Abs(filepath.Join("..", "..", "bootstrap", "ast"))
-	parserDir, _ := filepath.Abs(filepath.Join("..", "..", "bootstrap", "parser"))
+	astDir := repoPath(t, "bootstrap", "ast")
+	parserDir := repoPath(t, "bootstrap", "parser")
 	mustWrite(t, filepath.Join(root, "go.work"),
 		"go 1.26\n\nuse (\n\t"+astDir+"\n\t"+parserDir+"\n\t./app\n)\n")
 	mustWrite(t, filepath.Join(app, "go.mod"), "module rei.bootstrap/grammar-smoke\n\ngo 1.26\n")

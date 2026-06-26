@@ -60,14 +60,8 @@ func runBootstrapParserAcceptance(t *testing.T, name string, tokens []token.Toke
 	root := t.TempDir()
 	app := filepath.Join(root, "app")
 	mustMkdir(t, app)
-	astDir, err := filepath.Abs(filepath.Join("..", "..", "bootstrap", "ast"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	parserDir, err := filepath.Abs(filepath.Join("..", "..", "bootstrap", "parser"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	astDir := repoPath(t, "bootstrap", "ast")
+	parserDir := repoPath(t, "bootstrap", "parser")
 	mustWrite(t, filepath.Join(root, "go.work"),
 		"go 1.26\n\nuse (\n\t"+astDir+"\n\t"+parserDir+"\n\t./app\n)\n")
 	mustWrite(t, filepath.Join(app, "go.mod"), "module rei.bootstrap/conformance-"+strings.TrimSuffix(name, ".rei")+"\n\ngo 1.26\n")

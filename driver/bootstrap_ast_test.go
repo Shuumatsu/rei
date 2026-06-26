@@ -1,13 +1,12 @@
 package driver
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestBootstrapASTLibraryBuilds(t *testing.T) {
-	dir := filepath.Join("..", "..", "bootstrap", "ast")
+	dir := repoPath(t, "bootstrap", "ast")
 	pr := BuildProject(dir)
 	if ProjectHasErrors(pr) {
 		t.Fatalf("bootstrap AST library failed:\n%s", RenderProjectDiagnostics(pr))
