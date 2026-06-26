@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/parser"
+	"rei.dev/syntax/parser"
 )
 
 // checkSrc parses and checks src, returning the rendered semantic diagnostics.

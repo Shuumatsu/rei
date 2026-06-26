@@ -6,7 +6,7 @@ import (
 
 	"rei.dev/shared/diag"
 	"rei.dev/shared/token"
-	"rei/internal/parser"
+	"rei.dev/syntax/parser"
 	"rei/internal/stdlib"
 	"rei/internal/types"
 )

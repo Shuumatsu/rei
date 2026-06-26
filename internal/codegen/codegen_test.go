@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/parser"
+	"rei.dev/syntax/parser"
 	"rei/internal/sema"
 )
 

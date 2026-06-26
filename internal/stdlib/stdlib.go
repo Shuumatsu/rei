@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"rei/internal/ast"
-	"rei/internal/parser"
+	"rei.dev/syntax/ast"
+	"rei.dev/syntax/parser"
 )
 
 //go:embed *.rei

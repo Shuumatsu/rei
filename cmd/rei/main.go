@@ -14,10 +14,10 @@ import (
 	"rei.dev/shared/diag"
 	"rei.dev/shared/source"
 	"rei.dev/shared/token"
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
+	"rei.dev/syntax/lexer"
+	"rei.dev/syntax/parser"
 	"rei/internal/driver"
-	"rei/internal/lexer"
-	"rei/internal/parser"
 )
 
 func main() {

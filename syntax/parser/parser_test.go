@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 )
 
 // parseOK parses src, fails on any diagnostic, and returns the S-expression.

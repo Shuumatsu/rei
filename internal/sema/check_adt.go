@@ -2,7 +2,7 @@ package sema
 
 import (
 	"rei.dev/shared/token"
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 	"rei/internal/types"
 )
 

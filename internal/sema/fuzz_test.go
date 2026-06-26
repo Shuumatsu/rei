@@ -3,7 +3,7 @@ package sema
 import (
 	"testing"
 
-	"rei/internal/parser"
+	"rei.dev/syntax/parser"
 )
 
 // FuzzCheck asserts the type checker never panics on parseable input. Inputs

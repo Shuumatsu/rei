@@ -9,17 +9,17 @@ import (
 	"testing"
 
 	"rei.dev/shared/token"
-	"rei/internal/lexer"
+	"rei.dev/syntax/lexer"
 )
 
 func TestBootstrapParserAcceptsExistingFixtures(t *testing.T) {
 	fixtures := []string{
-		filepath.Join("..", "parser", "testdata", "parse", "decls.rei"),
-		filepath.Join("..", "parser", "testdata", "parse", "shape.rei"),
-		filepath.Join("..", "parser", "testdata", "parse", "tuple1.rei"),
-		filepath.Join("..", "..", "examples", "aliases.rei"),
-		filepath.Join("..", "..", "examples", "generics.rei"),
-		filepath.Join("..", "..", "examples", "showcase", "main.rei"),
+		repoPath(t, "syntax", "parser", "testdata", "parse", "decls.rei"),
+		repoPath(t, "syntax", "parser", "testdata", "parse", "shape.rei"),
+		repoPath(t, "syntax", "parser", "testdata", "parse", "tuple1.rei"),
+		repoPath(t, "examples", "aliases.rei"),
+		repoPath(t, "examples", "generics.rei"),
+		repoPath(t, "examples", "showcase", "main.rei"),
 	}
 	for _, fixture := range fixtures {
 		fixture := fixture
@@ -34,6 +34,24 @@ func TestBootstrapParserAcceptsExistingFixtures(t *testing.T) {
 			}
 			runBootstrapParserAcceptance(t, filepath.Base(fixture), tokens)
 		})
+	}
+}
+
+func repoPath(t *testing.T, elems ...string) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.work")); err == nil {
+			return filepath.Join(append([]string{dir}, elems...)...)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("could not find repo root containing go.work")
+		}
+		dir = parent
 	}
 }
 

@@ -23,7 +23,7 @@ import (
 	"unicode"
 
 	"rei.dev/shared/token"
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 	"rei/internal/ffi"
 	"rei/internal/sema"
 	"rei/internal/types"

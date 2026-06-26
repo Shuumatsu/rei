@@ -12,9 +12,9 @@ import (
 	"rei.dev/shared/diag"
 	"rei.dev/shared/source"
 	"rei.dev/shared/token"
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
+	"rei.dev/syntax/parser"
 	"rei/internal/codegen"
-	"rei/internal/parser"
 	"rei/internal/sema"
 )
 

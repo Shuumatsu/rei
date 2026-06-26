@@ -23,8 +23,8 @@ import (
 
 	"rei.dev/shared/diag"
 	"rei.dev/shared/token"
-	"rei/internal/ast"
-	"rei/internal/lexer"
+	"rei.dev/syntax/ast"
+	"rei.dev/syntax/lexer"
 )
 
 type parser struct {

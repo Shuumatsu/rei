@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 )
 
 // TestFormatComments checks that `rei fmt` preserves comments (leading, in-body,

@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 	"rei/internal/types"
 )
 

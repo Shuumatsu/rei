@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 )
 
 var update = flag.Bool("update", false, "rewrite golden .sexp files")

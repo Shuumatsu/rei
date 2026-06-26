@@ -1,7 +1,7 @@
 package sema
 
 import (
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 	"rei/internal/types"
 )
 

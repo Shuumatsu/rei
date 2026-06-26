@@ -4,7 +4,7 @@ import (
 	"strconv"
 
 	"rei.dev/shared/token"
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 )
 
 // Expression parsing: a Pratt (precedence-climbing) parser over the operator

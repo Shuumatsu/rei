@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 )
 
 // FuzzParse asserts the parser never panics and always terminates on arbitrary

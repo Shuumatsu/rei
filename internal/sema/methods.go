@@ -3,7 +3,7 @@ package sema
 import (
 	"strings"
 
-	"rei/internal/ast"
+	"rei.dev/syntax/ast"
 	"rei/internal/ffi"
 	"rei/internal/types"
 )
