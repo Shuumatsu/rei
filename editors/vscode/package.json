@@ -26,6 +26,13 @@
         ],
         "configuration": "./language-configuration.json"
       }
+    ],
+    "grammars": [
+      {
+        "language": "rei",
+        "scopeName": "source.rei",
+        "path": "./syntaxes/rei.tmLanguage.json"
+      }
     ]
   },
   "dependencies": {

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "information_for_contributors": "Intentionally MINIMAL: this grammar scopes ONLY lexical trivia (comments and string/byte literals). It is NOT a syntax highlighter — all real highlighting (keywords, types, functions, etc.) comes from the LSP semantic tokens, which are the single source of truth. This file exists solely so VSCode's bracket-pair colorization, bracket matching, and auto-closing know not to treat brackets inside comments/strings as code. Keep it limited to comment/string delimiters; do NOT add keyword/identifier rules here (that would re-create a second grammar and split-brain the language definition).",
+  "name": "rei",
+  "scopeName": "source.rei",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.rei", "match": "//.*$" },
+        { "include": "#blockComment" }
+      ]
+    },
+    "blockComment": {
+      "name": "comment.block.rei",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [{ "include": "#blockComment" }]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.raw.rei",
+          "begin": "r(#*)\"",
+          "end": "\"\\1"
+        },
+        {
+          "name": "string.quoted.double.rei",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "name": "constant.character.escape.rei", "match": "\\\\." }]
+        },
+        {
+          "name": "string.quoted.single.rei",
+          "match": "'([^'\\\\]|\\\\.)'"
+        }
+      ]
+    }
+  }
+}
