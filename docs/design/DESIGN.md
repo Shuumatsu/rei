@@ -56,7 +56,16 @@ Each feature pays for the next. That coherence is the design.
 
 ---
 
-## 3. Surface language: OCaml kept vs. Go-ward adjustments
+## 3. Target Usage Pattern
+
+The target usage of the REI language is akin to TypeScript in the JavaScript ecosystem:
+- In a Golang project, after adding the `rei` dependency, you can use `rei` for coding (corresponding to TypeScript).
+- The code is compiled to Golang (corresponding to JavaScript) and then executed.
+- `rei`'s standard library (e.g. `Option`, `Result`) becomes available to the project automatically when `rei` is installed as a dependency.
+
+---
+
+## 4. Surface language: OCaml kept vs. Go-ward adjustments
 
 | OCaml-family trait kept | Go-ward adjustment made |
 |---|---|
