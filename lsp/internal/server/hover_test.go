@@ -43,6 +43,36 @@ func TestHover_NameAndLiteralOnly(t *testing.T) {
 	}
 }
 
+func TestHover_NotOnBinderOrAnnotation(t *testing.T) {
+	// Regression: hovering the `let` binder or the type annotation must NOT fall
+	// through to the enclosing block's type (the reported `Unit` bug).
+	// line 1 = "  let x: Int = 5": x binder at col 6, Int annotation at col 9.
+	// line 2 = "  print_int(x)":   use of x at col 12.
+	const src = "fn f() -> Unit {\n  let x: Int = 5\n  print_int(x)\n}\n"
+	doc := workspace.New().Update("file:///h3.rei", src)
+	if doc.Info == nil {
+		t.Fatal("expected the program to type-check")
+	}
+	at := func(line, col uint32) *protocol.Hover {
+		h, err := (&Server{}).hover(context.Background(), doc, protocol.Position{Line: line, Character: col})
+		if err != nil {
+			t.Fatalf("hover error: %v", err)
+		}
+		return h
+	}
+	if h := at(1, 6); h != nil {
+		t.Errorf("expected no hover on the `let` binder x, got %#v", h.Contents)
+	}
+	if h := at(1, 9); h != nil {
+		t.Errorf("expected no hover on the type annotation Int, got %#v", h.Contents)
+	}
+	if h := at(2, 12); h == nil {
+		t.Error("expected a hover on the use of x")
+	} else if mc, ok := h.Contents.(*protocol.MarkupContent); !ok || !strings.Contains(mc.Value, "Int") {
+		t.Errorf("expected x-use hover to mention Int, got %#v", h.Contents)
+	}
+}
+
 func TestHover_OnSelfReceiver(t *testing.T) {
 	// `self` lexes as a keyword but is a leaf value expression: hovering it must
 	// still report the receiver's type (regression guard for the hover gate).
