@@ -1,7 +1,6 @@
 // Command rei is the rei toolchain CLI: lex, parse, check, build, run, and fmt.
 // The CLI layer is intentionally thin — it parses flags, reads files, and
-// delegates to the compiler packages (internal/driver, internal/parser, …),
-// rendering any diagnostics through internal/diag.
+// delegates to the compiler modules, rendering diagnostics through shared/diag.
 package main
 
 import (
