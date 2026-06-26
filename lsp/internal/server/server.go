@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"go.lsp.dev/jsonrpc2"
 	"go.lsp.dev/protocol"
@@ -42,7 +43,18 @@ func NewServer(client protocol.Client) *Server {
 }
 
 func (s *Server) Handler() jsonrpc2.Handler {
-	return func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+	return func(ctx context.Context, req *jsonrpc2.Request) (result any, err error) {
+		// A panic in any handler runs on an AsyncHandler goroutine; unrecovered, it
+		// would kill the whole process and the client would restart us in a crash
+		// loop (until it gives up and all features go dark). Contain it per request:
+		// log the stack for diagnosis and return an empty result so the one feature
+		// degrades while the server stays up.
+		defer func() {
+			if r := recover(); r != nil {
+				logf("PANIC handling %s: %v\n%s", req.Method(), r, debug.Stack())
+				result, err = nil, nil
+			}
+		}()
 		logf("Received request: %s", req.Method())
 		switch req.Method() {
 		case protocol.MethodInitialize:
@@ -151,6 +163,11 @@ func (s *Server) Handler() jsonrpc2.Handler {
 				return nil, nil
 			}
 			return s.semanticTokens(doc)
+
+		case "$/cancelRequest", "$/setTrace", "$/logTrace":
+			// Notifications we don't act on. Acknowledge without an error so the
+			// framework never tries to error-reply to a notification.
+			return nil, nil
 
 		default:
 			return nil, jsonrpc2.ErrMethodNotFound
