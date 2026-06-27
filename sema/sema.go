@@ -68,7 +68,8 @@ type IdentKind uint8
 
 const (
 	IdentUnknown IdentKind = iota
-	IdentLocal             // a local binding or parameter (resolved through scope)
+	IdentLocal             // a local binding introduced by `let`/`match`
+	IdentParam             // a function or method parameter
 	IdentFunc              // a top-level function (Σ)
 	IdentBuiltin           // a temporary built-in value (print_int / print_string)
 )
@@ -134,6 +135,7 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 		foreignTypes:   map[string]*ffi.ForeignType{},
 		reiDeps:        reiDeps,
 		reiModules:     map[string]*ModuleIface{},
+		shadowed:       map[ast.Node]bool{},
 		info: &Info{
 			Types:           map[ast.Expr]types.Type{},
 			FnScheme:        map[string]*types.Scheme{},
@@ -152,8 +154,9 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 }
 
 type binding struct {
-	typ types.Type
-	mut bool
+	typ   types.Type
+	mut   bool
+	param bool // a function/method parameter (vs a let/match local)
 }
 
 type checker struct {
@@ -173,8 +176,10 @@ type checker struct {
 	reiDeps        map[string]*ModuleIface           // import path -> dependency interface (project build)
 	reiModules     map[string]*ModuleIface           // local import name -> rei module interface
 	info           *Info
+	shadowed       map[ast.Node]bool // decls reported as redeclarations; the first wins, the rest are not checked
 	metaID         int
 	scopes         []map[string]binding
+	inParams       bool                        // binding a parameter scope: names bound now are parameters, not locals
 	tvars          map[string]*types.Var       // type variables in scope while resolving a decl
 	xi             map[*types.Var][]*types.Con // Ξ: declared constraints of the rigid vars in scope
 	obligs         []obligation                // pending instantiation bound checks (§7, S-Var)
@@ -313,6 +318,8 @@ func (c *checker) collectFn(fn *ast.FnDecl) {
 	if _, dup := c.sigma[fn.Name]; dup {
 		start, _ := fn.Span()
 		c.bag.Errorf(start, "function %q is already declared", fn.Name)
+		c.shadowed[fn] = true // the first declaration wins; do not overwrite Σ
+		return
 	}
 	c.sigma[fn.Name] = sch
 	c.info.FnScheme[fn.Name] = sch
@@ -421,6 +428,8 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 		if c.typeExists(td.Name) {
 			start, _ := td.Span()
 			c.bag.Errorf(start, "type %q is already declared", td.Name)
+			c.shadowed[td] = true // the first declaration wins
+			return
 		}
 		c.records[td.Name] = def
 		c.info.Records[td.Name] = true
@@ -440,6 +449,8 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 		if c.typeExists(td.Name) {
 			start, _ := td.Span()
 			c.bag.Errorf(start, "type %q is already declared", td.Name)
+			c.shadowed[td] = true // the first declaration wins
+			return
 		}
 		c.adts[td.Name] = def
 	}
@@ -475,10 +486,12 @@ type aliasDef struct {
 func (c *checker) collectUsing(u *ast.UsingDecl) {
 	if _, ok := types.LookupBase(u.Name); ok {
 		c.bag.Errorf(posOf(u), "cannot redefine built-in type %q", u.Name)
+		c.shadowed[u] = true
 		return
 	}
 	if c.typeExists(u.Name) {
 		c.bag.Errorf(posOf(u), "type %q is already declared", u.Name)
+		c.shadowed[u] = true
 		return
 	}
 	params, byName := varsOf(u.Params)
@@ -636,6 +649,9 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 
 func (c *checker) check(m *ast.Module) {
 	for _, d := range m.Decls {
+		if c.shadowed[d] {
+			continue // a reported redeclaration; the first definition was checked in its place
+		}
 		switch d := d.(type) {
 		case *ast.FnDecl:
 			c.checkFn(d)
@@ -659,9 +675,13 @@ func (c *checker) checkFn(fn *ast.FnDecl) {
 	obligStart := len(c.obligs)
 
 	c.pushScope()
-	for i, p := range fn.Params {
-		c.bind(p.Name, ft.Params[i], false)
-	}
+	c.bindParamScope(func() {
+		// collectFn built sch from these same params, and a redeclared fn is
+		// shadowed (skipped) rather than overwriting Σ, so the arities always match.
+		for i, p := range fn.Params {
+			c.bind(p.Name, ft.Params[i], false)
+		}
+	})
 	c.checkExpr(fn.Body, ft.Result)
 	c.popScope()
 
@@ -693,8 +713,20 @@ func (c *checker) dischargeObligations(start int) {
 func (c *checker) pushScope() { c.scopes = append(c.scopes, map[string]binding{}) }
 func (c *checker) popScope()  { c.scopes = c.scopes[:len(c.scopes)-1] }
 
+// bind introduces name into the innermost scope. While c.inParams is set (during
+// function/method/closure parameter binding) the name is recorded as a parameter
+// rather than a local, so editor tooling can color a parameter use-site as such.
 func (c *checker) bind(name string, t types.Type, mut bool) {
-	c.scopes[len(c.scopes)-1][name] = binding{typ: t, mut: mut}
+	c.scopes[len(c.scopes)-1][name] = binding{typ: t, mut: mut, param: c.inParams}
+}
+
+// bindParamScope runs bindParams with c.inParams set, so every name bound inside
+// (including the binders of a destructuring closure parameter) is a parameter.
+func (c *checker) bindParamScope(bindParams func()) {
+	saved := c.inParams
+	c.inParams = true
+	bindParams()
+	c.inParams = saved
 }
 
 func (c *checker) lookup(name string) (binding, bool) {
@@ -1072,7 +1104,11 @@ func (c *checker) checkOneFieldInit(fi *ast.FieldInit, def *recordDef, sub map[*
 
 func (c *checker) synthIdent(e *ast.Ident) types.Type {
 	if b, ok := c.lookup(e.Name); ok {
-		c.info.Idents[e] = IdentInfo{Kind: IdentLocal, Mut: b.mut}
+		kind := IdentLocal
+		if b.param {
+			kind = IdentParam
+		}
+		c.info.Idents[e] = IdentInfo{Kind: kind, Mut: b.mut}
 		return b.typ
 	}
 	start, _ := e.Span()

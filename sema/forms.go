@@ -32,7 +32,7 @@ func (c *checker) checkClosure(e *ast.Closure, expected types.Type) {
 				c.bag.Errorf(posOf(cp.Pat), "%s", err)
 			}
 		}
-		c.checkPattern(cp.Pat, pt)
+		c.bindParamScope(func() { c.checkPattern(cp.Pat, pt) })
 	}
 	c.checkExpr(e.Body, fn.Result)
 	c.popScope()
@@ -51,7 +51,7 @@ func (c *checker) synthClosure(e *ast.Closure) types.Type {
 			return c.fresh()
 		}
 		params[i] = c.resolveType(cp.Type)
-		c.checkPattern(cp.Pat, params[i])
+		c.bindParamScope(func() { c.checkPattern(cp.Pat, params[i]) })
 	}
 	var result types.Type
 	if e.Result != nil {

@@ -43,6 +43,42 @@ func TestUndefinedName(t *testing.T) {
 	}
 }
 
+// Redeclaring a name is reported, the first declaration wins, and the checker
+// never panics — in particular when the redeclaration's arity differs (which a
+// stale signature in Σ would otherwise index out of range, see checkFn).
+func TestRedeclaration(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{
+			"function",
+			"fn a(x: Int, y: Int) -> Int { x }\nfn a() -> Int { 0 }",
+			`function "a" is already declared`,
+		},
+		{
+			"function whose redeclaration has more params",
+			"fn a() -> Int { 0 }\nfn a(x: Int, y: Int) -> Int { x + y }",
+			`function "a" is already declared`,
+		},
+		{
+			"type",
+			"type T = { a: Int }\ntype T = { b: Int }",
+			`type "T" is already declared`,
+		},
+		{
+			"method",
+			"type T = MkT(Int)\nimpl T {\n  fn m(&self) -> Int { 1 }\n  fn m(&self) -> Int { 2 }\n}",
+			`method "m" is already defined`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkSrc(t, tc.src) // would panic (failing the test) if the checker crashed
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("expected %q, got: %q", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestArithmeticRequiresNumeric(t *testing.T) {
 	got := checkSrc(t, "fn f() -> Bool { let b = true\n b + b }")
 	if !strings.Contains(got, "Int or Float") {

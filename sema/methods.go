@@ -57,6 +57,8 @@ func (c *checker) collectInterface(id *ast.InterfaceDecl) {
 	}
 	if c.typeExists(id.Name) || c.ifaces[id.Name] != nil {
 		c.bag.Errorf(posOf(id), "type %q is already declared", id.Name)
+		c.shadowed[id] = true // the first declaration wins
+		return
 	}
 	c.ifaces[id.Name] = def
 }
@@ -79,6 +81,8 @@ func (c *checker) collectImpl(id *ast.ImplDecl) {
 	for _, m := range id.Methods {
 		if _, dup := c.methods[owner][m.Name]; dup {
 			c.bag.Errorf(posOf(m), "method %q is already defined on %s", m.Name, owner)
+			c.shadowed[m] = true // the first definition wins; do not overwrite it
+			continue
 		}
 		if c.rejectMethodTypeVars(byName, m.Params, m.Result, m, owner, m.Name) {
 			c.markGenericMethod(owner, m.Name)
@@ -220,6 +224,9 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 		if c.isGenericMethod(owner, m.Name) {
 			continue // already reported; skip body check to avoid cascading errors
 		}
+		if c.shadowed[m] {
+			continue // a reported redeclaration; the first definition was checked
+		}
 		mi := c.methods[owner][m.Name]
 		c.pushScope()
 		switch {
@@ -234,9 +241,13 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 		default:
 			c.bind("self", self, false)
 		}
-		for i, p := range m.Params {
-			c.bind(p.Name, mi.params[i], false)
-		}
+		c.bindParamScope(func() {
+			// collectImpl built mi from these same params, and a redeclared method
+			// is shadowed (skipped) rather than overwriting it, so arities match.
+			for i, p := range m.Params {
+				c.bind(p.Name, mi.params[i], false)
+			}
+		})
 		c.checkExpr(m.Body, mi.result)
 		c.popScope()
 	}
