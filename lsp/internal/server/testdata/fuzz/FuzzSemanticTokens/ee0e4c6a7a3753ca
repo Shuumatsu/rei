@@ -1,0 +1,2 @@
+go test fuzz v1
+string("using Celsius=a00 using Scores=List<a>fn a(a:A000000,a:A000000)->A000000{if 0B0{000000000}0000000000000000000000000000000}fn a()->A000{0000000}")

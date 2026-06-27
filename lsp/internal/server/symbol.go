@@ -61,12 +61,11 @@ func (s *Server) documentSymbol(ctx context.Context, doc *workspace.Document) ([
 				SelectionRange: rng,
 			})
 		case *ast.ImplDecl:
-			var name string
-			if d.Type != nil {
-				name = d.Type.Name
+			if d.Type == nil || d.Type.Name == "" {
+				break // parser recovery can leave an impl with no type name; skip it
 			}
 			sym := protocol.DocumentSymbol{
-				Name:           "impl " + name,
+				Name:           "impl " + d.Type.Name,
 				Kind:           protocol.SymbolKindObject,
 				Range:          rng,
 				SelectionRange: rng,

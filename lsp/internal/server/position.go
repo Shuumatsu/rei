@@ -31,10 +31,7 @@ func utf16Len(s string) uint32 {
 // counted in bytes, which is not what LSP wants on non-ASCII lines.
 func utf16Col(text string, pos token.Pos) uint32 {
 	lineStart := pos.Offset - (pos.Col - 1)
-	end := pos.Offset
-	if end > len(text) {
-		end = len(text)
-	}
+	end := min(pos.Offset, len(text))
 	if lineStart < 0 || lineStart > end {
 		return 0
 	}
@@ -47,7 +44,7 @@ func utf16Col(text string, pos token.Pos) uint32 {
 // char past the end of the line clamps to the line's end.
 func utf16ToByteOffset(text string, line, char uint32) int {
 	off := 0
-	for l := uint32(0); l < line; l++ {
+	for range line {
 		nl := strings.IndexByte(text[off:], '\n')
 		if nl < 0 {
 			return -1
@@ -60,11 +57,16 @@ func utf16ToByteOffset(text string, line, char uint32) int {
 		if r == '\n' {
 			break
 		}
+		w := uint32(1)
 		if r >= 0x10000 {
-			units += 2
-		} else {
-			units++
+			w = 2 // encoded as a UTF-16 surrogate pair
 		}
+		if units+w > char {
+			// char points inside this character (at a low surrogate); clamp to the
+			// character's start rather than advancing past it.
+			break
+		}
+		units += w
 		off += size
 	}
 	return off

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -78,12 +79,7 @@ func lexemeAt(src string, d decodedTok) string {
 }
 
 func hasModifier(d decodedTok, m string) bool {
-	for _, x := range d.mods {
-		if x == m {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.mods, m)
 }
 
 func buildTokens(t *testing.T, src string) (*workspace.Document, []decodedTok) {
@@ -301,6 +297,75 @@ func TestUTF16Helpers(t *testing.T) {
 	}
 	if got := utf16ToByteOffset(text, 5, 0); got != -1 {
 		t.Errorf("utf16ToByteOffset on out-of-range line = %d, want -1", got)
+	}
+	// A position targeting the low surrogate of a supplementary character clamps
+	// to the character's start (𝟙 = U+1D7D9: 4 bytes, 2 UTF-16 units), it must not
+	// advance past the whole character.
+	if got := utf16ToByteOffset("𝟙x\n", 0, 1); got != 0 {
+		t.Errorf("utf16ToByteOffset at low surrogate = %d, want 0 (clamp to char start)", got)
+	}
+}
+
+func TestSemanticTokens_ClosureParameterUseSite(t *testing.T) {
+	// A closure parameter (and the binders of a destructuring one) and their uses
+	// are all colored "parameter", not "variable" — exercising the sema inParams
+	// path through checkPattern.
+	const src = "fn apply() -> Int {\n  let f = |x: Int| x + 1\n  let g = |(a, b): (Int, Int)| a + b\n  f(2) + g((3, 4))\n}\n"
+	doc := workspace.New().Update("file:///cl.rei", src)
+	if doc.Info == nil {
+		t.Fatal("expected the program to type-check")
+	}
+	toks := decodeTokens(t, mustTokens(t, doc))
+	for _, name := range []string{"x", "a", "b"} {
+		var seen int
+		for _, d := range toks {
+			if lexemeAt(src, d) != name {
+				continue
+			}
+			seen++
+			if d.typ != "parameter" {
+				t.Errorf("closure binder %q at %d:%d is %q, want parameter", name, d.line, d.char, d.typ)
+			}
+		}
+		if seen < 2 {
+			t.Errorf("expected a declaration and a use of %q, saw %d token(s)", name, seen)
+		}
+	}
+}
+
+func mustTokens(t *testing.T, doc *workspace.Document) []uint32 {
+	t.Helper()
+	res, err := (&Server{}).semanticTokens(doc)
+	if err != nil {
+		t.Fatalf("semanticTokens error: %v", err)
+	}
+	return res.Data
+}
+
+func TestSemanticTokens_ParameterUseSite(t *testing.T) {
+	// Both the declaration AND the use of a parameter are colored "parameter"
+	// (use-sites were previously downgraded to "variable").
+	const src = "fn pick(c: Int) -> Int { c }\n"
+	doc := workspace.New().Update("file:///p.rei", src)
+	if doc.Info == nil {
+		t.Fatal("expected the program to type-check")
+	}
+	res, err := (&Server{}).semanticTokens(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawC bool
+	for _, d := range decodeTokens(t, res.Data) {
+		if lexemeAt(src, d) != "c" {
+			continue
+		}
+		sawC = true
+		if d.typ != "parameter" {
+			t.Errorf("expected `c` to be a parameter token, got %q at %d:%d", d.typ, d.line, d.char)
+		}
+	}
+	if !sawC {
+		t.Fatal("expected to find `c` tokens")
 	}
 }
 

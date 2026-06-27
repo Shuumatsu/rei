@@ -799,6 +799,8 @@ func (b *stBuilder) classifyIdent(e *ast.Ident) {
 		b.setRoleAt(startOf(e), stFunction, 0)
 	case sema.IdentBuiltin:
 		b.setRoleAt(startOf(e), stFunction, modDefaultLibrary)
+	case sema.IdentParam:
+		b.setRoleAt(startOf(e), stParameter, modReadonly)
 	case sema.IdentLocal:
 		mods := uint32(0)
 		if !ii.Mut {
@@ -828,12 +830,52 @@ func (b *stBuilder) walkClosureParam(p *ast.ClosureParam) {
 	if p == nil {
 		return
 	}
-	if bp, ok := p.Pat.(*ast.BindPat); ok && bp != nil {
-		b.setRoleAt(startOf(bp), stParameter, modDeclaration)
-	} else {
-		b.walkPattern(p.Pat)
-	}
+	b.walkParamPattern(p.Pat)
 	b.walkType(p.Type)
+}
+
+// walkParamPattern walks a closure parameter pattern, coloring every bound name
+// as a parameter declaration (not a plain variable) — including the binders of a
+// destructuring pattern such as |(a, b)|.
+func (b *stBuilder) walkParamPattern(p ast.Pattern) {
+	switch p := p.(type) {
+	case *ast.BindPat:
+		if p != nil {
+			b.setRoleAt(startOf(p), stParameter, modDeclaration)
+		}
+	case *ast.TuplePat:
+		if p != nil {
+			for _, e := range p.Elems {
+				b.walkParamPattern(e)
+			}
+		}
+	case *ast.ConPat:
+		if p != nil {
+			b.walkConPath(p.Con)
+			for _, a := range p.Args {
+				b.walkParamPattern(a)
+			}
+			for _, f := range p.Fields {
+				b.walkFieldPat(f)
+			}
+		}
+	case *ast.ListPat:
+		if p != nil {
+			for _, e := range p.Elems {
+				b.walkParamPattern(e)
+			}
+			if p.HasRest && p.Rest != "" {
+				b.setRole(p.Rest, startOf(p), stParameter, modDeclaration)
+			}
+		}
+	case *ast.AsPat:
+		if p != nil {
+			b.setRoleAt(startOf(p), stParameter, modDeclaration)
+			b.walkParamPattern(p.Pat)
+		}
+	default:
+		b.walkPattern(p) // record / wildcard / literal: nothing param-specific to color
+	}
 }
 
 func (b *stBuilder) walkMatchArm(a *ast.MatchArm) {

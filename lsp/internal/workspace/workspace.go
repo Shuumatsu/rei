@@ -39,9 +39,10 @@ func New() *Workspace {
 }
 
 func (w *Workspace) Update(uri string, text string) *Document {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
+	// Do the expensive lex/parse/check on a fresh local Document with NO lock
+	// held: concurrent reads (hover/semanticTokens/documentSymbol, for this URI or
+	// any other) must not block behind a re-check. The lock guards only the map
+	// write — the doc is not visible to other goroutines until it is stored.
 	doc := &Document{
 		URI:  uri,
 		Text: text,
@@ -62,7 +63,9 @@ func (w *Workspace) Update(uri string, text string) *Document {
 	}
 	doc.DiagBag = bag
 
+	w.mu.Lock()
 	w.docs[uri] = doc
+	w.mu.Unlock()
 	return doc
 }
 
