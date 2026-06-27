@@ -13,11 +13,26 @@ import (
 // blank line. Comments are dropped (use FormatWithComments to keep them).
 func Format(m *Module) string { return FormatWithComments(m, nil) }
 
-// FormatWithComments is Format that also restores comments, interleaving them by
-// source position: a comment on its own line becomes a standalone line before the
-// node it precedes; a comment on the same line as a node trails it. Comments
-// inside a single-line construct (e.g. a sum body, which formats onto one line)
-// are emitted after that construct rather than inline.
+// FormatWithComments is Format that also restores comments, anchoring each to the
+// construct it belongs to so none is dropped or moved to a different construct:
+//
+//   - At statement / declaration / match-arm granularity a comment on its own
+//     line becomes a standalone line before the node it precedes, and a comment
+//     on the same line as a node trails it.
+//   - Inside an expression or a normally single-line construct — a record
+//     literal or record-update field list, a positional/record constructor
+//     payload, a sum-type variant list, a record-type field list, a tuple/list
+//     literal, a call/method argument list, an inline block expression, or a
+//     value-position match — a construct that carries an interior comment is
+//     printed multi-line with each comment kept on (or just before) the element
+//     it annotated in the source. A construct with no interior comment keeps its
+//     single-line form, so comment-free programs format exactly as before.
+//
+// Comments attached to a type-argument or `where`-clause position (e.g. inside
+// `List<Int>` or `where k: Comparable`) are the one remaining gap: those format
+// on one line and carry no comment anchor, so such a comment is emitted at the
+// nearest enclosing statement/decl boundary rather than inline. This never drops
+// or reorders a comment across constructs; it only widens its anchor.
 func FormatWithComments(m *Module, comments []token.Comment) string {
 	f := &formatter{comments: comments}
 	for _, im := range m.Imports {
@@ -53,8 +68,21 @@ type formatter struct {
 // indentUnit is the formatter's per-level indentation (GRAMMAR.md examples use 4).
 const indentUnit = "    "
 
+// line appends s at the current indent. When s is a multi-line string produced
+// by the comment-aware expression formatter, only the first physical line is
+// re-indented; the continuation lines already carry their own absolute
+// indentation (computed relative to f.indent when they were built), and each is
+// pushed as its own slice element so leading/emitted comment placement and
+// trailing-comment attachment operate per physical line.
 func (f *formatter) line(s string) {
-	f.lines = append(f.lines, strings.Repeat(indentUnit, f.indent)+s)
+	prefix := strings.Repeat(indentUnit, f.indent)
+	if !strings.Contains(s, "\n") {
+		f.lines = append(f.lines, prefix+s)
+		return
+	}
+	parts := strings.Split(s, "\n")
+	f.lines = append(f.lines, prefix+parts[0])
+	f.lines = append(f.lines, parts[1:]...)
 }
 func (f *formatter) nl() { f.lines = append(f.lines, "") }
 
@@ -104,7 +132,7 @@ func (f *formatter) decl(d Decl) {
 		f.indent--
 		f.line("}")
 	case *TypeDecl:
-		f.line(fmtTypeDecl(d))
+		f.typeDecl(d)
 	case *UsingDecl:
 		pub := ""
 		if d.Pub {
@@ -184,12 +212,35 @@ func fmtWhere(bs []*Bound) string {
 	return " where " + strings.Join(parts, ", ")
 }
 
-func fmtTypeDecl(d *TypeDecl) string {
-	var b strings.Builder
+// typeDecl emits a `type` declaration. A sum body that carries an interior
+// comment (between variants, or trailing one) is printed in the OCaml-style
+// multi-line form with a leading `|` on each variant, so the comment stays
+// anchored to its variant and the output re-parses (parseSumBody accepts the
+// leading-pipe, newline-continued form).
+func (f *formatter) typeDecl(d *TypeDecl) {
+	head := ""
 	if d.Pub {
-		b.WriteString("pub ")
+		head = "pub "
 	}
-	b.WriteString("type " + d.Name + fmtTypeParams(d.Params) + fmtWhere(d.Where) + " = ")
+	head += "type " + d.Name + fmtTypeParams(d.Params) + fmtWhere(d.Where) + " = "
+	derive := ""
+	if len(d.Derives) > 0 {
+		derive = " derive(" + strings.Join(d.Derives, ", ") + ")"
+	}
+	switch body := d.Body.(type) {
+	case *SumBody:
+		if _, end := body.Span(); f.commentsIn(spanStart(body), end) {
+			f.sumDeclMultiline(head, body, derive)
+			return
+		}
+	case *RecordBody:
+		if _, end := body.Span(); f.commentsIn(spanStart(body), end) {
+			f.recordDeclMultiline(head, body, derive)
+			return
+		}
+	}
+	var b strings.Builder
+	b.WriteString(head)
 	switch body := d.Body.(type) {
 	case *SumBody:
 		parts := make([]string, len(body.Variants))
@@ -202,10 +253,76 @@ func fmtTypeDecl(d *TypeDecl) string {
 	case *AliasBody:
 		b.WriteString(fmtType(body.Type))
 	}
-	if len(d.Derives) > 0 {
-		b.WriteString(" derive(" + strings.Join(d.Derives, ", ") + ")")
+	b.WriteString(derive)
+	f.line(b.String())
+}
+
+// sumDeclMultiline prints `type N =` then one `    | Variant` per line, anchoring
+// each interior comment to the variant it followed.
+func (f *formatter) sumDeclMultiline(head string, body *SumBody, derive string) {
+	f.line(strings.TrimRight(head, " ")) // `type N =` (trailing space trimmed)
+	f.indent++
+	_, end := body.Span()
+	for i, v := range body.Variants {
+		vStart := spanStart(v)
+		for _, c := range f.takeLeadingComments(vStart) {
+			f.line(c)
+		}
+		variant := fmtVariant(v)
+		line := "| " + variant
+		// derive must stay on the last variant's line (a newline before `derive`
+		// would not re-parse at top level), and before any trailing comment so the
+		// comment does not swallow it.
+		if i == len(body.Variants)-1 {
+			line += derive
+		}
+		f.line(line)
+		next := end
+		if i+1 < len(body.Variants) {
+			next = spanStart(body.Variants[i+1])
+		}
+		// A variant is rendered single-line, so its trailing comment is on the
+		// variant's own start line.
+		vLine := vStart.Line + strings.Count(variant, "\n")
+		if c := f.takeTrailingCommentBefore(vStart, vLine, next); c != "" {
+			f.lines[len(f.lines)-1] += " " + c
+		}
 	}
-	return b.String()
+	for _, c := range f.takeLeadingComments(end) {
+		f.line(c)
+	}
+	f.indent--
+}
+
+// recordDeclMultiline prints `type N = {` then one `    field: T,` per line,
+// anchoring each interior comment to the field it followed. parseRecordBody
+// suppresses newlines inside `{ … }`, so the multi-line form re-parses.
+func (f *formatter) recordDeclMultiline(head string, body *RecordBody, derive string) {
+	f.line(head + "{")
+	f.indent++
+	_, end := body.Span()
+	for i, fld := range body.Fields {
+		fStart := spanStart(fld)
+		for _, c := range f.takeLeadingComments(fStart) {
+			f.line(c)
+		}
+		text := fld.Name + ": " + fmtType(fld.Type)
+		f.line(text + ",")
+		next := end
+		if i+1 < len(body.Fields) {
+			next = spanStart(body.Fields[i+1])
+		}
+		fLine := fStart.Line + strings.Count(text, "\n")
+		if c := f.takeTrailingCommentBefore(fStart, fLine, next); c != "" {
+			f.lines[len(f.lines)-1] += " " + c
+		}
+	}
+	for _, c := range f.takeLeadingComments(end) {
+		f.line(c)
+	}
+	f.indent--
+	// derive must follow the closing brace on the same line to re-parse.
+	f.line("}" + derive)
 }
 
 func fmtFields(fs []*Field) string {
@@ -326,15 +443,15 @@ func (f *formatter) stmt(s Stmt) {
 		if s.Type != nil {
 			ty = ": " + fmtType(s.Type)
 		}
-		f.line(fmt.Sprintf("let %s%s%s = %s", mut, fmtPattern(s.Pat), ty, fmtExpr(s.Init, 0)))
+		f.line(fmt.Sprintf("let %s%s%s = %s", mut, fmtPattern(s.Pat), ty, f.fmtExpr(s.Init, 0)))
 	case *UseStmt:
 		ps := make([]string, len(s.Pats))
 		for i, p := range s.Pats {
 			ps[i] = fmtPattern(p)
 		}
-		f.line("use " + strings.Join(ps, ", ") + " <- " + fmtExpr(s.Call, 0))
+		f.line("use " + strings.Join(ps, ", ") + " <- " + f.fmtExpr(s.Call, 0))
 	case *AssignStmt:
-		f.line(fmtExpr(s.LValue, 0) + " " + s.Op.String() + " " + fmtExpr(s.Value, 0))
+		f.line(f.fmtExpr(s.LValue, 0) + " " + s.Op.String() + " " + f.fmtExpr(s.Value, 0))
 	case *ExprStmt:
 		f.formatExprStmt(s.X)
 	}
@@ -344,21 +461,21 @@ func (f *formatter) stmt(s Stmt) {
 func (f *formatter) formatExprStmt(x Expr) {
 	switch x := x.(type) {
 	case *MatchExpr:
-		f.line("match " + fmtExpr(x.Scrutinee, 0) + " {")
+		f.line("match " + f.fmtExpr(x.Scrutinee, 0) + " {")
 		f.indent++
 		for _, arm := range x.Arms {
 			astart, aend := arm.Span()
 			f.leading(astart)
 			guard := ""
 			if arm.Guard != nil {
-				guard = " if " + fmtExpr(arm.Guard, 0)
+				guard = " if " + f.fmtExpr(arm.Guard, 0)
 			}
-			f.line(fmtPattern(arm.Pat) + guard + " -> " + fmtExpr(arm.Body, 0))
+			f.line(fmtPattern(arm.Pat) + guard + " -> " + f.fmtExpr(arm.Body, 0))
 			f.emitted(aend)
 		}
 		f.indent--
 		f.line("}")
 	default:
-		f.line(fmtExpr(x, 0))
+		f.line(f.fmtExpr(x, 0))
 	}
 }

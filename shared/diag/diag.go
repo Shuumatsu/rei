@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"rei.dev/shared/source"
 	"rei.dev/shared/token"
@@ -62,6 +63,13 @@ func (b *Bag) ErrorAt(pos, end token.Pos, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, End: end, Severity: Error, Msg: fmt.Sprintf(format, args...)})
 }
 
+// Warnf reports a warning at a single position. A warning does not make a check
+// fail (HasErrors stays false); it surfaces a non-fatal issue such as a dead
+// match arm.
+func (b *Bag) Warnf(pos token.Pos, format string, args ...any) {
+	b.Add(Diagnostic{Pos: pos, Severity: Warning, Msg: fmt.Sprintf(format, args...)})
+}
+
 // All returns the collected diagnostics.
 func (b *Bag) All() []Diagnostic { return b.list }
 
@@ -105,11 +113,15 @@ func Render(f *source.File, d Diagnostic) string {
 		pad := strings.Repeat(" ", len(gutter))
 		fmt.Fprintf(&b, "  %s | %s\n", gutter, line)
 
-		width := 1
-		if d.End.Line == d.Pos.Line && d.End.Col > d.Pos.Col {
-			width = d.End.Col - d.Pos.Col
-		}
-		caret := strings.Repeat(" ", max(d.Pos.Col-1, 0)) + strings.Repeat("^", width)
+		// The caret prefix is built from the actual source-line prefix so it
+		// lines up under the span in the terminal regardless of tabs or
+		// multibyte runes: copy the leading bytes up to the span, keeping each
+		// tab as a tab (so terminal tab stops match) and replacing every other
+		// rune with a single space. Col is a 1-based byte column (token.go), so
+		// Col-1 is the byte offset of the span within the line.
+		prefix := caretPrefix(line, d.Pos.Col-1)
+		width := caretWidth(line, d)
+		caret := prefix + strings.Repeat("^", width)
 		fmt.Fprintf(&b, "  %s | %s\n", pad, caret)
 	}
 
@@ -117,6 +129,54 @@ func Render(f *source.File, d Diagnostic) string {
 		fmt.Fprintf(&b, "  = note: %s\n", n)
 	}
 	return b.String()
+}
+
+// caretPrefix builds the run of leading whitespace that positions the caret
+// under the span. byteCol is the byte offset of the span within line. Each tab
+// in the prefix is preserved so terminal tab stops line up with the source
+// line; every other rune (single- or multibyte) is replaced by exactly one
+// space, so the prefix occupies the same number of display cells as the source
+// prefix. A byteCol past the end of the line (e.g. EOF) is clamped to the line.
+func caretPrefix(line string, byteCol int) string {
+	if byteCol < 0 {
+		byteCol = 0
+	}
+	if byteCol > len(line) {
+		byteCol = len(line)
+	}
+	var b strings.Builder
+	for _, r := range line[:byteCol] {
+		if r == '\t' {
+			b.WriteByte('\t')
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
+}
+
+// caretWidth returns the number of '^' to draw, measured in runes (display
+// cells) rather than bytes. A single position (no End, or End == Pos) yields 1.
+// For a span on a single line the width is the rune count between the start and
+// end byte columns. For a multi-line span the underline extends to the end of
+// the first line, rustc-style, since a single caret cannot span lines.
+func caretWidth(line string, d Diagnostic) int {
+	startByte := min(max(d.Pos.Col-1, 0), len(line))
+
+	endByte := startByte
+	switch {
+	case d.End.Line == d.Pos.Line && d.End.Col > d.Pos.Col:
+		endByte = d.End.Col - 1
+	case d.End.Line > d.Pos.Line:
+		// Multi-line span: underline from the start to end of this line.
+		endByte = len(line)
+	}
+	if endByte > len(line) {
+		endByte = len(line)
+	}
+
+	w := max(utf8.RuneCountInString(line[startByte:endByte]), 1)
+	return w
 }
 
 // RenderAll renders every diagnostic in the bag, sorted by source position.

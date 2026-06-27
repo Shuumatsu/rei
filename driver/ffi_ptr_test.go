@@ -12,8 +12,8 @@ import (
 // real local Go package: *T → Option<&T> (nil → None) and (*T, error) →
 // Result<&T, Error> (err → Err; a nil pointer with a nil error becomes Err, never
 // a leaked nil). It builds the rei program, compiles the assembled Go, and runs
-// it, asserting every Some/None and Ok/Err path. Building runs with the project as
-// the working directory, exactly as the `rei` CLI is used.
+// it, asserting every Some/None and Ok/Err path. Building passes the project
+// directory explicitly (no os.Chdir), exactly as the `rei` CLI resolves FFI.
 func TestFFIPointerMarshaling(t *testing.T) {
 	app := t.TempDir()
 	mustMkdir(t, filepath.Join(app, "gop"))
@@ -70,17 +70,9 @@ fn main() -> Unit {
 }
 `)
 
-	// FFI resolves the local Go package via go/packages from the working dir, so
-	// build with the project as cwd (as the CLI does). Restore cwd afterward.
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(orig)
-	if err := os.Chdir(app); err != nil {
-		t.Fatal(err)
-	}
-
+	// FFI resolves the local Go package from the project directory the driver
+	// threads down (REVIEW.md #16), not the process cwd — so this builds without
+	// any os.Chdir, exactly as `rei build <abs path>` does from anywhere.
 	pr := BuildProject(app)
 	if ProjectHasErrors(pr) {
 		t.Fatalf("build failed:\n%s", RenderProjectDiagnostics(pr))

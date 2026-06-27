@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,7 +23,6 @@ func TestBootstrapParserAcceptsExistingFixtures(t *testing.T) {
 		repoPath(t, "examples", "showcase", "main.rei"),
 	}
 	for _, fixture := range fixtures {
-		fixture := fixture
 		t.Run(filepath.ToSlash(fixture), func(t *testing.T) {
 			src, err := os.ReadFile(fixture)
 			if err != nil {
@@ -67,7 +67,7 @@ func runBootstrapParserAcceptance(t *testing.T, name string, tokens []token.Toke
 	mustWrite(t, filepath.Join(app, "go.mod"), "module rei.bootstrap/conformance-"+strings.TrimSuffix(name, ".rei")+"\n\ngo 1.26\n")
 	mustWrite(t, filepath.Join(app, "main.rei"), parserAcceptanceSource(tokens))
 
-	code, pr, runErr := RunProject(app)
+	code, pr, runErr := RunProject(context.Background(), app)
 	if runErr != nil {
 		t.Fatalf("bootstrap parser conformance setup failed: %v", runErr)
 	}

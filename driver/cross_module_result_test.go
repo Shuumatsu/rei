@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -39,7 +40,7 @@ fn main() -> Unit {
 }
 `)
 
-	code, project, err := RunProject(app)
+	code, project, err := RunProject(context.Background(), app)
 	if err != nil {
 		t.Fatalf("run setup failed: %v", err)
 	}

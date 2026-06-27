@@ -10,20 +10,23 @@ type Point struct {
 }
 
 func sum(p Point) int {
-	return func() int {
-		__m1 := p
+	__m1 := p
+	{
 		x := __m1.X
+		_ = x
 		y := __m1.Y
+		_ = y
 		return x + y
-	}()
+	}
 }
 
 func first(p Point) int {
-	return func() int {
-		__m2 := p
+	__m2 := p
+	{
 		a := __m2.X
+		_ = a
 		return a
-	}()
+	}
 }
 
 func main() {

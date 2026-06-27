@@ -61,10 +61,16 @@ func variantType(adt, variant string) goast.Expr {
 	return ident(adt + variant)
 }
 
-// matchExpr lowers a match to an IIFE wrapping a Go switch.
+// matchExpr lowers a match to an IIFE wrapping a Go switch. A scope wraps the
+// whole IIFE so arm bindings (each of which also opens its own scope) cannot
+// leak into the enclosing function's rename bookkeeping.
 func (e *emitter) matchExpr(x *ast.MatchExpr) goast.Expr {
 	rt := e.info.Types[x]
-	return e.iife(rt, e.switchStmts(x, rt))
+	e.pushScope()
+	defer e.popScope()
+	// Inside the IIFE the tail placement is always `return`, regardless of the
+	// outer (nested) expression context that produced this IIFE.
+	return e.iife(rt, e.withPlace(placement{}, func() []goast.Stmt { return e.switchStmts(x, rt) }))
 }
 
 // iife wraps a statement body in `func() rt { … }()` (or `func() { … }()` for a
@@ -183,15 +189,27 @@ func (e *emitter) ifChainMatchStmts(x *ast.MatchExpr, scrutT, rt types.Type) []g
 			}
 			e.popScope()
 
+			// An irrefutable, unguarded arm always matches: it ends the chain. Emit
+			// its prologue + body directly (no `if`). When the arm binds Go names it
+			// is wrapped in a block so those binders get their own scope — without the
+			// IIFE this match is inlined into the enclosing function, where an arm
+			// binder reusing a parameter/outer name would otherwise collide.
 			if lowered.cond == nil && arm.Guard == nil {
-				out = append(out, &goast.BlockStmt{List: append(lowered.prologue, body...)})
+				out = append(out, blockIfBinds(append(lowered.prologue, body...)))
 				done = true
 				break
 			}
-			ifBody := &goast.BlockStmt{List: body}
+			// A refutable or guarded arm: emit `prologue; if cond { body }`. With no
+			// pattern condition (a guarded irrefutable arm) skip the redundant
+			// `if true` and run the body (which itself guards) inside a block that
+			// scopes its bindings away from later arms.
 			block := append([]goast.Stmt{}, lowered.prologue...)
-			block = append(block, &goast.IfStmt{Cond: trueExpr(lowered.cond), Body: ifBody})
-			out = append(out, &goast.BlockStmt{List: block})
+			if lowered.cond == nil {
+				block = append(block, &goast.BlockStmt{List: body})
+			} else {
+				block = append(block, &goast.IfStmt{Cond: lowered.cond, Body: &goast.BlockStmt{List: body}})
+			}
+			out = append(out, block...)
 		}
 		if done {
 			break
@@ -209,13 +227,6 @@ func (e *emitter) matchArmExit(arm *ast.MatchArm, rt types.Type) []goast.Stmt {
 		body = append(body, &goast.ReturnStmt{})
 	}
 	return body
-}
-
-func trueExpr(cond goast.Expr) goast.Expr {
-	if cond == nil {
-		return ident("true")
-	}
-	return cond
 }
 
 func andCond(left, right goast.Expr) goast.Expr {
@@ -369,6 +380,40 @@ func (e *emitter) bindPatternName(name string, rhs goast.Expr) []goast.Stmt {
 	return []goast.Stmt{define(id, rhs), blank(id)}
 }
 
+// blockIfBinds wraps body in a Go block when it declares a Go name (`x :=` or a
+// `var`), so the binding gets its own scope; otherwise it returns body unwrapped
+// to avoid a redundant no-op block. Used where an irrefutable match arm is
+// inlined directly into the enclosing function rather than an IIFE, so its
+// binders must not collide with a parameter/outer binding of the same name.
+func blockIfBinds(body []goast.Stmt) goast.Stmt {
+	if declaresName(body) {
+		return &goast.BlockStmt{List: body}
+	}
+	// No declarations: emit a block only if needed to keep a single statement; a
+	// run of statements is returned via a (transparent) block. Callers expect one
+	// goast.Stmt, so wrap, but the common no-bind case is a single return/assign.
+	if len(body) == 1 {
+		return body[0]
+	}
+	return &goast.BlockStmt{List: body}
+}
+
+// declaresName reports whether any top-level statement in body introduces a Go
+// identifier (a `:=` define or a `var` declaration).
+func declaresName(body []goast.Stmt) bool {
+	for _, s := range body {
+		switch s := s.(type) {
+		case *goast.AssignStmt:
+			if s.Tok == gotoken.DEFINE {
+				return true
+			}
+		case *goast.DeclStmt:
+			return true
+		}
+	}
+	return false
+}
+
 // tupleMatchStmts lowers a match on a tuple scrutinee to an if-else chain. A
 // tuple has a single shape, so each arm destructures it and tests only its
 // refutable (literal) element sub-patterns; an arm whose pattern is irrefutable
@@ -380,9 +425,19 @@ func (e *emitter) tupleMatchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt 
 	for _, arm := range x.Arms {
 		for _, pat := range flattenOr(arm.Pat) {
 			cond := e.tuplePatCond(pat, ident(tmp))
-			body := append(e.tuplePatBinds(pat, ident(tmp)), e.armBody(arm, rt)...)
+			// tuplePatCond must run in the enclosing scope (it reads no bindings);
+			// emitArm scopes the binders + body so each arm renames independently.
+			body := e.emitArm(
+				func() []goast.Stmt { return e.tuplePatBinds(pat, ident(tmp)) },
+				func() []goast.Stmt { return e.armBody(arm, rt) },
+			)
 			if cond == nil { // irrefutable arm: always matches, so the chain ends
-				out = append(out, body...)
+				// Wrap in a Go block so the arm's bindings get their own scope (the
+				// emitArm logical scope). Without the surrounding IIFE this match is
+				// inlined into the enclosing function, where an arm binder that reuses a
+				// parameter/outer name (e.g. `(a, b)` with a parameter `a`) would
+				// otherwise collide in the function's own Go scope.
+				out = append(out, blockIfBinds(body))
 				matched = true
 				break
 			}
@@ -488,17 +543,21 @@ func (e *emitter) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern
 			return nil, false
 		}
 		e.noteForeign(ref.ADT) // cross-module match arm
-		stmts := e.bindConFields(tmp, ref, p)
-		stmts = append(stmts, e.armBody(arm, rt)...)
+		stmts := e.emitArm(
+			func() []goast.Stmt { return e.bindConFields(tmp, ref, p) },
+			func() []goast.Stmt { return e.armBody(arm, rt) },
+		)
 		return &goast.CaseClause{
 			List: []goast.Expr{instantiate(variantType(ref.ADT, ref.Variant), targs)},
 			Body: stmts,
 		}, false
 	case *ast.WildcardPat:
-		return &goast.CaseClause{Body: e.armBody(arm, rt)}, true
+		return &goast.CaseClause{Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt) })}, true
 	case *ast.BindPat:
-		stmts := []goast.Stmt{define(ident(e.declare(p.Name)), ident(tmp))}
-		stmts = append(stmts, e.armBody(arm, rt)...)
+		stmts := e.emitArm(
+			func() []goast.Stmt { return e.bindPatternName(p.Name, ident(tmp)) },
+			func() []goast.Stmt { return e.armBody(arm, rt) },
+		)
 		return &goast.CaseClause{Body: stmts}, true
 	default:
 		return &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported pattern form (codegen)")}}, false
@@ -550,7 +609,9 @@ func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []g
 		field := variantFieldName(v.Fields[i], i)
 		switch sp := sub.(type) {
 		case *ast.BindPat:
-			stmts = append(stmts, define(ident(e.declare(sp.Name)), sel(ident(tmp), field)))
+			// bindPatternName emits `name := …; _ = name` so an unused payload
+			// binding does not trip Go's "declared and not used" (#24).
+			stmts = append(stmts, e.bindPatternName(sp.Name, sel(ident(tmp), field))...)
 		case *ast.WildcardPat:
 			// nothing to bind
 		default:
@@ -564,12 +625,14 @@ func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []g
 // already-selected Go field access `path`. Punning `{ f }` binds f; `{ f: p }`
 // binds p (one level).
 func (e *emitter) bindFieldPat(fp *ast.FieldPat, path goast.Expr) []goast.Stmt {
+	// bindPatternName emits `name := …; _ = name` so an unused field binding does
+	// not trip Go's "declared and not used" (#24), matching the tuple-bind path.
 	if fp.Pat == nil { // punning `{ f }` binds f to the field
-		return []goast.Stmt{define(ident(e.declare(fp.Name)), path)}
+		return e.bindPatternName(fp.Name, path)
 	}
 	switch sp := fp.Pat.(type) {
 	case *ast.BindPat:
-		return []goast.Stmt{define(ident(e.declare(sp.Name)), path)}
+		return e.bindPatternName(sp.Name, path)
 	case *ast.WildcardPat:
 		return nil
 	default:
@@ -589,8 +652,14 @@ func (e *emitter) recordMatchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 	}
 	arm := x.Arms[0]
 	pat := flattenOr(arm.Pat)[0]
-	out = append(out, e.recordPatBinds(pat, ident(tmp))...)
-	return append(out, e.armBody(arm, rt)...)
+	armStmts := e.emitArm(
+		func() []goast.Stmt { return e.recordPatBinds(pat, ident(tmp)) },
+		func() []goast.Stmt { return e.armBody(arm, rt) },
+	)
+	// The arm's field binders get their own scope (a block) when they declare Go
+	// names, so an inlined record match (no IIFE) cannot collide with a
+	// parameter/outer binding of the same name.
+	return append(out, blockIfBinds(armStmts))
 }
 
 // recordPatBinds binds a record scrutinee's fields for a `{ … }` destructuring or
@@ -604,7 +673,7 @@ func (e *emitter) recordPatBinds(p ast.Pattern, path goast.Expr) []goast.Stmt {
 		}
 		return out
 	case *ast.BindPat:
-		return []goast.Stmt{define(ident(e.declare(p.Name)), path)}
+		return e.bindPatternName(p.Name, path)
 	default: // wildcard binds nothing
 		return nil
 	}
@@ -624,11 +693,13 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 				lits = append(lits, litPatGo(p))
 			case *ast.WildcardPat:
 				hasDefault = true
-				body.List = append(body.List, &goast.CaseClause{Body: e.armBody(arm, rt)})
+				body.List = append(body.List, &goast.CaseClause{Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt) })})
 			case *ast.BindPat:
 				hasDefault = true
-				stmts := []goast.Stmt{define(ident(e.declare(p.Name)), ident(tmp))}
-				stmts = append(stmts, e.armBody(arm, rt)...)
+				stmts := e.emitArm(
+					func() []goast.Stmt { return e.bindPatternName(p.Name, ident(tmp)) },
+					func() []goast.Stmt { return e.armBody(arm, rt) },
+				)
 				body.List = append(body.List, &goast.CaseClause{Body: stmts})
 			default:
 				body.List = append(body.List, &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported value pattern (codegen)")}})
@@ -637,7 +708,7 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 		if len(lits) > 0 {
 			body.List = append(body.List, &goast.CaseClause{
 				List: lits,
-				Body: e.armBody(arm, rt),
+				Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt) }),
 			})
 		}
 	}
@@ -656,10 +727,31 @@ func (e *emitter) armBody(arm *ast.MatchArm, rt types.Type) []goast.Stmt {
 	return e.tailStmt(arm.Body, rt)
 }
 
-// ifExpr lowers an if/else to an IIFE.
+// emitArm is the single arm-emission routine shared by every switch/if-let path.
+// It opens a fresh emitter scope so an arm's pattern bindings (which may rename a
+// name that shadows an outer binding, e.g. `x` -> `x__1`) are confined to that
+// arm and never leak into a sibling arm's rename bookkeeping. bind produces the
+// arm's binding statements (calling e.declare for each binder); body is appended
+// after them. Centralizing the pushScope/popScope discipline here is what keeps
+// the switch paths consistent with the if-chain path.
+func (e *emitter) emitArm(bind func() []goast.Stmt, body func() []goast.Stmt) []goast.Stmt {
+	e.pushScope()
+	defer e.popScope()
+	out := bind()
+	return append(out, body()...)
+}
+
+// noBinds is the bind closure for an arm whose pattern introduces no bindings.
+func noBinds() []goast.Stmt { return nil }
+
+// ifExpr lowers an if/else to an IIFE. A scope wraps the whole IIFE so an
+// if-let's per-branch bindings cannot leak into the enclosing function's rename
+// bookkeeping.
 func (e *emitter) ifExpr(x *ast.IfExpr) goast.Expr {
 	rt := e.info.Types[x]
-	return e.iife(rt, e.ifStmts(x, rt))
+	e.pushScope()
+	defer e.popScope()
+	return e.iife(rt, e.withPlace(placement{}, func() []goast.Stmt { return e.ifStmts(x, rt) }))
 }
 
 func (e *emitter) ifStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
@@ -708,20 +800,32 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 		} else {
 			assign = &goast.ExprStmt{X: &goast.TypeAssertExpr{X: scrut}}
 		}
-		var caseStmts []goast.Stmt
-		if binds {
-			caseStmts = append(caseStmts, e.bindConFields(tmp, ref, p)...)
-		}
-		caseStmts = append(caseStmts, e.block(x.Then, rt)...)
+		// The matched branch (its field bindings + then-block) gets its own scope;
+		// the else (default) branch is emitted separately so it never sees the
+		// matched branch's bindings.
+		caseStmts := e.emitArm(
+			func() []goast.Stmt {
+				if binds {
+					return e.bindConFields(tmp, ref, p)
+				}
+				return nil
+			},
+			func() []goast.Stmt { return e.block(x.Then, rt) },
+		)
 		body := &goast.BlockStmt{List: []goast.Stmt{
 			&goast.CaseClause{List: []goast.Expr{instantiate(variantType(ref.ADT, ref.Variant), targs)}, Body: caseStmts},
 			&goast.CaseClause{Body: e.emitElse(x.Else, rt)}, // default
 		}}
 		return []goast.Stmt{&goast.TypeSwitchStmt{Assign: assign, Body: body}}
 	case *ast.BindPat:
-		// A plain binder always matches; the else branch is unreachable.
-		out := []goast.Stmt{define(ident(e.declare(p.Name)), scrut)}
-		return append(out, e.block(x.Then, rt)...)
+		// A plain binder always matches; the else branch is unreachable. Its binder
+		// + then-block get their own scope (a block) so an inlined if-let (no IIFE)
+		// cannot collide with a parameter/outer binding of the same name.
+		armStmts := e.emitArm(
+			func() []goast.Stmt { return e.bindPatternName(p.Name, scrut) },
+			func() []goast.Stmt { return e.block(x.Then, rt) },
+		)
+		return []goast.Stmt{blockIfBinds(armStmts)}
 	default:
 		// Value (literal) pattern: compare directly.
 		return []goast.Stmt{&goast.IfStmt{
@@ -755,7 +859,7 @@ func litPatExpr(p ast.Pattern) ast.Expr {
 // blockValue lowers a block used as a value to an IIFE.
 func (e *emitter) blockValue(x *ast.Block) goast.Expr {
 	rt := e.info.Types[x]
-	return e.iife(rt, e.block(x, rt))
+	return e.iife(rt, e.withPlace(placement{}, func() []goast.Stmt { return e.block(x, rt) }))
 }
 
 // litPatGo renders a literal pattern's value as a Go expression.

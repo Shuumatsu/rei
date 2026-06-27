@@ -1,6 +1,7 @@
 package sema
 
 import (
+	"maps"
 	"strconv"
 	"sync"
 
@@ -50,9 +51,7 @@ func loadPrelude() preludeData {
 			if bag.HasErrors() {
 				panic("stdlib: type errors in prelude module " + m.Name)
 			}
-			for name, a := range iface.ADTs {
-				preludeDat.adts[name] = a
-			}
+			maps.Copy(preludeDat.adts, iface.ADTs)
 			preludeDat.schemes[m.Name] = iface.Funcs
 		}
 	})
@@ -63,7 +62,10 @@ func loadPrelude() preludeData {
 // internal/stdlib and loaded once, plus the Error interface.
 func (c *checker) registerPrelude() {
 	for name, a := range loadPrelude().adts {
-		c.adts[name] = a
+		// Deep-copy: the prelude is built once (sync.Once) and shared by every
+		// checker, so each checker must own a private copy rather than alias the
+		// global *adtDef (M2).
+		c.adts[name] = cloneADT(a)
 	}
 	// Error is the prelude's open error interface; its sole method
 	// `error(&self) -> String` mirrors Go's `error`, which is also its runtime

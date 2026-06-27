@@ -1,18 +1,18 @@
 package driver
 
 import (
-	"errors"
+	"context"
 	"fmt"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"golang.org/x/mod/modfile"
 
+	"rei.dev/ffi"
 	"rei.dev/sema"
-	"rei.dev/shared/token"
 )
 
 // workspaceTarget is one rei package provided by a Go workspace module.
@@ -34,6 +34,15 @@ type projectBuildContext struct {
 	stack     []string
 	built     map[string]*ProjectResult
 	cycleErr  string
+	// finishOrder is the DFS finish order of project dirs: a dependency completes
+	// (leave) before the project that triggered building it, so this is a valid
+	// dependency-before-dependent topological order used to lay out depProjects
+	// (REVIEW.md L8) rather than the meaningless dir-name sort.
+	finishOrder []string
+	// loader caches loaded Go (FFI) packages across every module and dependency
+	// project in this build, so packages.Load runs once per (path, dir) instead of
+	// per import per module (REVIEW.md M4).
+	loader *ffi.Loader
 }
 
 func newProjectBuildContext(dir string) (*projectBuildContext, error) {
@@ -45,6 +54,7 @@ func newProjectBuildContext(dir string) (*projectBuildContext, error) {
 		workspace: ws,
 		building:  map[string]bool{},
 		built:     map[string]*ProjectResult{},
+		loader:    ffi.NewLoader(),
 	}, nil
 }
 
@@ -120,33 +130,40 @@ func (ctx *projectBuildContext) sourceInterfaces(projectDir string, importPaths 
 		}
 		dep := buildProject(ctx, target.projectDir)
 		if ProjectHasErrors(dep) {
-			errs = append(errs, fmt.Errorf("workspace dependency %q failed", path))
+			errs = append(errs, depError{path: path, err: fmt.Errorf("workspace dependency %q failed", path)})
 			continue
 		}
 		if dep.ifaces[path] == nil {
-			errs = append(errs, fmt.Errorf("workspace dependency %q did not produce an interface", path))
+			errs = append(errs, depError{path: path, err: fmt.Errorf("workspace dependency %q did not produce an interface", path)})
 			continue
 		}
 		// Carry the dependency's interface closure. This matches published
 		// dependency loading: direct imports are callable, while sema surfaces
 		// transitive interfaces types-only when they appear in public signatures.
-		for p, iface := range dep.ifaces {
-			out[p] = iface
-		}
+		maps.Copy(out, dep.ifaces)
 	}
 	return out, errs
 }
 
 func (ctx *projectBuildContext) finishTop(root string, pr *ProjectResult) {
 	if ctx.cycleErr != "" {
-		pr.Bag.Errorf(token.Pos{}, "%s", ctx.cycleErr)
+		// A workspace import cycle has no single source location; report it as a
+		// plain process-level line rather than a fake :0:0: anchor (REVIEW.md L10).
+		pr.globalErrf("%s", ctx.cycleErr)
 	}
-	for dir, dep := range ctx.built {
-		if dir != root {
+	// Order dependency projects by build/topo order — the DFS finish order, in which
+	// each dependency completes before the dependent that pulled it in — instead of
+	// the meaningless dir-name sort (REVIEW.md L8). The root is finished last and is
+	// excluded. finishOrder visits each dir once, so dep-N indices are stable and
+	// reflect link order.
+	for _, dir := range ctx.finishOrder {
+		if dir == root {
+			continue
+		}
+		if dep := ctx.built[dir]; dep != nil {
 			pr.depProjects = append(pr.depProjects, dep)
 		}
 	}
-	sort.Slice(pr.depProjects, func(i, j int) bool { return pr.depProjects[i].Dir < pr.depProjects[j].Dir })
 }
 
 func (ctx *projectBuildContext) enter(dir string) bool {
@@ -179,16 +196,16 @@ func (ctx *projectBuildContext) leave(dir string, pr *ProjectResult) {
 		ctx.stack = ctx.stack[:len(ctx.stack)-1]
 	}
 	ctx.built[dir] = pr
+	ctx.finishOrder = append(ctx.finishOrder, dir) // DFS finish order (REVIEW.md L8)
 }
 
 // runWorkspaceBuild materializes the current project and every rei-authored
 // workspace dependency into a scratch Go workspace. The generated packages keep
 // their original module/import paths, so the ordinary Go workspace resolver
 // links them exactly as it would checked-in Go source.
-func runWorkspaceBuild(tmp string, pr *ProjectResult) (int, *ProjectResult, error) {
-	if real, err := filepath.EvalSymlinks(tmp); err == nil {
-		tmp = real
-	}
+func runWorkspaceBuild(ctx context.Context, tmp string, pr *ProjectResult) (int, *ProjectResult, error) {
+	// tmp arrives already symlink-resolved (newScratch resolves it for every
+	// runner — REVIEW.md L11), so no per-runner EvalSymlinks is needed here.
 	type materialized struct {
 		pr   *ProjectResult
 		name string
@@ -220,7 +237,11 @@ func runWorkspaceBuild(tmp string, pr *ProjectResult) (int, *ProjectResult, erro
 			}
 			allGo = append(allGo, m.Go)
 		}
-		if err := os.WriteFile(filepath.Join(dstRoot, "go.mod"), []byte(scratchGoMod(item.pr.Dir)), 0o644); err != nil {
+		gomod, err := scratchGoMod(item.pr.Dir)
+		if err != nil {
+			return 1, pr, err
+		}
+		if err := os.WriteFile(filepath.Join(dstRoot, "go.mod"), gomod, 0o644); err != nil {
 			return 1, pr, err
 		}
 		uses = append(uses, dstRoot)
@@ -233,33 +254,30 @@ func runWorkspaceBuild(tmp string, pr *ProjectResult) (int, *ProjectResult, erro
 		uses = append(uses, filepath.Join(tmp, ".reistd"))
 	}
 	sort.Strings(uses)
-	var work strings.Builder
-	work.WriteString("go 1.26\n\nuse (\n")
-	for _, use := range uses {
-		fmt.Fprintf(&work, "\t%s\n", use)
+	// ParseWork on empty input yields a WorkFile with an initialized Syntax, so the
+	// Add* mutators (which assume a non-nil Syntax) work; building it via modfile
+	// keeps the go.work toolchain-valid by construction rather than string concat.
+	wf, err := modfile.ParseWork("go.work", nil, nil)
+	if err != nil {
+		return 1, pr, err
 	}
-	work.WriteString(")\n")
-	if err := os.WriteFile(filepath.Join(tmp, "go.work"), []byte(work.String()), 0o644); err != nil {
+	if err := wf.AddGoStmt(goVersion); err != nil {
+		return 1, pr, err
+	}
+	for _, use := range uses {
+		if err := wf.AddUse(use, ""); err != nil {
+			return 1, pr, err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "go.work"), modfile.Format(wf.Syntax), 0o644); err != nil {
 		return 1, pr, err
 	}
 
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = currentDir
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "GOWORK=") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	cmd.Env = append(cmd.Env, "GOWORK="+filepath.Join(tmp, "go.work"))
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return exit.ExitCode(), pr, nil
-		}
-		return 1, pr, err
-	}
-	return 0, pr, nil
+	// Run from the current project's package directory under the scratch
+	// go.work. buildThenRun handles its own environment composition, so pass the
+	// GOWORK override (and only that) as extraEnv; it appends to os.Environ. Any
+	// inherited GOWORK is overridden by the later entry, matching exec semantics.
+	extraEnv := []string{"GOWORK=" + filepath.Join(tmp, "go.work")}
+	code, err := buildThenRun(ctx, currentDir, currentDir, extraEnv)
+	return code, pr, err
 }

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ fn main() -> Unit {
 }
 `)
 
-	code, pr, runErr := RunProject(app)
+	code, pr, runErr := RunProject(context.Background(), app)
 	if runErr != nil {
 		t.Fatalf("bootstrap combinator run setup failed: %v", runErr)
 	}

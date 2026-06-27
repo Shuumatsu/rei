@@ -28,28 +28,50 @@ func (e *emitter) closure(x *ast.Closure) goast.Expr {
 	e.pushScope()
 	defer e.popScope()
 	params := &goast.FieldList{}
+	var prologue []goast.Stmt
 	for i, cp := range x.Params {
-		params.List = append(params.List, field(e.closureParam(cp.Pat), e.goType(ft.Params[i])))
+		name, binds := e.closureParam(cp.Pat, ft.Params[i])
+		params.List = append(params.List, field(name, e.goType(ft.Params[i])))
+		prologue = append(prologue, binds...)
 	}
 	fnType := &goast.FuncType{Params: params}
 	if !types.IsUnit(ft.Result) {
 		fnType.Results = results(e.goType(ft.Result))
 	}
+	// A closure is a Go function literal: its body always tail-`return`s, so reset
+	// the placement (an enclosing `let x = …` assign/bare context must not leak in
+	// and turn the closure's tail into an assignment with no return).
 	var body []goast.Stmt
 	if blk, ok := x.Body.(*ast.Block); ok && x.Result != nil {
-		body = e.block(blk, ft.Result)
+		body = e.withPlace(placement{}, func() []goast.Stmt { return e.block(blk, ft.Result) })
 	} else {
-		body = e.tailStmt(x.Body, ft.Result)
+		body = e.withPlace(placement{}, func() []goast.Stmt { return e.tailStmt(x.Body, ft.Result) })
 	}
+	// A destructuring param (`|(a, b)|`) is named with a fresh Go temp; its
+	// bindings are prepended to the body via the shared pattern-lowering path, so
+	// closure params, let patterns, and match arms all bind through one routine.
+	body = append(prologue, body...)
 	return &goast.FuncLit{Type: fnType, Body: &goast.BlockStmt{List: body}}
 }
 
-func (e *emitter) closureParam(p ast.Pattern) string {
+// closureParam returns the Go parameter name for a closure parameter pattern and
+// any statements that destructure it inside the body. A bare binder is the
+// parameter name directly; a wildcard is `_`; anything else (a tuple/record/con
+// pattern) binds to a fresh temp whose bindings are produced by the same
+// pattern-lowering routine used by `let` and `match` (lowerPattern), so the
+// scoping/renaming discipline is identical across all three binding sites.
+func (e *emitter) closureParam(p ast.Pattern, typ types.Type) (string, []goast.Stmt) {
 	switch p := p.(type) {
 	case *ast.BindPat:
-		return e.declare(p.Name)
+		return e.declare(p.Name), nil
+	case *ast.WildcardPat:
+		return "_", nil
 	default:
-		return "_"
+		tmp := e.freshTmp()
+		lowered := e.lowerPattern(p, ident(tmp), typ)
+		binds := append([]goast.Stmt{}, lowered.prologue...)
+		binds = append(binds, lowered.binds...)
+		return tmp, binds
 	}
 }
 
@@ -208,6 +230,10 @@ func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 		return rawExpr("/* unknown foreign function */")
 	}
 	e.imports[pkg.Path] = true
+	// Variadics are a call-site feature (DYNAMICS.md §6): a variadic signature
+	// accepts 0+ trailing args, each emitted DIRECTLY into the native Go variadic
+	// call — `pkg.F(a, b, c)` — letting Go handle the variadic (and auto-box any →
+	// Dynamic). No list, no `xs...`. A non-variadic call is the same positional form.
 	goCall := call(qualified(pkg.Name, sig.GoName), e.exprs(x.Args)...)
 	return e.marshalResult(goCall, types.Force(e.info.Types[x]))
 }
@@ -445,7 +471,7 @@ func (e *emitter) runtime() string {
 func (e *emitter) tupleRuntime(n int) string {
 	tps := make([]string, n)
 	fields := make([]string, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		tps[i] = fmt.Sprintf("T%d any", i)
 		fields[i] = fmt.Sprintf("F%d T%d", i, i)
 	}
@@ -459,7 +485,7 @@ func reiTupleRuntime(n int) string {
 	tps := make([]string, n)
 	params := make([]string, n)
 	vals := make([]string, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		tps[i] = fmt.Sprintf("T%d", i)
 		params[i] = fmt.Sprintf("v%d T%d", i, i)
 		vals[i] = fmt.Sprintf("v%d", i)
@@ -709,6 +735,21 @@ func reiShowReflect(rv reflect.Value) string {
 		return "&" + reiShowReflect(rv.Elem())
 	case reflect.Struct:
 		return reiShowStruct(rv)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(rv.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(rv.Uint(), 10)
+	case reflect.Float32:
+		return strconv.FormatFloat(rv.Float(), 'g', -1, 32)
+	case reflect.Float64:
+		return strconv.FormatFloat(rv.Float(), 'g', -1, 64)
+	case reflect.Bool:
+		if rv.Bool() {
+			return "true"
+		}
+		return "false"
+	case reflect.String:
+		return strconv.Quote(rv.String())
 	}
 	return fmt.Sprintf("%v", rv.Interface())
 }

@@ -210,6 +210,15 @@ required, and the mapping is deterministic. A Go construct that does not map cle
 becomes **opaque** (it can be held and passed, but not inspected); the import still
 succeeds.
 
+A function or method whose signature has a part with no rei representation (an
+unrepresentable parameter or result type, e.g. `uintptr`/`unsafe.Pointer`, or an
+unsupported generic constraint) is **surfaced opaque-with-reason**, not dropped:
+the import still succeeds and the name still resolves, but *calling* it is a
+precise error naming the offending part (`cannot call os.foo: parameter 2 has
+unsupported type uintptr`) — never the misleading "package has no exported
+function". A sibling with a representable signature in the same package is
+unaffected and callable.
+
 **The boundary does nil-safety, not conventions.** The compiler's only transform at the
 FFI boundary is to keep `nil` out of rei: every nilable Go value is wrapped in `Option`
 (`nil → None`), losslessly, and this **cannot be skipped** — rei has no `nil`. It does
@@ -236,9 +245,10 @@ silently mis-marshaled.
 | `(T, bool)` (comma-ok) | `(T, Bool)` | a tuple — fold with `option.from_ok` |
 | `(A, B, …)` | `(A, B, …)` | tuple |
 | `interface { M() … }` | `interface { m() … }` | rei interface (open); a nil interface → `None` |
-| `any` / `interface{}` | `Dynamic` | opaque; concrete use via the checked downcast `as<T>` |
+| `any` / `interface{}` | `Dynamic` | the top of the boundary: EVERY rei type coerces *into* it (Go auto-boxes any value to `any`); recover a concrete type out of it only via the checked downcast `as<T>` |
 | `chan T` (`<-chan` / `chan<-`) | `Chan<T>` (recv / send variants) | |
 | `func(A) B` | `fn(A) -> B` | a func returning `(B, error)` is surfaced raw; the caller folds |
+| `func(T, ...U)` (variadic) | variadic call `f(t, u₁, u₂, …)` | a **call-site** feature: the leading fixed params are checked positionally, then ZERO or more trailing args are each checked against the element type `U` (with coercion — so anything coerces into a `...any`'s `Dynamic`). Code generation emits the trailing args DIRECTLY into the native Go call — `pkg.F(t, u₁, u₂)` — letting Go handle the variadic (no list, no `xs...`). So `fmt.Println("a", "b")`, `fmt.Printf("n=%d\n", 7)`, and `fmt.Println()` (zero args) surface and run |
 | `struct { X int }` (exported fields) | record `pkg.S { x: Int }` | literal-constructible |
 | `struct` with unexported fields | opaque `pkg.S` | constructed via the package's functions |
 | `type Celsius float64` (defined) | nominal `pkg.Celsius` | distinct from `Float`; methods surface |
@@ -270,6 +280,27 @@ option.from_ok  : (a, Bool)          -> Option<a>            // comma-ok
 e.g. `use n <- result.try(result.from_go(strconv.atoi(s)))`. A library that deviates —
 returning a value *alongside* an error, or a bool that is not comma-ok — is served by
 destructuring the raw tuple directly, with no convention assumed.
+
+**`Dynamic` coercion (top of the boundary).** `Dynamic` is the rei view of Go's
+`any`/`interface{}`. Because in Go every value is assignable to `any`, EVERY rei type
+coerces *into* `Dynamic` in argument and assignment position — `let d: Dynamic = 5`,
+`let s: Dynamic = "hi"`, and passing an `Int`, `String`, or `Bool` where a `Dynamic`
+parameter is expected all check, and code generation is the identity (Go auto-boxes the
+value). This is sound: the boxed `any` holds exactly that concrete value. The *reverse*
+direction (`Dynamic → T`) is never implicit; recovering a concrete type requires the
+checked downcast `as<T>(d) -> Option<T>` (a failed assertion yields `None`).
+
+**Variadic calls (call-site).** A Go variadic `func(T, ...U)` is not surfaced as a
+`List<U>` parameter; it is a call-site feature. The surfaced signature marks the function
+variadic and carries `U` as its trailing element type. A call `f(t, u₁, u₂, …)` checks
+the fixed leading params positionally, then each of zero or more trailing args against `U`
+(with the coercion above — so a `...any` element `Dynamic` accepts any value). Code
+generation emits the trailing args directly into the native Go variadic call,
+`pkg.F(t, u₁, u₂)` — no intermediate list and no `xs...` spread. Together with the
+`Dynamic` coercion this makes the everyday `fmt` calls work: `fmt.println("hello")`,
+`fmt.println("a", "b")`, `fmt.println(1, "two", true)` (mixed types coerce to `Dynamic`),
+`fmt.println()` (zero variadic args), and `fmt.printf("n=%d\n", 7)` (fixed format + a
+variadic arg).
 
 **Exporting rei to Go** inverts the mapping. An exported `pub fn … -> Result<T, E>`:
 - with `E : Error` (an error type) ⇒ idiomatic `func F(…) (T, error)`; the boundary

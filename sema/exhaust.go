@@ -28,9 +28,28 @@ type ctorSig struct {
 	fields []types.Type
 }
 
+// dischargeExhaustive runs every deferred exhaustiveness check now that the
+// enclosing body's unification has completed (symmetric with
+// dischargeObligations), then clears the pending list back to `start`.
+func (c *checker) dischargeExhaustive(start int) {
+	for _, o := range c.exhaustObligs[start:] {
+		c.checkExhaustive(o.e, o.st)
+	}
+	c.exhaustObligs = c.exhaustObligs[:start]
+}
+
 // checkExhaustive reports an error if the match's arms do not cover the scrutinee
-// type. Guarded arms do not count toward coverage (STATICS.md §9.2).
+// type. Guarded arms do not count toward coverage (STATICS.md §9.2). It is called
+// from dischargeExhaustive, after the body unifies, so the scrutinee type is
+// solved; if it is still an unsolved metavariable, its constructor set is unknown,
+// so we cannot decide coverage — report that precisely rather than silently
+// treating it as an open type (M3).
 func (c *checker) checkExhaustive(e *ast.MatchExpr, st types.Type) {
+	if _, unsolved := types.Force(st).(*types.Meta); unsolved {
+		start, _ := e.Span()
+		c.bag.Errorf(start, "cannot determine the type of the matched value; add a type annotation")
+		return
+	}
 	var matrix [][]pat
 	for _, arm := range e.Arms {
 		if arm.Guard != nil {
@@ -48,6 +67,7 @@ func (c *checker) checkExhaustive(e *ast.MatchExpr, st types.Type) {
 			c.bag.Errorf(start, "non-exhaustive match on %s: add the missing cases or a wildcard `_`", st)
 		}
 	}
+	c.checkArmUsefulness(e, st)
 }
 
 // missing reports whether some value of colTypes is matched by no row of matrix
@@ -68,6 +88,112 @@ func (c *checker) missing(colTypes []types.Type, matrix [][]pat) bool {
 		return false
 	}
 	return c.missing(colTypes[1:], defaultMatrix(matrix))
+}
+
+// checkArmUsefulness warns on each redundant (unreachable) match arm (TYPES §7.2,
+// L1). An arm is redundant when every value it could match is already matched by
+// an earlier arm — i.e. its row is NOT useful against the matrix of the rows
+// before it. We reuse the same specialize/defaultMatrix/usefulness machinery as
+// exhaustiveness. Guarded arms are skipped: a guard may fail at runtime, so a
+// guarded arm neither shadows a later arm (it is not added to the preceding
+// matrix) nor is reported as unreachable itself (it may well be reached).
+func (c *checker) checkArmUsefulness(e *ast.MatchExpr, st types.Type) {
+	var prior [][]pat // rows of the arms before the current one (guarded arms excluded)
+	for _, arm := range e.Arms {
+		if arm.Guard != nil {
+			continue
+		}
+		rows := normalizePat(arm.Pat)
+		armUseful := false
+		for _, row := range rows {
+			if c.useful(prior, []pat{row}, []types.Type{st}) {
+				armUseful = true
+			}
+		}
+		if !armUseful && len(rows) > 0 {
+			start, _ := arm.Pat.Span()
+			c.bag.Warnf(start, "unreachable match arm: every value it matches is already covered by an earlier arm")
+		}
+		for _, row := range rows {
+			prior = append(prior, []pat{row})
+		}
+	}
+}
+
+// useful reports whether the query row q is useful against matrix P at column
+// types colTypes — i.e. whether some value matched by q is matched by no row of P
+// (Maranget's U(P, q)). It is the per-row generalization of missing (which is
+// U over the all-wildcard query); the two share specialize/defaultMatrix.
+func (c *checker) useful(matrix [][]pat, q []pat, colTypes []types.Type) bool {
+	if len(q) == 0 {
+		// Base case: the query is exhausted. It is useful iff no row remains to
+		// subsume it (an empty matrix leaves the value uncovered).
+		return len(matrix) == 0
+	}
+	head := q[0]
+	if !head.wild {
+		// A constructed head: specialize both the matrix and the query to that
+		// constructor and recurse on the expanded columns.
+		s := ctorSig{name: head.ctor, fields: c.ctorFields(colTypes[0], head)}
+		// Normalize the head's sub-patterns to EXACTLY the constructor's arity so
+		// the recursion's query columns stay aligned with nextCols (an arity
+		// mismatch is already a type error reported elsewhere; here we only keep
+		// the matrix well-formed so the checker never indexes past colTypes).
+		// Too few args: pad with wildcards. Too many: drop the surplus, which
+		// cannot widen the matched value set beyond the constructor's fields.
+		headArgs := head.args
+		switch {
+		case len(headArgs) < len(s.fields):
+			pad := make([]pat, len(s.fields)-len(headArgs))
+			for i := range pad {
+				pad[i] = pat{wild: true}
+			}
+			headArgs = append(append([]pat{}, headArgs...), pad...)
+		case len(headArgs) > len(s.fields):
+			headArgs = headArgs[:len(s.fields)]
+		}
+		sub := append(append([]pat{}, headArgs...), q[1:]...)
+		nextCols := append(append([]types.Type{}, s.fields...), colTypes[1:]...)
+		return c.useful(specialize(matrix, s), sub, nextCols)
+	}
+	// A wildcard head. If the column's type is finite and every constructor already
+	// appears in the matrix, the wildcard is useful iff it is useful under some
+	// constructor's specialization; otherwise the default matrix decides.
+	sigs, finite := c.signature(colTypes[0])
+	present := ctorsPresent(matrix)
+	if finite && complete(sigs, present) {
+		for _, s := range sigs {
+			wilds := make([]pat, len(s.fields))
+			for i := range wilds {
+				wilds[i] = pat{wild: true}
+			}
+			sub := append(append([]pat{}, wilds...), q[1:]...)
+			nextCols := append(append([]types.Type{}, s.fields...), colTypes[1:]...)
+			if c.useful(specialize(matrix, s), sub, nextCols) {
+				return true
+			}
+		}
+		return false
+	}
+	return c.useful(defaultMatrix(matrix), q[1:], colTypes[1:])
+}
+
+// ctorFields returns the field types of the head constructor of `head` at column
+// type t, so a constructed query head can be specialized. An unknown constructor
+// (already an error) yields its query arity as wildcard-typed columns so the
+// recursion stays well-formed.
+func (c *checker) ctorFields(t types.Type, head pat) []types.Type {
+	sigs, _ := c.signature(t)
+	for _, s := range sigs {
+		if s.name == head.ctor {
+			return s.fields
+		}
+	}
+	fields := make([]types.Type, len(head.args))
+	for i := range fields {
+		fields[i] = types.Dynamic // open type: no constructor set, side-effect-free
+	}
+	return fields
 }
 
 // signature returns the complete constructor set of a type, or (nil,false) for an

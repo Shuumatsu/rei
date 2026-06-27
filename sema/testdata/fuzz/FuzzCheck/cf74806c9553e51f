@@ -1,0 +1,2 @@
+go test fuzz v1
+string("type S=A|A fn a(s:S)->A{match s{A(0)->0}}")

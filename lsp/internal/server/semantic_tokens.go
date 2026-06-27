@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sort"
 	"strings"
 
@@ -100,7 +101,12 @@ type stBuilder struct {
 	roleByOffset map[int]tokenRole
 }
 
-func (s *Server) semanticTokens(doc *workspace.Document) (*protocol.SemanticTokens, error) {
+func (s *Server) semanticTokens(ctx context.Context, doc *workspace.Document) (*protocol.SemanticTokens, error) {
+	// A superseded semanticTokens request (the buffer changed again before we ran)
+	// should not waste work building a stale stream; bail before the AST walk.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	b := &stBuilder{
 		text:         doc.Text,
 		toks:         doc.Tokens,

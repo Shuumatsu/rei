@@ -1,0 +1,16 @@
+# `rei completion <shell>` emits a sourceable completion script (REVIEW.md L13).
+exec rei completion bash
+stdout 'completion script'
+! stderr .
+
+exec rei completion zsh
+stdout '.'
+! stderr .
+
+exec rei completion fish
+stdout '.'
+! stderr .
+
+# The completion command is documented and discoverable in --help.
+exec rei --help
+stdout 'completion'

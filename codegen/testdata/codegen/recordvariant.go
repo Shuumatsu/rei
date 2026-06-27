@@ -24,19 +24,20 @@ func (ShapeRect) isShape() {
 }
 
 func area(s Shape) int {
-	return func() int {
-		switch __m1 := s.(type) {
-		case ShapeCircle:
-			r := __m1.F0
-			return 3 * r * r
-		case ShapeRect:
-			width := __m1.Width
-			height := __m1.Height
-			return width * height
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
+	switch __m1 := s.(type) {
+	case ShapeCircle:
+		r := __m1.F0
+		_ = r
+		return 3 * r * r
+	case ShapeRect:
+		width := __m1.Width
+		_ = width
+		height := __m1.Height
+		_ = height
+		return width * height
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
 }
 
 func main() {

@@ -224,7 +224,11 @@ func (c *checker) checkMatch(e *ast.MatchExpr, expected types.Type) {
 		c.checkExpr(arm.Body, expected)
 		c.popScope()
 	}
-	c.checkExhaustive(e, st)
+	// Defer exhaustiveness until the enclosing body's unification has completed, so
+	// the scrutinee's type is solved to a concrete head before its constructor set is
+	// consulted (M3); drained by dischargeExhaustive, symmetric with the capability
+	// obligations.
+	c.exhaustObligs = append(c.exhaustObligs, exhaustObligation{e: e, st: st})
 	c.record(e, expected)
 }
 
@@ -247,9 +251,7 @@ func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
 		c.bind(p.Name, t, false)
 		c.checkPattern(p.Pat, t)
 	case *ast.OrPat:
-		for _, alt := range p.Alts {
-			c.checkPattern(alt, t) // P-Or (binding-set agreement is a future refinement)
-		}
+		c.checkOrPattern(p, t)
 	case *ast.TuplePat:
 		c.checkTuplePattern(p, t)
 	case *ast.ConPat:
@@ -260,6 +262,52 @@ func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
 		c.checkListPattern(p, t)
 	default:
 		c.bag.Errorf(posOf(p), "unsupported pattern")
+	}
+}
+
+// checkOrPattern checks an or-pattern p₁|p₂|… against scrutinee type t, enforcing
+// P-Or (STATICS.md §9.1): every alternative must bind the **same** set of names at
+// the **same** types. Each alternative is checked in its own candidate scope; the
+// resulting binding maps are then required to be equal as sets of (name -> type),
+// unifying the types (a name present on only one side, or one whose types do not
+// unify, is an error). The agreed binding set is installed into the real scope.
+func (c *checker) checkOrPattern(p *ast.OrPat, t types.Type) {
+	if len(p.Alts) == 0 {
+		return
+	}
+	// agreed holds the first alternative's bindings; each later alternative is
+	// checked against it. agreed is established from alternative 0.
+	var agreed map[string]binding
+	for i, alt := range p.Alts {
+		c.pushScope()
+		c.checkPattern(alt, t)
+		got := c.scopes[len(c.scopes)-1]
+		c.popScope()
+
+		if i == 0 {
+			agreed = got
+			continue
+		}
+		// A name present in the agreed set but missing here (or vice versa) is an error.
+		for name := range agreed {
+			if _, ok := got[name]; !ok {
+				c.bag.Errorf(posOf(alt), "or-pattern alternatives must bind the same variables; %q is not bound in every alternative", name)
+			}
+		}
+		for name, b := range got {
+			ab, ok := agreed[name]
+			if !ok {
+				c.bag.Errorf(posOf(alt), "or-pattern alternatives must bind the same variables; %q is not bound in every alternative", name)
+				continue
+			}
+			if err := types.Unify(ab.typ, b.typ); err != nil {
+				c.bag.Errorf(posOf(alt), "or-pattern binds %q at conflicting types: %s", name, err)
+			}
+		}
+	}
+	// Install the agreed binding set into the real (current) scope.
+	for name, b := range agreed {
+		c.bind(name, b.typ, b.mut)
 	}
 }
 

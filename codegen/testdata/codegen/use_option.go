@@ -10,13 +10,11 @@ type OptionSome[A any] = option.OptionSome[A]
 type OptionNone[A any] = option.OptionNone[A]
 
 func half(n int) Option[int] {
-	return func() Option[int] {
-		if n%2 == 0 {
-			return OptionSome[int]{n / 2}
-		} else {
-			return OptionNone[int]{}
-		}
-	}()
+	if n%2 == 0 {
+		return OptionSome[int]{n / 2}
+	} else {
+		return OptionNone[int]{}
+	}
 }
 
 func chain(n int) Option[int] {
@@ -41,23 +39,21 @@ func with_cb(x int, k func(int) int) int {
 
 func general(n int) int {
 	return with_cb(n, func(v int) int {
-		return func() int {
-			return v * 2
-		}()
+		return v * 2
 	})
 }
 
 func main() {
-	r := func() int {
-		switch __m3 := chain(8).(type) {
-		case OptionSome[int]:
-			v := __m3.F0
-			return v
-		case OptionNone[int]:
-			return -1
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
+	var r int
+	switch __m3 := chain(8).(type) {
+	case OptionSome[int]:
+		v := __m3.F0
+		_ = v
+		r = v
+	case OptionNone[int]:
+		r = -1
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
 	fmt.Println(r + general(5))
 }

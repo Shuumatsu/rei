@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 	"sort"
 	"strings"
@@ -84,8 +85,8 @@ func hasModifier(d decodedTok, m string) bool {
 
 func buildTokens(t *testing.T, src string) (*workspace.Document, []decodedTok) {
 	t.Helper()
-	doc := workspace.New().Update("file:///test.rei", src)
-	res, err := (&Server{}).semanticTokens(doc)
+	doc := workspace.New().Update("file:///test.rei", src, 1)
+	res, err := (&Server{}).semanticTokens(context.Background(), doc)
 	if err != nil {
 		t.Fatalf("semanticTokens returned error: %v", err)
 	}
@@ -311,7 +312,7 @@ func TestSemanticTokens_ClosureParameterUseSite(t *testing.T) {
 	// are all colored "parameter", not "variable" — exercising the sema inParams
 	// path through checkPattern.
 	const src = "fn apply() -> Int {\n  let f = |x: Int| x + 1\n  let g = |(a, b): (Int, Int)| a + b\n  f(2) + g((3, 4))\n}\n"
-	doc := workspace.New().Update("file:///cl.rei", src)
+	doc := workspace.New().Update("file:///cl.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check")
 	}
@@ -335,7 +336,7 @@ func TestSemanticTokens_ClosureParameterUseSite(t *testing.T) {
 
 func mustTokens(t *testing.T, doc *workspace.Document) []uint32 {
 	t.Helper()
-	res, err := (&Server{}).semanticTokens(doc)
+	res, err := (&Server{}).semanticTokens(context.Background(), doc)
 	if err != nil {
 		t.Fatalf("semanticTokens error: %v", err)
 	}
@@ -346,11 +347,11 @@ func TestSemanticTokens_ParameterUseSite(t *testing.T) {
 	// Both the declaration AND the use of a parameter are colored "parameter"
 	// (use-sites were previously downgraded to "variable").
 	const src = "fn pick(c: Int) -> Int { c }\n"
-	doc := workspace.New().Update("file:///p.rei", src)
+	doc := workspace.New().Update("file:///p.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check")
 	}
-	res, err := (&Server{}).semanticTokens(doc)
+	res, err := (&Server{}).semanticTokens(context.Background(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}

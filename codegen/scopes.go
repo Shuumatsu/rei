@@ -1,5 +1,7 @@
 package codegen
 
+import "slices"
+
 import "fmt"
 
 // Shadow-renaming (DYNAMICS.md §5). rei permits re-binding a name in the same
@@ -34,8 +36,8 @@ func (e *emitter) declare(name string) string {
 // resolve returns the Go identifier for a referenced name, searching inner to
 // outer scopes; an unbound name (a function, module, or builtin) maps directly.
 func (e *emitter) resolve(name string) string {
-	for i := len(e.scopes) - 1; i >= 0; i-- {
-		if g, ok := e.scopes[i][name]; ok {
+	for _, v := range slices.Backward(e.scopes) {
+		if g, ok := v[name]; ok {
 			return g
 		}
 	}

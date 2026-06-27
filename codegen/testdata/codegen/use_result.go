@@ -10,13 +10,11 @@ type ResultOk[A any, E any] = result.ResultOk[A, E]
 type ResultErr[A any, E any] = result.ResultErr[A, E]
 
 func safe_div(a int, b int) Result[int, string] {
-	return func() Result[int, string] {
-		if b == 0 {
-			return ResultErr[int, string]{"div by zero"}
-		} else {
-			return ResultOk[int, string]{a / b}
-		}
-	}()
+	if b == 0 {
+		return ResultErr[int, string]{"div by zero"}
+	} else {
+		return ResultOk[int, string]{a / b}
+	}
 }
 
 func compute(a int, b int, c int) Result[int, string] {
@@ -36,27 +34,27 @@ func compute(a int, b int, c int) Result[int, string] {
 }
 
 func main() {
-	r := func() int {
-		switch __m5 := compute(100, 5, 2).(type) {
-		case ResultOk[int, string]:
-			v := __m5.F0
-			return v
-		case ResultErr[int, string]:
-			return -1
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
-	bad := func() int {
-		switch __m6 := compute(100, 0, 2).(type) {
-		case ResultOk[int, string]:
-			v__1 := __m6.F0
-			return v__1
-		case ResultErr[int, string]:
-			return -99
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
+	var r int
+	switch __m5 := compute(100, 5, 2).(type) {
+	case ResultOk[int, string]:
+		v := __m5.F0
+		_ = v
+		r = v
+	case ResultErr[int, string]:
+		r = -1
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
+	var bad int
+	switch __m6 := compute(100, 0, 2).(type) {
+	case ResultOk[int, string]:
+		v := __m6.F0
+		_ = v
+		bad = v
+	case ResultErr[int, string]:
+		bad = -99
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
 	fmt.Println(r + bad)
 }

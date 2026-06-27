@@ -515,7 +515,7 @@ func decodeTypeHeader(l *sexprList) (name string, resolve varResolver, params []
 // aligned by position; an unbounded parameter is the empty list.
 func encodeParamBounds(pb [][]*types.Con, n int) (sexpr, error) {
 	items := []sexpr{sa("parambounds")}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		var caps []*types.Con
 		if i < len(pb) {
 			caps = pb[i]
@@ -1050,10 +1050,10 @@ func (r *reader) eof() bool { return r.i >= len(r.s) }
 
 func (r *reader) skip() {
 	for !r.eof() {
-		switch c := r.s[r.i]; {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		switch c := r.s[r.i]; c {
+		case ' ', '\t', '\n', '\r':
 			r.i++
-		case c == ';':
+		case ';':
 			for !r.eof() && r.s[r.i] != '\n' {
 				r.i++
 			}

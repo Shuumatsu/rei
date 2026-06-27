@@ -20,6 +20,10 @@ const (
 	capClone      = "Clone"
 )
 
+// builtinCaps is the set of the six built-in capability names; a `where` bound
+// naming one of these is always valid (its arguments are empty).
+var builtinCaps = set(capComparable, capOrd, capEq, capHash, capShow, capClone)
+
 // baseCaps lists the capabilities each base type satisfies (E-Builtin). Ord ⊇
 // Comparable (E-OrdCmp) is applied in entails, so an Ord type need not list
 // Comparable explicitly, but we include it for directness.

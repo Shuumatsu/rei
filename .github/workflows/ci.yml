@@ -1,0 +1,112 @@
+name: CI
+
+# Run the full workspace gate on every push and PR, lint as a separate job, and
+# the fuzzers on a daily schedule. This repo is a Go *workspace* (go.work) with
+# NO root module, so `go build ./...` from the root fails; every job drives the
+# Makefile, which iterates the modules and runs the per-module go commands.
+on:
+  push:
+  pull_request:
+  schedule:
+    # Daily at 04:17 UTC — runs the scheduled fuzz job (see `fuzz` below).
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+# A newer push to the same ref cancels the in-flight run for that ref.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Full gate: per-module build + vet + fmtcheck + test, then the end-to-end
+  # pipeline (compiles the emitted Go for every example). This is `make verify`.
+  # `make vet` and `make fmtcheck` make this job fail if `go vet` fails or
+  # `gofmt -l` is non-empty.
+  verify:
+    name: build / vet / fmt / test / e2e
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          # actions/setup-go caches the build and module cache keyed on the
+          # go.sum/go.mod graph it can find under the workspace.
+          cache: true
+
+      - name: build (per module)
+        run: make build
+
+      - name: vet (per module, fails CI on any vet finding)
+        run: make vet
+
+      - name: fmtcheck (fails CI if gofmt -l is non-empty)
+        run: make fmtcheck
+
+      - name: test (per module)
+        run: make test
+
+      - name: e2e (compile emitted Go for every example)
+        run: make e2e
+
+  # Lint gate: per-module golangci-lint via the shared .golangci.yml.
+  lint:
+    name: golangci-lint
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v2.12.2
+          # The action's own run is workspace-unaware; we install the binary and
+          # drive it per-module through the Makefile `lint` target instead.
+          install-mode: binary
+          args: --version
+
+      - name: lint (per module)
+        run: make lint
+
+  # Scheduled fuzzers: run each fuzz target briefly in its own module dir.
+  # Only runs on the cron schedule (or a manual schedule-style trigger).
+  fuzz:
+    name: fuzz (scheduled)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: FuzzLex (syntax/lexer)
+        working-directory: syntax/lexer
+        run: go test -run x -fuzz FuzzLex -fuzztime 60s .
+
+      - name: FuzzParse (syntax/parser)
+        working-directory: syntax/parser
+        run: go test -run x -fuzz FuzzParse -fuzztime 60s .
+
+      - name: FuzzCheck (sema)
+        working-directory: sema
+        run: go test -run x -fuzz FuzzCheck -fuzztime 60s .
+
+      - name: FuzzSemanticTokens (lsp)
+        working-directory: lsp/internal/server
+        run: go test -run x -fuzz FuzzSemanticTokens -fuzztime 60s .

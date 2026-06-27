@@ -186,8 +186,11 @@ func Lookup(ident string) Kind {
 	return IDENT
 }
 
-// Pos is a source position. Offset is a 0-based byte index; Line and Col are
-// 1-based, with Col counted in bytes.
+// Pos is a source position. Offset is the canonical span unit: a 0-based byte
+// index into the source (the LSP converts it to a UTF-16 column in position.go,
+// and the spans of the lexer/parser are compared by Offset). Line and Col are
+// 1-based and counted in bytes; the byte Col preserves the invariant
+// Offset-(Col-1)==lineStart that position.go relies on. (GRAMMAR.md §1: UTF-8.)
 type Pos struct {
 	Offset int
 	Line   int

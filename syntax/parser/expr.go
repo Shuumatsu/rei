@@ -25,53 +25,22 @@ func (p *parser) parseExprNoStruct() ast.Expr {
 	return e
 }
 
-// Binding powers; higher binds tighter (GRAMMAR.md §8). Postfix (level 2) is
-// handled in parsePostfix; prefix (level 3) in parseNud.
-const (
-	bpPipe    = 10  // |>
-	bpOr      = 20  // ||
-	bpAnd     = 30  // &&
-	bpCompare = 40  // == != < > <= >= (non-associative)
-	bpBitOr   = 50  // |
-	bpBitXor  = 60  // ^
-	bpBitAnd  = 70  // &
-	bpShift   = 80  // << >>
-	bpAdd     = 90  // + -
-	bpMul     = 100 // * / %
-	bpPrefix  = 110 // unary - ! * & &mut
-)
+// Binding powers come from the shared operator-properties table in package ast
+// (the single source of truth for precedence/associativity, GRAMMAR.md §8).
+// Postfix (level 2) is handled in parsePostfix; prefix (level 3) in parseNud.
 
+// infixBP returns the left binding power of k as a binary operator, or 0 if k is
+// not a binary operator.
 func infixBP(k token.Kind) int {
-	switch k {
-	case token.PIPEGT:
-		return bpPipe
-	case token.OROR:
-		return bpOr
-	case token.ANDAND:
-		return bpAnd
-	case token.EQ, token.NEQ, token.LT, token.GT, token.LE, token.GE:
-		return bpCompare
-	case token.PIPE:
-		return bpBitOr
-	case token.CARET:
-		return bpBitXor
-	case token.AMP:
-		return bpBitAnd
-	case token.SHL, token.SHR:
-		return bpShift
-	case token.PLUS, token.MINUS:
-		return bpAdd
-	case token.STAR, token.SLASH, token.PERCENT:
-		return bpMul
-	default:
-		return 0
+	if info, ok := ast.BinOpInfo(k); ok {
+		return info.Prec
 	}
+	return 0
 }
 
 func isComparison(k token.Kind) bool {
-	switch k {
-	case token.EQ, token.NEQ, token.LT, token.GT, token.LE, token.GE:
-		return true
+	if info, ok := ast.BinOpInfo(k); ok {
+		return info.Assoc == ast.AssocNone
 	}
 	return false
 }
@@ -107,7 +76,7 @@ func (p *parser) parseBP(rbp int) ast.Expr {
 			p.errorf(p.at().Pos, "comparison operators do not chain; add parentheses")
 		}
 
-		opTok := p.advance()
+		p.advance()
 		p.skipNewlines() // operand position (§7c clause 1)
 		right := p.parseBP(lbp)
 		s, _ := left.Span()
@@ -121,7 +90,6 @@ func (p *parser) parseBP(rbp int) ast.Expr {
 			n.NewSpanInto(s, e)
 			left = n
 		}
-		_ = opTok
 		wasComparison = isComparison(op)
 	}
 	return left
@@ -177,6 +145,26 @@ func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 				n.Index, _ = strconv.Atoi(idx.Lit)
 				n.NewSpanInto(s, idx.End)
 				e = n
+			case token.FLOAT:
+				// Chained tuple projection `t.0.1`: the lexer glues `0.1` into one
+				// FLOAT (it cannot know the leading `.` is a projector). Split a
+				// FLOAT of the form `INT . INT` into two projections, mirroring the
+				// §7a `>>` split in closeAngle. A FLOAT with an exponent or a
+				// missing integer part (e.g. `1e9`, `.5`) is not a projection chain
+				// and falls through to the diagnostic below.
+				if lo, hi, ok := splitTupleFloat(p.at()); ok {
+					ft := p.advance()
+					first := &ast.TupleField{Recv: e}
+					first.Index, _ = strconv.Atoi(lo.Lit)
+					first.NewSpanInto(s, lo.End)
+					second := &ast.TupleField{Recv: first}
+					second.Index, _ = strconv.Atoi(hi.Lit)
+					second.NewSpanInto(s, ft.End)
+					e = second
+					break
+				}
+				p.expected("a field name or tuple index after '.'")
+				return e
 			case token.IDENT:
 				name := p.advance()
 				if p.is(token.LPAREN) {
@@ -190,8 +178,7 @@ func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 					e = n
 				}
 			default:
-				t := p.at()
-				p.errorf(t.Pos, "expected a field name or tuple index after '.', found %s", desc(t))
+				p.expected("a field name or tuple index after '.'")
 				return e
 			}
 		case token.LPAREN:
@@ -297,11 +284,21 @@ func (p *parser) parseAtom() ast.Expr {
 	default:
 		t := p.at()
 		if t.Kind.IsReserved() {
-			p.errorf(t.Pos, "%q is reserved for a future version of rei", t.Kind.String())
+			// A standalone semantic error: the token is well-formed but illegal in
+			// v1. Report it even mid-recovery (it is not part of an expect cascade),
+			// then enter panic mode so the surrounding construct stops cleanly.
+			if !p.panicking {
+				p.errorf(t.Pos, "%q is reserved for a future version of rei", t.Kind.String())
+				p.panicking = true
+			}
+			p.advance() // ensure progress
 		} else {
-			p.errorf(t.Pos, "expected an expression, found %s", desc(t))
+			firstDetect := !p.panicking
+			p.expected("an expression")
+			if firstDetect {
+				p.advance() // first detection: consume the bad token for progress
+			}
 		}
-		p.advance() // ensure progress
 		n := &ast.Ident{Name: "?"}
 		n.NewSpanInto(start, t.End)
 		return n
@@ -551,14 +548,17 @@ func (p *parser) parseMatch(start token.Pos) ast.Expr {
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		before := p.pos
 		n.Arms = append(n.Arms, p.parseArm())
+		// A panicking arm bailed half-built: sync to the arm separator so the next
+		// arm starts clean (single diagnostic, no cascade).
+		if p.panicking {
+			p.sync(token.RBRACE)
+		}
 		if p.is(token.RBRACE) {
 			break
 		}
 		// Arms are separated by NEWLINE, ';', or ','.
-		if !p.is(token.NEWLINE) && !p.is(token.SEMI) {
-			if _, ok := p.accept(token.COMMA); !ok {
-				// fall through to separator consumption / recovery
-			}
+		if p.is(token.NEWLINE) || p.is(token.SEMI) || p.is(token.COMMA) {
+			p.panicking = false
 		}
 		for p.is(token.NEWLINE) || p.is(token.SEMI) || p.is(token.COMMA) {
 			p.advance()
@@ -620,6 +620,40 @@ func (p *parser) parseClosure(start token.Pos) ast.Expr {
 	}
 	n.NewSpanInto(start, p.prevEnd())
 	return n
+}
+
+// splitTupleFloat splits a FLOAT token of the exact form `digits "." digits`
+// (no exponent, no underscores, both parts present) into its two integer halves,
+// for the chained tuple-projection case `t.0.1` where the lexer glued `0.1` into
+// one FLOAT. lo carries the integer part and a span over it; hi carries the
+// fractional digits and a span starting just past the dot. ok is false for any
+// FLOAT that is not such a simple `INT.INT` (e.g. `1e9`, `1.0e3`, `1_0.0`).
+func splitTupleFloat(t token.Token) (lo, hi token.Token, ok bool) {
+	lit := t.Lit
+	dot := -1
+	for i := 0; i < len(lit); i++ {
+		c := lit[i]
+		switch {
+		case c >= '0' && c <= '9':
+		case c == '.' && dot < 0:
+			dot = i
+		default:
+			return token.Token{}, token.Token{}, false // exponent, '_', or a second '.'
+		}
+	}
+	if dot <= 0 || dot >= len(lit)-1 {
+		return token.Token{}, token.Token{}, false // no dot, or an empty integer/fraction part
+	}
+	loPos := t.Pos
+	loEnd := t.Pos
+	loEnd.Offset += dot
+	loEnd.Col += dot
+	hiPos := t.Pos
+	hiPos.Offset += dot + 1
+	hiPos.Col += dot + 1
+	lo = token.Token{Kind: token.INT, Lit: lit[:dot], Pos: loPos, End: loEnd}
+	hi = token.Token{Kind: token.INT, Lit: lit[dot+1:], Pos: hiPos, End: t.End}
+	return lo, hi, true
 }
 
 // raw returns the token n positions ahead of the cursor, skipping suppressed

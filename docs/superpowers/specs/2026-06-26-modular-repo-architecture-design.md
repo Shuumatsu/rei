@@ -47,10 +47,13 @@ sema/               module rei.dev/sema
 codegen/            module rei.dev/codegen
 driver/             module rei.dev/driver
 cli/                module rei.dev/cli
+lsp/                module rei.dev/lsp
 
 bootstrap/ast       module rei.bootstrap/astlib
 bootstrap/parser    module rei.bootstrap/parserlib
 ```
+
+`cli` and `lsp` are the two top-level tooling/consumer modules; everything else is compiler core (plus the bootstrap projects).
 
 The root `go.work` should include all of these modules. The existing root `go.mod` should not remain the owner of compiler packages after migration. It may be removed if unused, or kept as a tiny root-only tooling/docs module if Go tooling requires it, but compiler imports should resolve to the new modules.
 
@@ -152,6 +155,18 @@ Command-line UX only:
 
 It depends on `rei.dev/driver`. The executable should live under this module, for example `cli/cmd/rei`.
 
+### `rei.dev/lsp`
+
+The Language Server Protocol server (`reilsp`) for editor integration:
+
+- LSP transport, lifecycle, and request handling;
+- a per-URI workspace/document model;
+- features served from the compiler front end: diagnostics, semantic tokens, hover.
+
+It is a **top-level tooling module, a peer of `cli`** — a consumer tier, not part of the compiler core. It reuses the real front end and checker rather than reimplementing them, so it may depend on `driver`, `sema`, `syntax`, `shared`, and `typesys`. The executable lives under this module, for example `lsp/cmd/reilsp`. **Nothing in the compiler core (or `cli`) may depend on `lsp`**; the dependency arrow points only inward, from `lsp` to the compiler modules it consumes.
+
+The VSCode extension under `editors/vscode/` is the reference client for this server; it is not a Go module.
+
 ### Bootstrap modules
 
 The existing bootstrap modules remain separate:
@@ -163,15 +178,15 @@ They are deliberately split-brain relative to the Go compiler because they valid
 
 ## Dependency direction
 
-The intended import direction is:
+There are two top-level consumer modules, `cli` and `lsp`, and both depend only inward on the compiler core. The intended import direction is:
 
 ```text
-cli
-└── driver
-    ├── codegen
-    │   ├── sema
-    │   ├── syntax
-    │   ├── typesys
+cli                          lsp
+└── driver                   ├── driver
+    ├── codegen              ├── sema
+    │   ├── sema             ├── syntax
+    │   ├── syntax           ├── typesys
+    │   ├── typesys          └── shared
     │   └── shared
     ├── sema
     │   ├── ffi
@@ -186,13 +201,16 @@ cli
     └── shared
 ```
 
+`cli` and `lsp` are siblings at the top of the graph; they never depend on each other. `lsp` reuses the front end and checker (and the driver for project orchestration) but adds nothing the compiler core may import.
+
 Forbidden dependency directions:
 
 - `shared` importing anything above it;
-- `syntax` importing sema, codegen, driver, or CLI;
-- `typesys` importing syntax, sema, codegen, driver, or CLI;
-- `stdlib` importing sema, codegen, driver, or CLI;
-- compiler core modules importing `cli`;
+- `syntax` importing sema, codegen, driver, cli, or lsp;
+- `typesys` importing syntax, sema, codegen, driver, cli, or lsp;
+- `stdlib` importing sema, codegen, driver, cli, or lsp;
+- compiler core modules importing `cli` or `lsp`;
+- `cli` importing `lsp`, or `lsp` importing `cli`;
 - bootstrap modules importing Go compiler internals directly.
 
 ## Workspace and module rules
@@ -200,10 +218,13 @@ Forbidden dependency directions:
 The root `go.work` should be the local development entry point. It should include:
 
 - every compiler Go module;
+- the top-level tooling modules (`cli`, `lsp`);
 - every bootstrap Go module;
 - no duplicate module paths.
 
-Each module should declare normal `require` edges for other local modules using `v0.0.0`. The workspace resolves those modules locally. Avoid module-local `replace` directives unless there is a specific tooling constraint that cannot be solved by `go.work`.
+Each module should declare normal `require` edges for other local modules using `v0.0.0`. Those `v0.0.0` requirements are **not published**, so a bare `use` set does not resolve them: when Go merges the workspace module graph it still needs a concrete source for every transitive `rei.dev/* v0.0.0` require, and there is none on the network. The `go.work` therefore **must** carry a `replace rei.dev/<mod> v0.0.0 => ./<dir>` for every local module that any module requires. These workspace-level `replace` directives are **load-bearing**, not optional hygiene — dropping them breaks resolution (e.g. `no required module provides package rei.dev/sema`). Avoid *module-local* `replace` directives in individual `go.mod` files (those belong in `go.work`), but the workspace `replace` block is required.
+
+> Note: this corrects an earlier draft of this design that said to "avoid `replace` directives" and claimed "the workspace resolves those modules locally." A bare `use` set does **not** satisfy unpublished `rei.dev/* v0.0.0` requires across the merged workspace graph; the `go.work` `replace` entries are required. Keep the `use`, `replace`, and inter-module `require` sets in agreement (a CI consistency check is recommended).
 
 The migration must account for Go `internal/` visibility. Packages that need cross-module imports cannot stay under root `internal/`; they must move into module-owned package paths. This is one reason the migration should be a real reorganization rather than a direct root-module split.
 

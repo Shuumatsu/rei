@@ -10,6 +10,7 @@ package lexer
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"rei.dev/shared/diag"
 	"rei.dev/shared/token"
@@ -73,7 +74,10 @@ func (l *Lexer) peek2() byte {
 	return l.src[l.off+1]
 }
 
-// advance consumes and returns the current byte, tracking line/col.
+// advance consumes and returns the current byte, tracking line/col. It is used
+// only on bytes the lexer has already classified as ASCII (operators, digits,
+// the ASCII subset of identifiers, string/byte contents); multibyte runes are
+// consumed via advanceRune in the default path of Next.
 func (l *Lexer) advance() byte {
 	c := l.src[l.off]
 	l.off++
@@ -84,6 +88,23 @@ func (l *Lexer) advance() byte {
 		l.col++
 	}
 	return c
+}
+
+// decodeRune decodes the rune at the cursor, returning it and its byte width.
+// At a UTF-8 decode error utf8.RuneError is returned with width 1 (so the lexer
+// can resync to the next byte). At EOF it returns (utf8.RuneError, 0).
+func (l *Lexer) decodeRune() (rune, int) {
+	return utf8.DecodeRuneInString(l.src[l.off:])
+}
+
+// advanceRune consumes width bytes of a single rune. Column is advanced by the
+// byte width (not by one), preserving the invariant Offset-(Col-1)==lineStart
+// that the LSP's byte→UTF-16 conversion (lsp position.go) relies on; the
+// canonical span unit is the byte Offset (GRAMMAR.md §1: source is UTF-8). It
+// must be called with the width returned by decodeRune at the current cursor.
+func (l *Lexer) advanceRune(width int) {
+	l.off += width
+	l.col += width
 }
 
 func (l *Lexer) errorf(start token.Pos, format string, args ...any) {
@@ -366,10 +387,20 @@ func (l *Lexer) scanOperator(start token.Pos) token.Token {
 	if k, ok := singleOps[l.peek()]; ok {
 		return l.op(k, 1, start)
 	}
-	c := l.peek()
-	l.advance()
-	l.errorf(start, "unexpected character %q", string(c))
-	return l.tok(token.ILLEGAL, string(c), start)
+	// Unrecognized lead byte. Decode a full rune so the diagnostic names the real
+	// character and the span covers exactly one rune (GRAMMAR.md §1: source is
+	// UTF-8), rather than emitting one mojibake ILLEGAL per byte. On a decode
+	// error (utf8.RuneError, width 1) span the single invalid byte and resync to
+	// the next byte boundary.
+	r, w := l.decodeRune()
+	if r == utf8.RuneError && w == 1 {
+		l.advanceRune(1)
+		l.errorf(start, "invalid UTF-8 byte 0x%02x", l.src[start.Offset])
+		return l.tok(token.ILLEGAL, l.src[start.Offset:l.off], start)
+	}
+	l.advanceRune(w)
+	l.errorf(start, "unexpected character %q", string(r))
+	return l.tok(token.ILLEGAL, l.src[start.Offset:l.off], start)
 }
 
 var singleOps = map[byte]token.Kind{
@@ -393,6 +424,20 @@ func (l *Lexer) op(k token.Kind, n int, start token.Pos) token.Token {
 	return l.tok(k, "", start)
 }
 
+// Identifier policy (GRAMMAR.md §3). The grammar writes `ident := (letter | "_")
+// (letter | digit | "_")*`, and §3 makes the *case* of the leading character
+// semantically load-bearing: a lower-case lead is a value/type variable, an
+// upper-case lead is a type/constructor (`token.Lookup` decides this on the lead
+// byte). rei v1 takes "letter" to mean an ASCII letter — there is no defined
+// upper/lower-case mapping for arbitrary Unicode letters that the §3 case rule
+// could rest on, and the keyword table is ASCII. So identifiers are ASCII-only.
+//
+// This is a deliberate restriction, not a byte-counting accident: the lexer
+// still scans over runes (Next's default path uses utf8.DecodeRuneInString), so
+// a stray non-ASCII character such as `é` yields exactly one diagnostic naming
+// the real rune over a one-rune span, and the cursor resyncs on a rune boundary.
+// Should a future version admit Unicode identifiers, isIdentStart/Part would
+// switch to unicode.IsLetter/IsDigit and the scanIdent loop would decode runes.
 func isDigit(c byte) bool      { return c >= '0' && c <= '9' }
 func isHex(c byte) bool        { return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
 func isIdentStart(c byte) bool { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }

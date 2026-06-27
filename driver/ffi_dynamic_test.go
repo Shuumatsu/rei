@@ -38,15 +38,8 @@ fn main() -> Unit {
 }
 `)
 
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(orig)
-	if err := os.Chdir(app); err != nil {
-		t.Fatal(err)
-	}
-
+	// FFI resolves the local Go package from the project directory the driver
+	// threads down (REVIEW.md #16), not the process cwd — no os.Chdir needed.
 	pr := BuildProject(app)
 	if ProjectHasErrors(pr) {
 		t.Fatalf("build failed:\n%s", RenderProjectDiagnostics(pr))

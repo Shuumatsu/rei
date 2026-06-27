@@ -17,7 +17,7 @@ pub type TokenKind =
   | Arrow | LeftArrow | PipeGt | DotDot | DotDotEq
   | EqEq | NotEq | LessEq | GreaterEq | AndAnd | OrOr | ShiftLeft | ShiftRight
   | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq
-  | ShiftLeftEq | ShiftRightEq
+  | ShiftLeftEq | ShiftRightEq derive(Eq)
 
 pub type Token = { kind: TokenKind, lit: String, span: Span }
 pub using TokenStream = List<Token>

@@ -452,11 +452,12 @@ func patStr(p Pattern) string {
 		if p.Fields != nil {
 			return "(pcon-record " + conPathStr(p.Con) + " " + fieldPatsStr(p.Fields) + ")"
 		}
-		s := "(pcon " + conPathStr(p.Con)
+		var s strings.Builder
+		s.WriteString("(pcon " + conPathStr(p.Con))
 		for _, a := range p.Args {
-			s += " " + patStr(a)
+			s.WriteString(" " + patStr(a))
 		}
-		return s + ")"
+		return s.String() + ")"
 	case *RecordPat:
 		return "(precord " + fieldPatsStr(p.Fields) + ")"
 	case *TuplePat:

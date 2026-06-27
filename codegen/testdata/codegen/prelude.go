@@ -35,27 +35,24 @@ func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
 }
 
 func safe_div(a int, b int) Result[int, string] {
-	return func() Result[int, string] {
-		if b == 0 {
-			return ResultErr[int, string]{"divide by zero"}
-		} else {
-			return ResultOk[int, string]{a / b}
-		}
-	}()
+	if b == 0 {
+		return ResultErr[int, string]{"divide by zero"}
+	} else {
+		return ResultOk[int, string]{a / b}
+	}
 }
 
 func describe(o Option[int]) int {
-	return func() int {
-		switch __m1 := o.(type) {
-		case OptionSome[int]:
-			x := __m1.F0
-			return x
-		case OptionNone[int]:
-			return -1
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
+	switch __m1 := o.(type) {
+	case OptionSome[int]:
+		x := __m1.F0
+		_ = x
+		return x
+	case OptionNone[int]:
+		return -1
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
 }
 
 func main() {
@@ -67,17 +64,17 @@ func main() {
 		return n > 4
 	}))
 	r := safe_div(20, 4)
-	v := func() int {
-		switch __m2 := r.(type) {
-		case ResultOk[int, string]:
-			n := __m2.F0
-			return n
-		case ResultErr[int, string]:
-			return 0
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
+	var v int
+	switch __m2 := r.(type) {
+	case ResultOk[int, string]:
+		n := __m2.F0
+		_ = n
+		v = n
+	case ResultErr[int, string]:
+		v = 0
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
 	opt := option.Map(OptionSome[int]{100}, func(n int) int {
 		return n + 1
 	})

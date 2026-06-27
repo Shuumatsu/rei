@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"rei.dev/shared/token"
 	"rei.dev/syntax/ast"
+	"rei.dev/syntax/lexer"
 )
 
 // parseOK parses src, fails on any diagnostic, and returns the S-expression.
@@ -238,5 +240,181 @@ func TestReservedKeywordRejected(t *testing.T) {
 	_, bag := Parse("fn f() -> Int { return 0 }")
 	if !bag.HasErrors() {
 		t.Fatal("expected an error: `return` is reserved in v1")
+	}
+}
+
+// TestChainedTupleProjection exercises #11: the lexer glues `0.1` into one FLOAT,
+// so the postfix-projection parser splits a FLOAT of the form `INT.INT` into two
+// tuple projections (mirroring the §7a `>>` split). A plain `.0`, a `.field`
+// after a projection, and a deeper chain all keep working.
+func TestChainedTupleProjection(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"fn f()->Int{ t.0.1 }", "(tfield (tfield t 0) 1)"},
+		{"fn f()->Int{ t.0.0 }", "(tfield (tfield t 0) 0)"},
+		{"fn f()->Int{ t.0.field }", "(field (tfield t 0) field)"},
+		{"fn f()->Int{ t.0 }", "(tfield t 0)"},
+		{"fn f()->Int{ t.0.1.2 }", "(tfield (tfield (tfield t 0) 1) 2)"},
+		{"fn f()->Float{ 1.5 }", "(float 1.5)"}, // a real float literal is untouched
+	}
+	for _, c := range cases {
+		if got := parseOK(t, c.src); !strings.Contains(got, c.want) {
+			t.Errorf("parse(%q)\n got: %s\nwant substring: %s", c.src, got, c.want)
+		}
+	}
+}
+
+// TestErrorRecoverySingleDiagnostic pins #12: a single stray token inside a
+// structured construct yields exactly ONE diagnostic (anchored to the offender),
+// not the old 6–7-deep cascade, and the parser recovers to parse the next member.
+func TestErrorRecoverySingleDiagnostic(t *testing.T) {
+	cases := []struct {
+		name, src, msg string
+		line, col      int
+	}{
+		{
+			name: "interface-member",
+			src:  "interface I {\n  fn a(&self) -> Int\n  @\n  fn b(&self) -> Int\n}",
+			msg:  "expected fn, found @", line: 3, col: 3,
+		},
+		{
+			name: "record-field",
+			src:  "type R = { x: Int, @ y: Int }",
+			msg:  "expected IDENT, found @", line: 1, col: 20,
+		},
+		{
+			name: "param-list",
+			src:  "fn f(x: Int, @ y: Int) -> Int { 0 }",
+			msg:  "expected IDENT, found @", line: 1, col: 14,
+		},
+		{
+			name: "block-statement",
+			src:  "fn f() -> Int {\n  let x = 1\n  @\n  x\n}",
+			msg:  "expected an expression, found @", line: 3, col: 3,
+		},
+		{
+			name: "impl-method",
+			src:  "impl P {\n  fn a(&self) -> Int { 1 }\n  @\n  fn b(&self) -> Int { 2 }\n}",
+			msg:  "expected fn, found @", line: 3, col: 3,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, bag := Parse(c.src)
+			ds := bag.All()
+			if len(ds) != 1 {
+				t.Fatalf("got %d diagnostics, want exactly 1:\n%v", len(ds), ds)
+			}
+			if ds[0].Msg != c.msg {
+				t.Errorf("message = %q, want %q", ds[0].Msg, c.msg)
+			}
+			if ds[0].Pos.Line != c.line || ds[0].Pos.Col != c.col {
+				t.Errorf("position = %d:%d, want %d:%d", ds[0].Pos.Line, ds[0].Pos.Col, c.line, c.col)
+			}
+		})
+	}
+}
+
+// TestLValueValidation pins the Low finding on §9.3: the left side of an
+// assignment must be a syntactic LValue
+// (`"*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`). Non-place targets
+// are rejected with a precise diagnostic anchored at the left span; real places
+// parse cleanly.
+func TestLValueValidation(t *testing.T) {
+	// Rejected: the target is not an assignable place.
+	bad := []struct {
+		name, src string
+		line, col int // expected anchor of the diagnostic (the left span start)
+	}{
+		{"arith", "fn f()->Int{ 1 + 2 = 3\n 0 }", 1, 14},
+		{"call", "fn f()->Int{ g() = x\n 0 }", 1, 14},
+		{"literal", "fn f()->Int{ 5 = 3\n 0 }", 1, 14},
+		{"tuple-field", "fn f()->Int{ t.0 = 3\n 0 }", 1, 14},
+		{"deref-call", "fn f()->Int{ *g() = 3\n 0 }", 1, 14},
+	}
+	for _, c := range bad {
+		t.Run("reject/"+c.name, func(t *testing.T) {
+			_, bag := Parse(c.src)
+			ds := bag.All()
+			found := false
+			for _, d := range ds {
+				if d.Msg == "the left side of `=` must be an assignable place" {
+					found = true
+					if d.Pos.Line != c.line || d.Pos.Col != c.col {
+						t.Errorf("anchor = %d:%d, want %d:%d", d.Pos.Line, d.Pos.Col, c.line, c.col)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("expected the assignable-place diagnostic, got:\n%v", ds)
+			}
+		})
+	}
+
+	// Accepted: each is a valid place, parses with no diagnostics.
+	good := []struct{ name, src string }{
+		{"ident", "fn f()->Int{ let mut x = 0\n x = 1\n x }"},
+		{"field", "fn f()->Int{ p.x = 1\n 0 }"},
+		{"index", "fn f()->Int{ xs[0] = 1\n 0 }"},
+		{"deref", "fn f()->Int{ *r = 1\n 0 }"},
+		{"field-chain", "fn f()->Int{ p.q.x = 1\n 0 }"},
+		{"index-field", "fn f()->Int{ xs[0].x = 1\n 0 }"},
+		{"deref-field-index", "fn f()->Int{ *p.x[0] = 1\n 0 }"},
+		{"compound-index", "fn f()->Int{ xs[0] += 1\n 0 }"},
+	}
+	for _, c := range good {
+		t.Run("accept/"+c.name, func(t *testing.T) {
+			if _, bag := Parse(c.src); bag.HasErrors() {
+				t.Fatalf("valid l-value rejected for %q:\n%v", c.src, bag.All())
+			}
+		})
+	}
+}
+
+// TestParseDoesNotMutateTokens pins the Low finding that closeAngle/splitAngle
+// must not mutate the shared input token slice (an LSP layer may lex once and
+// re-parse the same stream). Parsing a program with glued closers (`>>`, `>>>`,
+// `>>=`-style closes) must leave the token slice byte-for-byte unchanged.
+func TestParseDoesNotMutateTokens(t *testing.T) {
+	srcs := []string{
+		"fn f(m: Map<k, List<Option<v>>>) -> Int { 0 }", // >>> closing run
+		"fn f(m: Map<k, Vec<v>>) -> Int { 0 }",          // >> closing run
+		"fn g() -> Map<Int, Vec<Vec<Int>>> { x }",       // nested >>>
+	}
+	for _, src := range srcs {
+		toks, bag := lexer.Tokenize(src)
+		// Snapshot the slice contents before parsing.
+		before := make([]token.Token, len(toks))
+		copy(before, toks)
+
+		// Parse over the very same slice (as a caching LSP layer would).
+		p := &parser{toks: toks, bag: bag, splitPos: -1}
+		_ = p.parseModule()
+
+		if len(toks) != len(before) {
+			t.Fatalf("token slice length changed for %q: %d -> %d", src, len(before), len(toks))
+		}
+		for i := range before {
+			if toks[i] != before[i] {
+				t.Errorf("parsing mutated token[%d] for %q:\n before %v\n after  %v", i, src, before[i], toks[i])
+			}
+		}
+	}
+}
+
+// TestIllegalTokenNotDoubleReported pins the Medium follow-on: when the offender
+// is a token.ILLEGAL the lexer already reported it, so the parser suppresses its
+// own duplicate diagnostic but still recovers (one diagnostic total, from the
+// lexer).
+func TestIllegalTokenNotDoubleReported(t *testing.T) {
+	// A backtick is ILLEGAL; placed where a parameter name is expected.
+	src := "fn f(x: Int, ` y: Int) -> Int { 0 }"
+	_, bag := Parse(src)
+	ds := bag.All()
+	if len(ds) != 1 {
+		t.Fatalf("got %d diagnostics, want exactly 1 (lexer's, not a parser duplicate):\n%v", len(ds), ds)
+	}
+	// The single diagnostic is the lexer's, naming the bad character.
+	if !strings.Contains(ds[0].Msg, "`") {
+		t.Errorf("diagnostic %q should be the lexer's report of the backtick", ds[0].Msg)
 	}
 }

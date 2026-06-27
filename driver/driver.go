@@ -4,12 +4,14 @@
 package driver
 
 import (
-	"errors"
+	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 
+	"golang.org/x/mod/modfile"
+
 	"rei.dev/codegen"
+	"rei.dev/ffi"
 	"rei.dev/sema"
 	"rei.dev/shared/diag"
 	"rei.dev/shared/source"
@@ -39,13 +41,23 @@ func load(path string) (*source.File, *ast.Module, *diag.Bag) {
 	return file, mod, bag
 }
 
+// fileDir is the absolute directory of a source file, the directory FFI resolves
+// the file's Go imports from (never the process cwd — REVIEW.md #16). It falls
+// back to the file's lexical directory if the path cannot be made absolute.
+func fileDir(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return filepath.Dir(abs)
+	}
+	return filepath.Dir(path)
+}
+
 // Check parses and type-checks a file (no code generation).
 func Check(path string) *Result {
 	file, mod, bag := load(path)
 	if mod == nil || bag.HasErrors() {
 		return &Result{File: file, Bag: bag}
 	}
-	_, sbag := sema.Check(mod)
+	_, _, sbag := sema.CheckModuleConfig(mod, nil, sema.LoadConfig{Dir: fileDir(path), Loader: ffi.NewLoader()})
 	bag.Merge(sbag)
 	return &Result{File: file, Bag: bag}
 }
@@ -56,7 +68,7 @@ func Build(path string) *Result {
 	if mod == nil || bag.HasErrors() {
 		return &Result{File: file, Bag: bag}
 	}
-	info, sbag := sema.Check(mod)
+	info, _, sbag := sema.CheckModuleConfig(mod, nil, sema.LoadConfig{Dir: fileDir(path), Loader: ffi.NewLoader()})
 	bag.Merge(sbag)
 	if bag.HasErrors() {
 		return &Result{File: file, Bag: bag}
@@ -69,46 +81,52 @@ func Build(path string) *Result {
 }
 
 // Run builds a file and executes it with the Go toolchain, forwarding stdio. It
-// returns the process exit code, or an error for a setup failure.
-func Run(path string) (int, *Result, error) {
+// returns the process exit code, or an error for a setup failure. ctx is honored
+// so an interrupt cancels the build/exec of the child (REVIEW.md M3). The build
+// and exec phases are split (REVIEW.md M4): a generated-Go compile failure is an
+// internal compiler bug reported with InternalCompileExitCode, never conflated
+// with the user program's own exit code.
+func Run(ctx context.Context, path string) (int, *Result, error) {
 	res := Build(path)
 	if res.Bag.HasErrors() {
 		return 1, res, nil
 	}
 
-	dir, err := os.MkdirTemp("", "rei-run-*")
+	sc, err := newScratch("rei-run-*")
 	if err != nil {
 		return 1, res, err
 	}
-	defer os.RemoveAll(dir)
+	defer sc.Cleanup()
+	dir := sc.Dir
 
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(res.Go), 0o644); err != nil {
 		return 1, res, err
 	}
-	gomod := "module reimain\n\ngo 1.26\n"
+	mf := &modfile.File{}
+	if err := mf.AddModuleStmt("reimain"); err != nil {
+		return 1, res, err
+	}
+	if err := mf.AddGoStmt(goVersion); err != nil {
+		return 1, res, err
+	}
 	if usesStd(res.Go) { // program uses the prelude → wire in the shared std module
 		if err := materializeStd(filepath.Join(dir, ".reistd")); err != nil {
 			return 1, res, err
 		}
-		gomod = withStdReplace(gomod)
+		if err := addStdReplace(mf); err != nil {
+			return 1, res, err
+		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
+	gomod, err := mf.Format()
+	if err != nil {
+		return 1, res, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), gomod, 0o644); err != nil {
 		return 1, res, err
 	}
 
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = dir
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return exit.ExitCode(), res, nil
-		}
-		return 1, res, err
-	}
-	return 0, res, nil
+	code, err := buildThenRun(ctx, dir, dir, nil)
+	return code, res, err
 }
 
 // RenderDiagnostics renders the bag against the source file.

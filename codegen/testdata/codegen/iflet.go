@@ -22,15 +22,14 @@ func (OptEmpty) isOpt() {
 }
 
 func unwrap_or(o Opt, d int) int {
-	return func() int {
-		switch __m1 := o.(type) {
-		case OptHas:
-			x := __m1.F0
-			return x
-		default:
-			return d
-		}
-	}()
+	switch __m1 := o.(type) {
+	case OptHas:
+		x := __m1.F0
+		_ = x
+		return x
+	default:
+		return d
+	}
 }
 
 func set99(r *int) {

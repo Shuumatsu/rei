@@ -37,6 +37,58 @@ func TestOrPatternCoverage(t *testing.T) {
 	}
 }
 
+// REVIEW #15: or-patterns must enforce identical binding sets + types on every
+// alternative (STATICS §9.1 P-Or). Each alternative is checked in its own scope and
+// the resulting binding maps must agree.
+const payloadDecl = "type Val = I(Int) | J(Int) | B(Bool) | N\n"
+
+func TestOrPatternSameBindingOK(t *testing.T) {
+	// Both alternatives bind x at the same type (Int).
+	src := payloadDecl + "fn f(v: Val) -> Int { match v { .I(x) | .J(x) -> x, .B(_) -> 0, .N -> 0 } }"
+	if got := checkSrc(t, src); got != "" {
+		t.Errorf("matching or-pattern bindings should type-check, got: %s", got)
+	}
+}
+
+func TestOrPatternConflictingTypes(t *testing.T) {
+	// x bound at Int on the left, Bool on the right — P-Or requires the same type.
+	src := payloadDecl + "fn f(v: Val) -> Int { match v { .I(x) | .B(x) -> 0, .J(_) -> 0, .N -> 0 } }"
+	got := checkSrc(t, src)
+	if !strings.Contains(got, "conflicting types") {
+		t.Errorf("expected a conflicting-binding-type error, got: %q", got)
+	}
+}
+
+func TestOrPatternDisjointBindings(t *testing.T) {
+	// x only on the left, y only on the right — neither name is bound in every alt.
+	src := payloadDecl + "fn f(v: Val) -> Int { match v { .I(x) | .J(y) -> 0, .B(_) -> 0, .N -> 0 } }"
+	got := checkSrc(t, src)
+	if !strings.Contains(got, "same variables") {
+		t.Errorf("expected a disjoint-binding-set error, got: %q", got)
+	}
+	// Using the name only bound on one side leaves it undefined in the body.
+}
+
+func TestNestedOrPattern(t *testing.T) {
+	// A nested or-pattern inside a tuple: the inner alternatives must agree, and a
+	// disagreement is reported even when nested.
+	tup := "type W = P(Int, Int)\n"
+	ok := tup + "fn f(w: W) -> Int { match w { .P(x, 1) | .P(x, 2) -> x, .P(_, _) -> 0 } }"
+	if got := checkSrc(t, ok); got != "" {
+		t.Errorf("nested matching or-pattern should type-check, got: %s", got)
+	}
+	bad := tup + "fn f(w: W) -> Int { match w { .P(x, 1) | .P(_, x) -> x, .P(_, _) -> 0 } }"
+	if got := checkSrc(t, bad); got != "" {
+		// Both bind x at Int here, so this is actually fine; assert it type-checks.
+		t.Errorf("nested or-pattern binding x at Int on both sides should type-check, got: %s", got)
+	}
+	// A nested or that binds different names is rejected.
+	disjoint := tup + "fn f(w: W) -> Int { match w { .P(x, 1) | .P(2, y) -> 0, .P(_, _) -> 0 } }"
+	if got := checkSrc(t, disjoint); !strings.Contains(got, "same variables") {
+		t.Errorf("expected a disjoint-binding-set error in a nested or-pattern, got: %q", got)
+	}
+}
+
 func TestGuardedArmDoesNotCover(t *testing.T) {
 	src := colorDecl + "fn f(c: Color, g: Bool) -> Int { match c { .Red -> 1, .Green -> 2, .Blue if g -> 3 } }"
 	got := checkSrc(t, src)

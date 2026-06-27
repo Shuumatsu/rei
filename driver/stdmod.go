@@ -8,9 +8,16 @@ package driver
 
 import (
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+
+	"golang.org/x/mod/modfile"
 
 	"rei.dev/codegen"
 	"rei.dev/sema"
@@ -21,42 +28,78 @@ import (
 // match codegen's stdModulePath so imports/aliases resolve.
 const stdModulePath = "rei.dev/std"
 
-// materializeStd writes the shared standard-library module into dir: each stdlib
-// module compiled to its own Go package, plus a go.mod.
-func materializeStd(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+stdModulePath+"\n\ngo 1.26\n"), 0o644); err != nil {
-		return err
-	}
-	for _, m := range stdlib.Modules() {
-		info, _, bag := sema.CheckBootstrap(m.AST, nil)
-		if bag.HasErrors() {
-			return fmt.Errorf("internal: stdlib module %q failed to type-check", m.Name)
-		}
-		goSrc, err := codegen.EmitPackage(m.Name+".rei", m.AST, info, m.Name)
+// goVersion is the single Go language version every scratch/std/workspace module
+// file declares. Centralized (REVIEW.md M7) so the emitted modules stay uniform.
+const goVersion = "1.26"
+
+// stdFile is one file of the materialized std module: its path relative to the
+// module root and its content.
+type stdFile struct {
+	rel  string // path under the std module dir (e.g. "option/option.go")
+	data []byte
+}
+
+// stdArtifact caches the checked+emitted std module so it is built once per process
+// rather than re-checked and re-emitted on every run (REVIEW.md L15). The std
+// modules are fixed and deterministic, so the byte content is stable; only the
+// final writes to a per-run scratch dir vary. computeStd populates files (or err).
+var stdArtifact struct {
+	once  sync.Once
+	files []stdFile
+	err   error
+}
+
+// computeStd checks and emits the whole standard library into an in-memory file
+// set. It runs at most once per process (guarded by stdArtifact.once); subsequent
+// materializations reuse the cached bytes.
+func computeStd() ([]stdFile, error) {
+	stdArtifact.once.Do(func() {
+		stdMod, err := newModFile(stdModulePath)
 		if err != nil {
-			return err
+			stdArtifact.err = err
+			return
 		}
-		pkgDir := filepath.Join(dir, m.Name)
-		if err := os.MkdirAll(pkgDir, 0o755); err != nil {
-			return err
+		files := []stdFile{{rel: "go.mod", data: stdMod}}
+		for _, m := range stdlib.Modules() {
+			info, _, bag := sema.CheckBootstrap(m.AST, nil)
+			if bag.HasErrors() {
+				stdArtifact.err = fmt.Errorf("internal: stdlib module %q failed to type-check", m.Name)
+				return
+			}
+			goSrc, err := codegen.EmitPackage(m.Name+".rei", m.AST, info, m.Name)
+			if err != nil {
+				stdArtifact.err = err
+				return
+			}
+			files = append(files, stdFile{rel: filepath.Join(m.Name, m.Name+".go"), data: []byte(goSrc)})
 		}
-		if err := os.WriteFile(filepath.Join(pkgDir, m.Name+".go"), []byte(goSrc), 0o644); err != nil {
-			return err
-		}
-	}
-	// The Go-side FFI bridge (export direction): lets Go code fold a rei Result
-	// to/from its idiomatic (T, error). Authored in Go because it returns Go's
-	// native multi-value, which rei cannot express — the mirror of the rei-side
-	// result.from_go (DYNAMICS.md §6).
-	goffiDir := filepath.Join(dir, "goffi")
-	if err := os.MkdirAll(goffiDir, 0o755); err != nil {
+		// The Go-side FFI bridge (export direction): lets Go code fold a rei Result
+		// to/from its idiomatic (T, error). Authored in Go because it returns Go's
+		// native multi-value, which rei cannot express — the mirror of the rei-side
+		// result.from_go (DYNAMICS.md §6).
+		files = append(files, stdFile{rel: filepath.Join("goffi", "goffi.go"), data: []byte(goffiSrc)})
+		stdArtifact.files = files
+	})
+	return stdArtifact.files, stdArtifact.err
+}
+
+// materializeStd writes the shared standard-library module into dir: each stdlib
+// module compiled to its own Go package, plus a go.mod. The checked+emitted content
+// is computed once per process and cached (REVIEW.md L15); this call only writes
+// the cached bytes into the per-run scratch dir.
+func materializeStd(dir string) error {
+	files, err := computeStd()
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(goffiDir, "goffi.go"), []byte(goffiSrc), 0o644); err != nil {
-		return err
+	for _, f := range files {
+		dst := filepath.Join(dir, f.rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, f.data, 0o644); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -83,17 +126,58 @@ func Err[T any](e error) result.Result[T, error] { return result.ResultErr[T, er
 
 // usesStd reports whether any generated Go imports the shared std module (i.e.
 // the program uses the prelude), so the runner only wires it in when needed.
+//
+// It inspects each source's actual import set — parsing the import block with
+// go/parser and matching import paths under stdModulePath — rather than a raw
+// substring scan (REVIEW.md M6): a substring of `rei.dev/std` in a comment or a
+// string literal must not force std materialization, and only a genuine import
+// should. The import-only parse is cheap and the generated Go is already known
+// to parse (codegen formats it). A parse failure falls back to the conservative
+// substring check so a runner never silently drops the prelude.
 func usesStd(goSources ...string) bool {
-	for _, g := range goSources {
-		if strings.Contains(g, stdModulePath) {
+	return slices.ContainsFunc(goSources, sourceImportsStd)
+}
+
+// sourceImportsStd reports whether a single generated Go source imports the std
+// module (the module path itself or a package under it, e.g. rei.dev/std/option).
+func sourceImportsStd(src string) bool {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "gen.go", src, parser.ImportsOnly)
+	if err != nil {
+		return strings.Contains(src, stdModulePath) // conservative fallback
+	}
+	for _, imp := range f.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if path == stdModulePath || strings.HasPrefix(path, stdModulePath+"/") {
 			return true
 		}
 	}
 	return false
 }
 
-// withStdReplace appends the require/replace that points the shared std module at
-// a freshly materialized copy under the scratch dir; returns the augmented go.mod.
-func withStdReplace(gomod string) string {
-	return gomod + fmt.Sprintf("\nrequire %s v0.0.0\n\nreplace %s => ./.reistd\n", stdModulePath, stdModulePath)
+// newModFile builds a minimal go.mod (module + go directive) for path, formatted
+// via modfile so it is always toolchain-valid.
+func newModFile(path string) ([]byte, error) {
+	mf := &modfile.File{}
+	if err := mf.AddModuleStmt(path); err != nil {
+		return nil, err
+	}
+	if err := mf.AddGoStmt(goVersion); err != nil {
+		return nil, err
+	}
+	return mf.Format()
+}
+
+// addStdReplace points the shared std module at a freshly materialized copy under
+// the scratch dir. AddRequire/AddReplace override any directive the project go.mod
+// already carries for rei.dev/std, so the result never contains a duplicate
+// `replace rei.dev/std` (which the toolchain rejects — REVIEW.md #17).
+func addStdReplace(mf *modfile.File) error {
+	if err := mf.AddRequire(stdModulePath, "v0.0.0"); err != nil {
+		return err
+	}
+	return mf.AddReplace(stdModulePath, "", "./.reistd", "")
 }

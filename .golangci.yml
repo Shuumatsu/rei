@@ -1,0 +1,57 @@
+# golangci-lint configuration for the Rei workspace.
+#
+# Intentionally NON-pedantic: it enables the correctness-focused default set
+# (govet, staticcheck, ineffassign, unused) plus errcheck, and explicitly does
+# NOT turn on opinionated style linters (revive, gocritic, stylecheck naming,
+# gofumpt, etc.) that would churn the existing, idiomatic code.
+#
+# This repo is a Go *workspace* with no root module, so golangci-lint is run
+# per-module (see the `lint` target in the Makefile and ci.yml). The settings
+# below apply uniformly to every module.
+
+version: "2"
+
+run:
+  # The default; per-module invocations keep the analysis scoped correctly.
+  tests: true
+
+linters:
+  # Start from the curated default set (errcheck, govet, ineffassign,
+  # staticcheck, unused) rather than enabling everything.
+  default: standard
+
+  settings:
+    staticcheck:
+      # Keep the correctness (SAxxxx), simplification (Sxxxx) and quickfix
+      # (QFxxxx, e.g. QF1003 tagged-switch) rule sets that the lint sweep
+      # cleared. Disable the opinionated stylecheck (STxxxx) naming/comment
+      # rules: this repo uses file-level doc comments (not "Package x ..."
+      # package comments) by convention, which ST1000 would flag without any
+      # correctness benefit.
+      checks:
+        - all
+        - -ST1000
+
+    govet:
+      # `go vet`'s standard analyzers; matches `make vet`.
+      enable-all: false
+
+  exclusions:
+    # Use the curated presets so generated/obvious cases don't produce noise,
+    # but do not blanket-suppress real findings.
+    generated: lax
+    presets:
+      - common-false-positives
+      - std-error-handling
+    rules:
+      # Test helpers frequently ignore errors from fixture setup; that is
+      # intentional and not worth gating CI on.
+      - path: _test\.go
+        linters:
+          - errcheck
+
+formatters:
+  # gofmt is enforced separately by `make fmtcheck`; list it here so
+  # `golangci-lint fmt` agrees with the Makefile gate.
+  enable:
+    - gofmt

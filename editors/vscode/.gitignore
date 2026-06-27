@@ -1,0 +1,3 @@
+# esbuild bundle output (produced by `npm run compile`).
+dist/
+*.vsix

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -51,7 +52,7 @@ fn compute(s: Shape<Int>) -> Result<Int, String> {
 	mustWrite(t, filepath.Join(app, "go.mod"), "module rei.bootstrap/grammar-smoke\n\ngo 1.26\n")
 	mustWrite(t, filepath.Join(app, "main.rei"), grammarSmokeSource(tokens))
 
-	code, pr, err := RunProject(app)
+	code, pr, err := RunProject(context.Background(), app)
 	if err != nil {
 		t.Fatalf("grammar smoke setup failed: %v", err)
 	}

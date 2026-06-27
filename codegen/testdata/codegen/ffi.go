@@ -52,28 +52,28 @@ func parse_and_double(s string) Result[int, error] {
 
 func main() {
 	shout := strings.ToUpper("hello")
-	r := func() int {
-		switch __m5 := parse_and_double("21").(type) {
-		case ResultOk[int, error]:
-			v := __m5.F0
-			return v
-		case ResultErr[int, error]:
-			return -1
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
-	bad := func() int {
-		switch __m6 := parse_and_double("xyz").(type) {
-		case ResultOk[int, error]:
-			v__1 := __m6.F0
-			return v__1
-		case ResultErr[int, error]:
-			return -1
-		default:
-			panic("unreachable: non-exhaustive match")
-		}
-	}()
+	var r int
+	switch __m5 := parse_and_double("21").(type) {
+	case ResultOk[int, error]:
+		v := __m5.F0
+		_ = v
+		r = v
+	case ResultErr[int, error]:
+		r = -1
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
+	var bad int
+	switch __m6 := parse_and_double("xyz").(type) {
+	case ResultOk[int, error]:
+		v := __m6.F0
+		_ = v
+		bad = v
+	case ResultErr[int, error]:
+		bad = -1
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
 	fmt.Println(shout)
 	fmt.Println(r + bad)
 }

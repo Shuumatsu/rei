@@ -1,6 +1,7 @@
 package lexer
 
 import (
+	"strings"
 	"testing"
 
 	"rei.dev/shared/token"
@@ -165,5 +166,80 @@ func TestErrorsReported(t *testing.T) {
 	_, bag = Tokenize(`"unterminated`)
 	if !bag.HasErrors() {
 		t.Fatal("expected an unterminated-string error")
+	}
+}
+
+// TestNonASCIIIdentPolicy pins the v1 identifier policy (GRAMMAR.md §3): letters
+// are ASCII, so a multibyte rune is NOT part of an identifier. The lexer scans
+// over runes (#10), so `café` lexes as the ASCII ident `caf` followed by exactly
+// ONE ILLEGAL token spanning the whole `é` rune (bytes 3..5) — not one mojibake
+// ILLEGAL per byte — and reports exactly one diagnostic that names the real rune.
+func TestNonASCIIIdentPolicy(t *testing.T) {
+	toks, bag := Tokenize("café")
+	// Drop EOF.
+	if n := len(toks); n == 0 || toks[n-1].Kind != token.EOF {
+		t.Fatalf("token stream must end in EOF: %v", toks)
+	}
+	toks = toks[:len(toks)-1]
+	if len(toks) != 2 {
+		t.Fatalf("got %d tokens %v, want 2 (IDENT, ILLEGAL)", len(toks), toks)
+	}
+	if toks[0].Kind != token.IDENT || toks[0].Lit != "caf" {
+		t.Errorf("token 0 = %v, want IDENT(%q)", toks[0], "caf")
+	}
+	il := toks[1]
+	if il.Kind != token.ILLEGAL || il.Lit != "é" {
+		t.Errorf("token 1 = %v, want ILLEGAL(%q)", il, "é")
+	}
+	// The ILLEGAL span covers the full 2-byte rune (offsets 3..5), not a half rune.
+	if il.Pos.Offset != 3 || il.End.Offset != 5 {
+		t.Errorf("ILLEGAL span = [%d,%d), want [3,5)", il.Pos.Offset, il.End.Offset)
+	}
+	ds := bag.All()
+	if len(ds) != 1 {
+		t.Fatalf("got %d diagnostics %v, want exactly 1", len(ds), ds)
+	}
+	if !strings.Contains(ds[0].Msg, `"é"`) {
+		t.Errorf("diagnostic %q should name the real rune é", ds[0].Msg)
+	}
+	if ds[0].Pos.Offset != 3 || ds[0].End.Offset != 5 {
+		t.Errorf("diagnostic span = [%d,%d), want [3,5)", ds[0].Pos.Offset, ds[0].End.Offset)
+	}
+}
+
+// TestNonASCIIInsideIdentAndMultibyte covers a multibyte rune mid-identifier and
+// a 3-byte rune: each yields a single ILLEGAL/diagnostic over the whole rune.
+func TestNonASCIIInsideIdentAndMultibyte(t *testing.T) {
+	// A 3-byte rune (’ U+2019, the typographic apostrophe) spans 3 bytes.
+	toks, bag := Tokenize("a’b")
+	toks = toks[:len(toks)-1] // drop EOF
+	if len(toks) != 3 || toks[0].Kind != token.IDENT || toks[1].Kind != token.ILLEGAL || toks[2].Kind != token.IDENT {
+		t.Fatalf("got %v, want IDENT ILLEGAL IDENT", toks)
+	}
+	if toks[1].Pos.Offset != 1 || toks[1].End.Offset != 4 {
+		t.Errorf("ILLEGAL span = [%d,%d), want [1,4) (3-byte rune)", toks[1].Pos.Offset, toks[1].End.Offset)
+	}
+	if n := len(bag.All()); n != 1 {
+		t.Fatalf("got %d diagnostics, want 1", n)
+	}
+}
+
+// TestInvalidUTF8Resyncs asserts that a raw invalid UTF-8 byte yields one
+// single-byte ILLEGAL/diagnostic and the lexer resyncs to the next byte (#10).
+func TestInvalidUTF8Resyncs(t *testing.T) {
+	toks, bag := Tokenize("x\xffy")
+	toks = toks[:len(toks)-1] // drop EOF
+	if len(toks) != 3 || toks[1].Kind != token.ILLEGAL {
+		t.Fatalf("got %v, want IDENT ILLEGAL IDENT", toks)
+	}
+	if toks[1].Pos.Offset != 1 || toks[1].End.Offset != 2 {
+		t.Errorf("ILLEGAL span = [%d,%d), want [1,2)", toks[1].Pos.Offset, toks[1].End.Offset)
+	}
+	if toks[2].Kind != token.IDENT || toks[2].Lit != "y" {
+		t.Errorf("lexer should resync to `y` after the bad byte, got %v", toks[2])
+	}
+	ds := bag.All()
+	if len(ds) != 1 || !strings.Contains(ds[0].Msg, "UTF-8") {
+		t.Fatalf("got %v, want one invalid-UTF-8 diagnostic", ds)
 	}
 }

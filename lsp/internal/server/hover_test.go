@@ -15,7 +15,7 @@ func TestHover_NameAndLiteralOnly(t *testing.T) {
 	//          ')'(15) ' ' -(17) >(18) ' ' I(20)..t(22) ' ' {(24) ' ' n(26) ' '
 	//          +(28) ' ' n(30) ' ' }(32)
 	const src = "fn twice(n: Int) -> Int { n + n }\n"
-	doc := workspace.New().Update("file:///h.rei", src)
+	doc := workspace.New().Update("file:///h.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check (Info populated)")
 	}
@@ -49,7 +49,7 @@ func TestHover_NotOnBinderOrAnnotation(t *testing.T) {
 	// line 1 = "  let x: Int = 5": x binder at col 6, Int annotation at col 9.
 	// line 2 = "  print_int(x)":   use of x at col 12.
 	const src = "fn f() -> Unit {\n  let x: Int = 5\n  print_int(x)\n}\n"
-	doc := workspace.New().Update("file:///h3.rei", src)
+	doc := workspace.New().Update("file:///h3.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check")
 	}
@@ -73,11 +73,47 @@ func TestHover_NotOnBinderOrAnnotation(t *testing.T) {
 	}
 }
 
+// TestHover_Deterministic asserts hover selection is stable across repeated calls
+// on the same document (F10): the smallest-span tie-break must impose a TOTAL
+// order independent of doc.Info.Types map iteration order. Go randomizes map
+// iteration per range, so repeating the query exercises different orders; the
+// result must not change.
+func TestHover_Deterministic(t *testing.T) {
+	const src = "fn add(a: Int, b: Int) -> Int { a + b }\n"
+	doc := workspace.New().Update("file:///det.rei", src, 1)
+	if doc.Info == nil {
+		t.Fatal("expected the program to type-check")
+	}
+	at := func(col uint32) string {
+		h, err := (&Server{}).hover(context.Background(), doc, protocol.Position{Line: 0, Character: col})
+		if err != nil {
+			t.Fatalf("hover error at col %d: %v", col, err)
+		}
+		if h == nil {
+			return "<nil>"
+		}
+		mc, ok := h.Contents.(*protocol.MarkupContent)
+		if !ok {
+			t.Fatalf("hover contents type = %T", h.Contents)
+		}
+		return mc.Value
+	}
+
+	// Probe a value-bearing token (`a` at col 32) many times: every call must agree.
+	const col = 32
+	want := at(col)
+	for i := range 200 {
+		if got := at(col); got != want {
+			t.Fatalf("hover non-deterministic on iteration %d: got %q, first %q", i, got, want)
+		}
+	}
+}
+
 func TestHover_OnSelfReceiver(t *testing.T) {
 	// `self` lexes as a keyword but is a leaf value expression: hovering it must
 	// still report the receiver's type (regression guard for the hover gate).
 	const src = "type Box = MkBox(Int)\nimpl Box { fn get(&self) -> Int { match self { .MkBox(v) -> v } } }\n"
-	doc := workspace.New().Update("file:///h2.rei", src)
+	doc := workspace.New().Update("file:///h2.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check")
 	}

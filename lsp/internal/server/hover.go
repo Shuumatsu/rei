@@ -35,6 +35,21 @@ func hoverableKind(k token.Kind) bool {
 	return false
 }
 
+// lessHoverCandidate reports whether candidate (len,end,str) should beat the
+// current best (bestLen,bestEnd,bestStr) under the total order used to pick a
+// hover target: smallest span first, then smallest end offset, then the
+// lexicographically smaller rendered type. The final key guarantees the result
+// is independent of map iteration order.
+func lessHoverCandidate(length, end int, str string, bestLen, bestEnd int, bestStr string) bool {
+	if length != bestLen {
+		return length < bestLen
+	}
+	if end != bestEnd {
+		return end < bestEnd
+	}
+	return str < bestStr
+}
+
 func (s *Server) hover(ctx context.Context, doc *workspace.Document, pos protocol.Position) (*protocol.Hover, error) {
 	if doc.Info == nil {
 		return nil, nil
@@ -53,17 +68,29 @@ func (s *Server) hover(ctx context.Context, doc *workspace.Document, pos protoco
 	// merely contains the offset) keeps hover off non-expression tokens such as a
 	// `let` binder, a type annotation, or a pattern name, which would otherwise
 	// fall through to the enclosing block's type (e.g. reporting Unit).
+	//
+	// doc.Info.Types is a map, so iteration order is non-deterministic; the
+	// smallest-span winner must be chosen by a TOTAL order, not "first seen wins on
+	// a tie" (F10). We rank by (span length, end offset, rendered type) — the last
+	// key makes the choice fully deterministic even if two distinct expressions
+	// share the exact same span.
 	var best ast.Expr
+	var bestEnd int
 	var bestLen int
+	var bestStr string
 	var bestType types.Type
 	for expr, typ := range doc.Info.Types {
 		start, end := expr.Span()
 		if start.Offset != tok.Pos.Offset || offset >= end.Offset {
 			continue
 		}
-		if length := end.Offset - start.Offset; best == nil || length < bestLen {
+		length := end.Offset - start.Offset
+		str := types.Force(typ).String()
+		if best == nil || lessHoverCandidate(length, end.Offset, str, bestLen, bestEnd, bestStr) {
 			best = expr
 			bestLen = length
+			bestEnd = end.Offset
+			bestStr = str
 			bestType = typ
 		}
 	}
@@ -71,7 +98,7 @@ func (s *Server) hover(ctx context.Context, doc *workspace.Document, pos protoco
 		return nil, nil
 	}
 
-	msg := fmt.Sprintf("```rei\n%s\n```", types.Force(bestType).String())
+	msg := fmt.Sprintf("```rei\n%s\n```", bestStr)
 	return &protocol.Hover{
 		Contents: &protocol.MarkupContent{
 			Kind:  protocol.MarkupKindMarkdown,

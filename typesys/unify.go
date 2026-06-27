@@ -3,6 +3,7 @@ package types
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Force follows a chain of bound unification variables to the representative
@@ -94,7 +95,64 @@ func bindMeta(m *Meta, t Type) error {
 		return fmt.Errorf("infinite type: %s occurs in %s", m, t)
 	}
 	m.bound = t
+	if activeTrial != nil {
+		activeTrial.bound = append(activeTrial.bound, m)
+	}
 	return nil
+}
+
+// trial records every metavariable bound while it is active, so a failed trial
+// unification can be rolled back, leaving no metavariable touched. Trials are not
+// reentrant: a nested Trial reuses the outer log (rollback unwinds the inner
+// bindings as part of the outer), which is all the checker needs.
+type trial struct {
+	bound []*Meta
+}
+
+var activeTrial *trial
+
+// rollback unbinds every metavariable bound since the trial began, in reverse
+// order, restoring the pre-trial state exactly.
+func (t *trial) rollback() {
+	for _, v := range slices.Backward(t.bound) {
+		v.bound = nil
+	}
+	t.bound = nil
+}
+
+// Trial runs f as a speculative unification. While f runs, every metavariable
+// bound by Unify is logged. If f returns true, the bindings are kept (committed)
+// and Trial returns true; if f returns false, every binding f made is rolled
+// back, so no metavariable is mutated, and Trial returns false. This is the
+// non-mutating primitive for a should-be-pure admissibility check (e.g.
+// structural interface satisfaction, STATICS.md §5 E-Iface): probe whether a set
+// of unifications can succeed, and only commit the inferred bindings on success.
+//
+// Trials do not nest independently: an inner Trial shares the outer trial's log,
+// so an inner failure rolls back only its own bindings (recorded after the
+// outer's), while an outer failure rolls back both. The checker only ever runs a
+// trial at top level, so this suffices.
+func Trial(f func() bool) bool {
+	if activeTrial != nil {
+		// Nested: record this trial's bindings on top of the outer log and unwind
+		// just them on failure.
+		mark := len(activeTrial.bound)
+		if f() {
+			return true
+		}
+		inner := &trial{bound: append([]*Meta(nil), activeTrial.bound[mark:]...)}
+		activeTrial.bound = activeTrial.bound[:mark]
+		inner.rollback()
+		return false
+	}
+	t := &trial{}
+	activeTrial = t
+	defer func() { activeTrial = nil }()
+	if f() {
+		return true
+	}
+	t.rollback()
+	return false
 }
 
 // occurs reports whether m appears within t (the occurs check).

@@ -228,6 +228,8 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 			continue // a reported redeclaration; the first definition was checked
 		}
 		mi := c.methods[owner][m.Name]
+		obligStart := len(c.obligs)
+		exhaustStart := len(c.exhaustObligs)
 		c.pushScope()
 		switch {
 		case isADT:
@@ -250,6 +252,11 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 		})
 		c.checkExpr(m.Body, mi.result)
 		c.popScope()
+		// Discharge the method body's capability obligations (call-site bounds and
+		// operator requirements) against the owner's rigid bounds Ξ, symmetric with
+		// checkFn — otherwise a generic comparison/arith op in a method would escape.
+		c.dischargeObligations(obligStart)
+		c.dischargeExhaustive(exhaustStart) // M3: after the body unifies
 	}
 	// No interface-conformance pass: satisfaction is structural (STATICS.md §5,
 	// E-Iface), checked where a value flows into an interface or a bound.
@@ -324,6 +331,36 @@ func (c *checker) resolveConstraint(t ast.Type) *types.Con {
 	return &types.Con{Name: name, Args: args}
 }
 
+// resolveWhereConstraint resolves a `where` bound and, in addition to
+// resolveConstraint, defers validation of its name: a `where` bound must name a
+// built-in capability or a known interface (interface embeds are validated
+// separately by checkInterfaceEmbeds, so they do not flow through here). The
+// existence half is deferred to validateConstraints (run after collect, once every
+// interface — local, imported, or qualified — is registered), mirroring the
+// deferred alias resolution.
+func (c *checker) resolveWhereConstraint(t ast.Type) *types.Con {
+	con := c.resolveConstraint(t)
+	c.pendingConstr = append(c.pendingConstr, pendingConstraint{name: con.Name, pos: posOf(t)})
+	return con
+}
+
+// validateConstraints checks every recorded `where` bound name: it must be one of
+// the six built-in capabilities (Comparable…Clone) or resolve to a known interface
+// (local, imported, or qualified). A name that is none of these — e.g. an undefined
+// name or a record/ADT type — silently degrades to `any` in codegen and so guts the
+// declared-bounds guarantee (STATICS §5/§11); reject it precisely.
+func (c *checker) validateConstraints() {
+	for _, pc := range c.pendingConstr {
+		if builtinCaps[pc.name] {
+			continue
+		}
+		if c.ifaces[pc.name] != nil {
+			continue
+		}
+		c.bag.Errorf(pc.pos, "unknown capability or interface %q in a where bound", pc.name)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Structural satisfaction (STATICS.md §5, E-Iface)
 // ---------------------------------------------------------------------------
@@ -367,9 +404,16 @@ func (c *checker) collectMethodSet(name string, args []types.Type, seen map[stri
 // (a Con naming an interface, with its type arguments): every method in the
 // interface's instantiated method set is present on `concrete` with a matching
 // receiver and signature. The provider is a record/ADT (methods from its `impl`
-// blocks) or another interface (width/embedding subsumption). The signature
-// comparison may bind metavariables in `iface`'s arguments — that is how an
-// interface's type parameters are inferred from the concrete type.
+// blocks) or another interface (width/embedding subsumption).
+//
+// This is a PURE admissibility check. The signature comparison may need to bind
+// metavariables in `iface`'s (or `concrete`'s) arguments — that is how an
+// interface's type parameters are inferred from the concrete type — so the work
+// runs inside a types.Trial: if every method matches, the inferred bindings are
+// committed (the coercion witness); on ANY failure every binding made during the
+// probe is rolled back, so a partial match never leaves a live inference meta
+// half-solved. Separating "does it satisfy" (the trial) from "commit the inferred
+// interface args" (the trial succeeding) is the whole point.
 func (c *checker) satisfies(concrete types.Type, iface *types.Con) bool {
 	want := c.methodSet(iface.Name, iface.Args)
 	if want == nil {
@@ -401,21 +445,23 @@ func (c *checker) satisfies(concrete types.Type, iface *types.Con) bool {
 			return &methodInfo{name: m.name, recv: m.recv, params: substTypes(m.params, sub), result: types.Substitute(m.result, sub)}, true
 		}
 	}
-	for _, w := range want {
-		got, ok := have(w.name)
-		if !ok || got.recv != w.recv || len(got.params) != len(w.params) {
-			return false
-		}
-		for i := range w.params {
-			if types.Unify(got.params[i], w.params[i]) != nil {
+	return types.Trial(func() bool {
+		for _, w := range want {
+			got, ok := have(w.name)
+			if !ok || got.recv != w.recv || len(got.params) != len(w.params) {
+				return false
+			}
+			for i := range w.params {
+				if types.Unify(got.params[i], w.params[i]) != nil {
+					return false
+				}
+			}
+			if types.Unify(got.result, w.result) != nil {
 				return false
 			}
 		}
-		if types.Unify(got.result, w.result) != nil {
-			return false
-		}
-	}
-	return true
+		return true
+	})
 }
 
 // substTypes applies a substitution to each type in a slice.
@@ -565,19 +611,16 @@ func (c *checker) synthIfaceMethodCall(con *types.Con, e *ast.MethodCall) types.
 func (c *checker) synthForeignMethodCall(ft *ffi.ForeignType, e *ast.MethodCall) types.Type {
 	sig, ok := ft.Methods[e.Name]
 	if !ok {
-		c.bag.Errorf(posOf(e), "type %s has no method %q (or its signature is unsupported)", ft.Name, e.Name)
+		c.bag.Errorf(posOf(e), "type %s has no method %q", ft.Name, e.Name)
 		return c.fresh()
 	}
-	if len(e.Args) != len(sig.Params) {
-		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", ft.Name, e.Name, len(sig.Params), len(e.Args))
+	// An opaque method imported but uncallable (a part has no rei form,
+	// DYNAMICS.md §6): surface the precise reason rather than "no method".
+	if sig.Opaque != "" {
+		c.bag.Errorf(posOf(e), "cannot call %s.%s: %s", ft.Name, e.Name, sig.Opaque)
+		return c.fresh()
 	}
-	for i, arg := range e.Args {
-		if i < len(sig.Params) {
-			c.checkExpr(arg, sig.Params[i])
-		} else {
-			c.synthExpr(arg)
-		}
-	}
+	c.checkFFIArgs(e, ft.Name+"."+e.Name, sig.Params, sig.Variadic)
 	return c.record(e, sig.Result)
 }
 

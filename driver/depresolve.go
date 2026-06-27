@@ -18,6 +18,17 @@ import (
 	"rei.dev/sema"
 )
 
+// depError is a dependency-resolution error that remembers the import path it
+// concerns, so the project builder can anchor it at the offending import node's
+// position in the importing module (REVIEW.md L10) instead of a placeholder.
+type depError struct {
+	path string
+	err  error
+}
+
+func (e depError) Error() string { return e.err.Error() }
+func (e depError) Unwrap() error { return e.err }
+
 // resolveReiDeps loads the interfaces of any external rei dependencies among the
 // given import paths, using the project's go.mod. A path with no `.d.rei` is
 // omitted (sema then treats it as a Go FFI package); a path whose `.d.rei` exists
@@ -64,7 +75,7 @@ func resolveReiDeps(projDir string, importPaths []string) (map[string]*sema.Modu
 			// package that merely ships a coincidental <base>.d.rei is not — degrade
 			// to FFI silently, as before.
 			if looksLikeDRei(text) {
-				errs = append(errs, fmt.Errorf("rei dependency %q: invalid interface %s.d.rei: %w", ip, base, err))
+				errs = append(errs, depError{path: ip, err: fmt.Errorf("rei dependency %q: invalid interface %s.d.rei: %w", ip, base, err)})
 			}
 			continue
 		}

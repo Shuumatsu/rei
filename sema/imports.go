@@ -36,7 +36,7 @@ func (c *checker) loadImports(m *ast.Module) {
 			c.surfaceReiModule(name, iface)
 			continue
 		}
-		pkg, err := ffi.Load(path)
+		pkg, err := c.loadFFI(path)
 		if err != nil {
 			c.bag.Errorf(posOf(imp), "cannot import %q: %v", path, err)
 			continue
@@ -62,6 +62,16 @@ func (c *checker) loadImports(m *ast.Module) {
 			c.surfaceReiTypes(iface)
 		}
 	}
+}
+
+// loadFFI loads a Go package, going through the shared loader cache when one was
+// supplied so a package imported by many modules runs packages.Load just once
+// (REVIEW.md M4); otherwise it loads uncached.
+func (c *checker) loadFFI(path string) (*ffi.Package, error) {
+	if c.loader != nil {
+		return c.loader.Load(path, c.dir)
+	}
+	return ffi.Load(path, c.dir)
 }
 
 // surfaceReiModule registers an imported rei module's entire interface into the
@@ -103,48 +113,58 @@ func (c *checker) surfaceReiTypes(iface *ModuleIface) {
 		return out
 	}
 
+	// Every def is deep-copied (cloneADT/Record/Iface/Alias) BEFORE qualification,
+	// so each importing checker owns a private copy with its own fresh parameter
+	// Vars rather than aliasing the published *ModuleIface (which many importers, and
+	// the LSP concurrently, share). Qualification then rewrites the copy's type
+	// references in place — Vars are left untouched by qual, so the clone's
+	// parameter identity survives (M2). An owner type and its methods are cloned with
+	// the SAME parameter renaming (ownerSub) so paramSubVars still lines up.
+	ownerSub := map[string]map[*types.Var]types.Type{}
 	for tn, a := range iface.ADTs {
 		q := pkg + "." + tn
-		vs := make([]*variantDef, len(a.variants))
-		for i, v := range a.variants {
-			fields := make([]types.Type, len(v.fields))
+		cl, sub := cloneADTSub(a)
+		ownerSub[tn] = sub
+		for _, v := range cl.variants {
 			for j, ft := range v.fields {
-				fields[j] = qual(ft)
+				v.fields[j] = qual(ft)
 			}
-			vs[i] = &variantDef{name: v.name, fields: fields, fieldNames: v.fieldNames, isRecord: v.isRecord}
 		}
-		c.adts[q] = &adtDef{name: q, params: a.params, paramBounds: qualBounds(a.paramBounds), derives: a.derives, variants: vs}
-		if a.derives != nil {
-			c.derives[q] = a.derives
+		c.adts[q] = &adtDef{name: q, params: cl.params, paramBounds: qualBounds(cl.paramBounds), derives: cl.derives, variants: cl.variants}
+		if cl.derives != nil {
+			c.derives[q] = cl.derives
 		}
 	}
 	for tn, r := range iface.Records {
 		q := pkg + "." + tn
-		fields := make([]fieldDef, len(r.fields))
-		for i, f := range r.fields {
-			fields[i] = fieldDef{name: f.name, typ: qual(f.typ)}
+		cl, sub := cloneRecordSub(r)
+		ownerSub[tn] = sub
+		for i, f := range cl.fields {
+			cl.fields[i].typ = qual(f.typ)
 		}
-		c.records[q] = &recordDef{name: q, params: r.params, paramBounds: qualBounds(r.paramBounds), derives: r.derives, fields: fields}
-		if r.derives != nil {
-			c.derives[q] = r.derives
+		c.records[q] = &recordDef{name: q, params: cl.params, paramBounds: qualBounds(cl.paramBounds), derives: cl.derives, fields: cl.fields}
+		if cl.derives != nil {
+			c.derives[q] = cl.derives
 		}
 	}
 	for tn, d := range iface.Interfaces {
 		q := pkg + "." + tn
-		embeds := make([]*types.Con, len(d.embeds))
-		for i, e := range d.embeds {
+		cl := cloneIface(d)
+		embeds := make([]*types.Con, len(cl.embeds))
+		for i, e := range cl.embeds {
 			embeds[i] = qualCon(e)
 		}
-		methods := make([]*methodInfo, len(d.methods))
-		for i, m := range d.methods {
+		methods := make([]*methodInfo, len(cl.methods))
+		for i, m := range cl.methods {
 			methods[i] = qualMethod(m, qual)
 		}
-		c.ifaces[q] = &ifaceDef{name: q, params: d.params, embeds: embeds, methods: methods}
+		c.ifaces[q] = &ifaceDef{name: q, params: cl.params, embeds: embeds, methods: methods}
 	}
 	for owner, ms := range iface.Methods {
 		q := pkg + "." + owner
-		qm := make(map[string]*methodInfo, len(ms))
-		for mn, m := range ms {
+		cl := cloneMethods(ms, ownerSub[owner])
+		qm := make(map[string]*methodInfo, len(cl))
+		for mn, m := range cl {
 			qm[mn] = qualMethod(m, qual)
 		}
 		c.methods[q] = qm
@@ -152,9 +172,10 @@ func (c *checker) surfaceReiTypes(iface *ModuleIface) {
 	for name, ad := range iface.Aliases {
 		// A transparent alias: record its parameters and (qualified) target so
 		// `mod.Alias<ā>` expands to it. resolveType consults c.reiAliases before
-		// treating mod.T as nominal. Parameters are the alias's own Vars (left
-		// intact); only the target's references to this module's types are qualified.
-		c.reiAliases[pkg+"."+name] = &aliasDef{params: ad.params, target: qual(ad.target)}
+		// treating mod.T as nominal. The alias is deep-copied (fresh params) and only
+		// the target's references to this module's types are qualified.
+		cl := cloneAlias(ad)
+		c.reiAliases[pkg+"."+name] = &aliasDef{params: cl.params, target: qual(cl.target)}
 	}
 }
 
@@ -175,7 +196,13 @@ func qualMethod(m *methodInfo, qual func(types.Type) types.Type) *methodInfo {
 func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
 	sig, ok := pkg.Funcs[e.Name]
 	if !ok {
-		c.bag.Errorf(posOf(e), "package %q has no exported function %q (or its signature is unsupported)", pkg.Path, e.Name)
+		c.bag.Errorf(posOf(e), "package %q has no exported function %q", pkg.Path, e.Name)
+		return c.fresh()
+	}
+	// An opaque function imported successfully but has a part with no rei form
+	// (DYNAMICS.md §6). It is nameable but uncallable: surface the precise reason.
+	if sig.Opaque != "" {
+		c.bag.Errorf(posOf(e), "cannot call %s.%s: %s", pkg.Name, e.Name, sig.Opaque)
 		return c.fresh()
 	}
 	params, result := sig.Params, sig.Result
@@ -185,15 +212,43 @@ func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
 			params, result = inst.Params, inst.Result
 		}
 	}
-	if len(e.Args) != len(params) {
-		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", pkg.Path, e.Name, len(params), len(e.Args))
+	c.checkFFIArgs(e, pkg.Path+"."+e.Name, params, sig.Variadic)
+	return c.record(e, result)
+}
+
+// checkFFIArgs type-checks the arguments of a foreign call against its surfaced
+// parameters. For a non-variadic signature the arity must match exactly. For a
+// variadic Go function the last entry of params is the element type U, and the
+// call is variadic-arity (DYNAMICS.md §6): the leading fixed params are checked
+// positionally, then ZERO or more trailing args are each checked against U (with
+// coercion, so e.g. anything coerces into a `...any`'s Dynamic). who is the
+// "pkg.name" used in diagnostics.
+func (c *checker) checkFFIArgs(e *ast.MethodCall, who string, params []types.Type, variadic bool) {
+	if !variadic {
+		if len(e.Args) != len(params) {
+			c.bag.Errorf(posOf(e), "%s expects %d argument(s), found %d", who, len(params), len(e.Args))
+		}
+		for i, arg := range e.Args {
+			if i < len(params) {
+				c.checkExpr(arg, params[i])
+			} else {
+				c.synthExpr(arg)
+			}
+		}
+		return
+	}
+	// Variadic: params[len-1] is the element type U; everything before it is fixed.
+	fixed := len(params) - 1
+	elem := params[fixed]
+	if len(e.Args) < fixed {
+		c.bag.Errorf(posOf(e), "%s expects at least %d argument(s), found %d", who, fixed, len(e.Args))
 	}
 	for i, arg := range e.Args {
-		if i < len(params) {
+		switch {
+		case i < fixed:
 			c.checkExpr(arg, params[i])
-		} else {
-			c.synthExpr(arg)
+		default:
+			c.checkExpr(arg, elem)
 		}
 	}
-	return c.record(e, result)
 }

@@ -71,8 +71,8 @@ func TestAudit_AllFilesValidTokenStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			doc := workspace.New().Update("file://"+path, string(src))
-			res, err := (&Server{}).semanticTokens(doc)
+			doc := workspace.New().Update("file://"+path, string(src), 1)
+			res, err := (&Server{}).semanticTokens(context.Background(), doc)
 			if err != nil {
 				t.Fatalf("semanticTokens error: %v", err)
 			}
@@ -122,7 +122,7 @@ func TestAudit_NoPanicHoverAndSymbols(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			doc := workspace.New().Update("file://"+path, string(src))
+			doc := workspace.New().Update("file://"+path, string(src), 1)
 			if _, err := srv.documentSymbol(context.Background(), doc); err != nil {
 				t.Errorf("documentSymbol error: %v", err)
 			}
@@ -149,16 +149,14 @@ func FuzzSemanticTokens(f *testing.F) {
 		"r#\"raw\"#\n", "let mut x = 0\nx = x + 1\n", "match", "impl T { fn m(&self) {} }",
 		"fn f<a, b>(x: List<Map<a, b>>) -> Int { 0 }\n",
 	}
-	for _, p := range repoSeedSources() {
-		seeds = append(seeds, p)
-	}
+	seeds = append(seeds, repoSeedSources()...)
 	for _, s := range seeds {
 		f.Add(s)
 	}
 	maxMods := uint32(1) << len(semanticTokenModifiers)
 	f.Fuzz(func(t *testing.T, src string) {
-		doc := workspace.New().Update("file:///fuzz.rei", src)
-		res, err := (&Server{}).semanticTokens(doc)
+		doc := workspace.New().Update("file:///fuzz.rei", src, 1)
+		res, err := (&Server{}).semanticTokens(context.Background(), doc)
 		if err != nil {
 			t.Fatalf("semanticTokens returned error: %v", err)
 		}
@@ -232,9 +230,9 @@ func TestAudit_ConcurrentAccess(t *testing.T) {
 		go func(g int) {
 			defer wg.Done()
 			for i := range 40 {
-				ws.Update(uri, srcs[(g+i)%len(srcs)])
+				ws.Update(uri, srcs[(g+i)%len(srcs)], int32(i+1))
 				if doc, ok := ws.Get(uri); ok {
-					_, _ = srv.semanticTokens(doc)
+					_, _ = srv.semanticTokens(context.Background(), doc)
 					_, _ = srv.documentSymbol(context.Background(), doc)
 					_, _ = srv.hover(context.Background(), doc, protocol.Position{Line: 1, Character: 2})
 				}

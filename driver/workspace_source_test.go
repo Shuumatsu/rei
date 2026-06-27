@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ fn main() -> Unit {
 		t.Fatalf("expected one source dependency, got %#v", pr.depProjects)
 	}
 
-	code, runPR, err := RunProject(appDir)
+	code, runPR, err := RunProject(context.Background(), appDir)
 	if err != nil {
 		t.Fatalf("workspace run setup failed: %v", err)
 	}

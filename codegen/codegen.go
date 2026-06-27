@@ -17,6 +17,7 @@ import (
 	goast "go/ast"
 	"go/format"
 	gotoken "go/token"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ type emitter struct {
 	tmp            int                       // counter for generated temporaries
 	scopes         []map[string]string       // shadow-renaming scope stack (DYNAMICS.md §5)
 	shadowN        int
+	place          placement // where a tail value goes (default: return)
 
 	// Runtime usage tracking, to emit only the prelude the program needs.
 	usedOption    bool
@@ -431,17 +433,35 @@ func (e *emitter) blockAST(b *ast.Block, result ast.Type) []goast.Stmt {
 	var out []goast.Stmt
 	for i, s := range b.Stmts {
 		if i == last && hasValue {
-			x := s.(*ast.ExprStmt).X
-			if isUnitType(result) {
-				out = append(out, &goast.ExprStmt{X: e.expr(x)})
-			} else {
-				out = append(out, ret(e.expr(x)))
-			}
+			// The tail goes through tailStmt so a match/if/block body lowers straight
+			// into the method's `return` rather than an IIFE (REVIEW.md codegen L5).
+			// The return-vs-bare decision is driven by the *surface* result type
+			// (always present), not the tail expression's checked type, which may be
+			// absent for a cross-module value (e.g. a foreign record literal).
+			out = append(out, e.tailStmtForResult(s.(*ast.ExprStmt).X, result)...)
 			continue
 		}
 		out = append(out, e.stmt(s, b.Stmts[i+1:])...)
 	}
 	return out
+}
+
+// tailStmtForResult emits a method/function tail when the result is known only as
+// a surface type. A Unit result emits a bare statement; otherwise the value is
+// returned (or, for an inlined match/if/block, lowered into the return). The
+// tail's checked type — used by control-flow lowering for the nested goType — is
+// looked up when present.
+func (e *emitter) tailStmtForResult(x ast.Expr, result ast.Type) []goast.Stmt {
+	if isUnitType(result) {
+		return e.tailStmt(x, nil)
+	}
+	if t := e.info.Types[x]; t != nil {
+		return e.tailStmt(x, t)
+	}
+	// Non-Unit result with no checked type: it is a value, so return it directly.
+	// (A bare match/if/block here would have a checked type; this path is reached
+	// only by plain value expressions such as a cross-module record literal.)
+	return []goast.Stmt{e.placeValue(e.expr(x))}
 }
 
 func isUnitType(t ast.Type) bool {
@@ -468,11 +488,13 @@ func (e *emitter) deriveMethods(td *ast.TypeDecl) []goast.Decl {
 	for _, d := range td.Derives {
 		switch d {
 		case "Show":
-			e.imports["fmt"] = true
+			// Delegate to the shared reiShow renderer so derive(Show) and
+			// debug.print render identically in rei surface syntax (M1).
+			e.usedShow = true
 			decls = append(decls, &goast.FuncDecl{
 				Recv: recv(), Name: ident("Show"),
 				Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(ident("string"))},
-				Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("fmt", "Sprintf"), strLit("%v"), ident("self")))}},
+				Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(ident("reiShow"), ident("self")))}},
 			})
 		case "Eq":
 			e.imports["reflect"] = true
@@ -507,11 +529,13 @@ func (e *emitter) deriveMethodsADT(td *ast.TypeDecl, sum *ast.SumBody) []goast.D
 			structName := td.Name + v.Name
 			switch d {
 			case "Show":
-				e.imports["fmt"] = true
+				// Delegate to the shared reiShow renderer so derive(Show) and
+				// debug.print render identically in rei surface syntax (M1).
+				e.usedShow = true
 				decls = append(decls, &goast.FuncDecl{
 					Recv: recvOf(structName), Name: ident("Show"),
 					Type: &goast.FuncType{Params: &goast.FieldList{}, Results: results(ident("string"))},
-					Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("fmt", "Sprintf"), strLit("%v"), ident("self")))}},
+					Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(ident("reiShow"), ident("self")))}},
 				})
 			case "Eq":
 				e.imports["reflect"] = true
@@ -554,6 +578,8 @@ func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
 	// A method on an imported Go value: emit recv.GoName(args) with the same
 	// boundary marshaling as a foreign function result.
 	if m := e.foreignMethod(x); m != nil {
+		// A variadic method's trailing args go directly into the native Go call
+		// (DYNAMICS.md §6) — same call-site form as a foreign function.
 		goCall := call(sel(e.expr(x.Recv), m.GoName), e.exprs(x.Args)...)
 		return e.marshalResult(goCall, types.Force(e.info.Types[x]))
 	}
@@ -798,16 +824,94 @@ func (e *emitter) blockStmts(b *ast.Block, expected types.Type) []goast.Stmt {
 	return out
 }
 
-// tailStmt emits a trailing value position: a `return`, or a bare expression
-// statement when the surrounding type is Unit.
+// placement decides how a tail value (the result of a return/binding context) is
+// emitted: returned (the zero value), assigned to a Go name, or — in a Unit
+// context — left as a bare expression statement. Threading it through the
+// statement emitters lets a `match`/`if`/block lower its Go switch/if straight
+// into the surrounding `return`/binding, so the IIFE is reserved for genuinely
+// nested expression positions (REVIEW.md codegen L5).
+type placement struct {
+	assignTo string // non-empty: emit `name = v`
+	bare     bool   // assignTo=="" and bare: emit a bare expression statement (Unit)
+	// otherwise (the zero value): emit `return v`
+}
+
+// place emits a single already-built Go value into the current tail context.
+func (e *emitter) placeValue(v goast.Expr) goast.Stmt {
+	switch {
+	case e.place.assignTo != "":
+		return &goast.AssignStmt{Lhs: []goast.Expr{ident(e.place.assignTo)}, Tok: gotoken.ASSIGN, Rhs: []goast.Expr{v}}
+	case e.place.bare:
+		return &goast.ExprStmt{X: v}
+	default:
+		return ret(v)
+	}
+}
+
+// withPlace runs f with the tail placement temporarily set to p, restoring the
+// previous placement afterward. The emitter is single-threaded per function body,
+// so a save/restore field is safe and avoids threading the placement through
+// every statement-emitter signature.
+func (e *emitter) withPlace(p placement, f func() []goast.Stmt) []goast.Stmt {
+	saved := e.place
+	e.place = p
+	defer func() { e.place = saved }()
+	return f()
+}
+
+// tailStmt emits a trailing value position. A `match`/`if`/block is lowered
+// directly into the current placement (no IIFE) so its arms `return`/assign in
+// place; any other expression is emitted as a value and routed through the
+// current placement. A Unit context emits a bare expression statement.
+//
+// The if-chain match form (guards, list/nested patterns) terminates each matched
+// arm with a bare `return` to break out of the chain, which is only correct in a
+// `return` placement; in an assign/bare placement such a match keeps the IIFE.
 func (e *emitter) tailStmt(x ast.Expr, expected types.Type) []goast.Stmt {
-	if types.IsUnit(expected) || expected == nil {
-		if isUnitLiteral(x) {
+	switch x := x.(type) {
+	case *ast.MatchExpr:
+		if e.place.isReturn() || !matchNeedsIfChain(x) {
+			return e.switchStmts(x, expected)
+		}
+	case *ast.IfExpr:
+		return e.ifStmts(x, expected)
+	case *ast.Block:
+		// A rei block is its own scope; wrap the inlined statements in a Go block
+		// (when they declare names) so a block-local binder cannot collide with a
+		// parameter/outer binding of the same name.
+		inner := e.block(x, expected)
+		if len(inner) == 0 {
 			return nil
+		}
+		return []goast.Stmt{blockIfBinds(inner)}
+	}
+	if e.place.assignTo == "" && (types.IsUnit(expected) || expected == nil) {
+		if isUnitLiteral(x) {
+			return nil // Unit context: a bare `()` produces no statement
 		}
 		return []goast.Stmt{&goast.ExprStmt{X: e.expr(x)}}
 	}
-	return []goast.Stmt{ret(e.expr(x))}
+	return []goast.Stmt{e.placeValue(e.expr(x))}
+}
+
+// isReturn reports whether the placement is the default `return v` form.
+func (p placement) isReturn() bool { return p.assignTo == "" && !p.bare }
+
+// tailControlFlow returns x when it is a control-flow expression (match/if/block)
+// that tailStmt can lower directly into a placement, else nil. An if-chain match
+// is excluded for the non-return placements (see tailStmt), but that check lives
+// in tailStmt; here we only classify the syntactic shape.
+func tailControlFlow(x ast.Expr) ast.Expr {
+	switch x := x.(type) {
+	case *ast.MatchExpr:
+		if matchNeedsIfChain(x) {
+			return nil // an if-chain match cannot assign-in-place (it `return`s to break)
+		}
+		return x
+	case *ast.IfExpr, *ast.Block:
+		return x
+	}
+	return nil
 }
 
 // useStmt emits a `use`. The recognized Result/Option combinators become an
@@ -850,15 +954,17 @@ func (e *emitter) letDecl(goName string, s *ast.LetStmt, rhs goast.Expr) goast.S
 
 // varDecl emits `var name Type = value` (used where a `:=` would infer the wrong
 // Go type — a pinned numeric width, or an ADT interface over a concrete variant).
+// A nil value emits a declaration-only `var name Type` (zero-initialized), used
+// when a following statement-context match/if/block assigns the binding in place.
 func varDecl(name string, goType, value goast.Expr) goast.Stmt {
-	return &goast.DeclStmt{Decl: &goast.GenDecl{
-		Tok: gotoken.VAR,
-		Specs: []goast.Spec{&goast.ValueSpec{
-			Names:  []*goast.Ident{ident(name)},
-			Type:   goType,
-			Values: []goast.Expr{value},
-		}},
-	}}
+	spec := &goast.ValueSpec{
+		Names: []*goast.Ident{ident(name)},
+		Type:  goType,
+	}
+	if value != nil {
+		spec.Values = []goast.Expr{value}
+	}
+	return &goast.DeclStmt{Decl: &goast.GenDecl{Tok: gotoken.VAR, Specs: []goast.Spec{spec}}}
 }
 
 // stmt emits one statement; rest is the statements that follow it in the block,
@@ -868,6 +974,23 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 	case *ast.LetStmt:
 		switch p := s.Pat.(type) {
 		case *ast.BindPat:
+			// `let x = match/if/block …` with an RHS that does not mention x lowers
+			// to `var x T` + a Go switch/if/block that assigns x directly (no IIFE).
+			// When the RHS mentions x (self-shadowing) the references must resolve to
+			// the *old* binding, so fall through to the IIFE form below.
+			if ctrl := tailControlFlow(s.Init); ctrl != nil && !mentions(p.Name, s.Init) {
+				if rt := e.info.Types[s.Init]; rt != nil && !types.IsUnit(rt) {
+					goName := e.declare(p.Name)
+					out := []goast.Stmt{varDecl(goName, e.goType(rt), nil)}
+					out = append(out, e.withPlace(placement{assignTo: goName}, func() []goast.Stmt {
+						return e.tailStmt(ctrl, rt)
+					})...)
+					if !mentionsAny(p.Name, rest) {
+						out = append(out, blank(ident(goName)))
+					}
+					return out
+				}
+			}
 			rhs := e.expr(s.Init)       // evaluate before declaring, so a shadowing
 			goName := e.declare(p.Name) // RHS reference resolves to the old binding
 			out := []goast.Stmt{e.letDecl(goName, s, rhs)}
@@ -887,6 +1010,18 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 	case *ast.ExprStmt:
 		if isUnitLiteral(s.X) {
 			return nil
+		}
+		// A statement-position match/if/block is Unit-typed (its value is
+		// discarded); lower it directly to a Go switch/if/block instead of an IIFE.
+		switch x := s.X.(type) {
+		case *ast.MatchExpr:
+			if !matchNeedsIfChain(x) {
+				return e.withPlace(placement{bare: true}, func() []goast.Stmt { return e.switchStmts(x, e.info.Types[x]) })
+			}
+		case *ast.IfExpr:
+			return e.withPlace(placement{bare: true}, func() []goast.Stmt { return e.ifStmts(x, e.info.Types[x]) })
+		case *ast.Block:
+			return e.withPlace(placement{bare: true}, func() []goast.Stmt { return e.block(x, e.info.Types[x]) })
 		}
 		return []goast.Stmt{&goast.ExprStmt{X: e.expr(s.X)}}
 	case *ast.AssignStmt:
@@ -1152,8 +1287,8 @@ func (e *emitter) typeArgsOf(x ast.Expr) []goast.Expr {
 // shadows a function of the same name), else a function name, else the escaped
 // name.
 func (e *emitter) goIdent(name string) string {
-	for i := len(e.scopes) - 1; i >= 0; i-- {
-		if g, ok := e.scopes[i][name]; ok {
+	for _, v := range slices.Backward(e.scopes) {
+		if g, ok := v[name]; ok {
 			return g // a local binding shadows a function of the same name
 		}
 	}
@@ -1183,7 +1318,13 @@ func (e *emitter) pipe(p *ast.Pipe) goast.Expr {
 	return e.callParts(p.Right, []ast.Expr{p.Left}) // fallback
 }
 
-// builtinCall maps the temporary M3 prelude built-ins to Go (replaced in M9).
+// builtinCall maps the minimal prelude built-ins to Go. print_int/print_string
+// are program *output* (stdout), so they render through Go's fmt.Println — a
+// passthrough that prints an Int as `42` and a String as `hello`. This is
+// deliberately NOT reiShow (the rei-flavored renderer behind debug.print, which
+// quotes strings and writes to stderr): the two serve different purposes
+// (program output vs. debug trace), so they keep their own rendering paths
+// (REVIEW.md sema L3).
 func (e *emitter) builtinCall(name string, reiArgs []ast.Expr) (goast.Expr, bool) {
 	switch name {
 	case "print_int", "print_string":
@@ -1210,13 +1351,38 @@ func goFuncName(fn *ast.FnDecl) string {
 	return goSafe(fn.Name)
 }
 
+// exported maps a rei value/field/function name to its exported Go name. rei
+// permits snake_case (GRAMMAR §3 makes the choice a lint, not a requirement), so
+// a single rule applies uniformly to every exported name: drop underscores and
+// PascalCase each segment (`map_err` -> `MapErr`, `is_record` -> `IsRecord`).
+// Because both the declaration site and every reference route through this one
+// function, the mapping stays coherent for fields, variants, constructors, and
+// cross-module calls without a snake/Pascal hybrid leaking into the Go API.
 func exported(name string) string {
 	if name == "" {
 		return name
 	}
-	r := []rune(name)
-	r[0] = unicode.ToUpper(r[0])
-	return string(r)
+	var b strings.Builder
+	b.Grow(len(name))
+	upcomingUpper := true
+	for _, r := range name {
+		if r == '_' {
+			upcomingUpper = true
+			continue
+		}
+		if upcomingUpper {
+			b.WriteRune(unicode.ToUpper(r))
+			upcomingUpper = false
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		// An all-underscore name (e.g. `_`) has no exported spelling; fall back to
+		// the original so the result is still a valid, distinct identifier.
+		return name
+	}
+	return b.String()
 }
 
 // variantFieldName is the Go struct field name for the i-th field of an ADT

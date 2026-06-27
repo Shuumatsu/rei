@@ -12,6 +12,7 @@ package ffi
 import (
 	"fmt"
 	gotypes "go/types"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,12 +26,30 @@ import (
 // needs no separate plan. A Go generic function carries its type variables and
 // their bounds (translated from the Go constraints); Vars is empty for the
 // monomorphic case.
+//
+// A Go variadic `func(T, ...U)` surfaces with Variadic set and its trailing
+// parameter as the ELEMENT type U (not a List<U>): variadics are a CALL-SITE
+// feature. A rei caller writes `f(t, u1, u2, …)` with zero or more trailing args,
+// each checked against U; codegen emits them directly into the Go call —
+// `pkg.F(t, u1, u2)` — letting Go handle the variadic natively (no list, no
+// `xs...`). So with Dynamic a universal coercion target (DYNAMICS.md §6), plain
+// `fmt.println("hi")` / `fmt.println("a", "b")` surface and run. The fixed
+// parameters (Params[:len-1] when Variadic) are checked positionally as usual.
+//
+// A function with a parameter or result that has no rei representation is NOT
+// dropped (DYNAMICS.md §6: "becomes opaque; the import still succeeds"). It is
+// surfaced opaque-with-reason: Opaque holds the precise reason (e.g. "parameter 2
+// has unsupported type uintptr"); Params/Result are nil. The import succeeds and
+// the name resolves, but *calling* it is a precise error naming the offending
+// type — not the misleading "package has no exported function".
 type FnSig struct {
-	GoName string                      // the original exported Go name (e.g. "Atoi")
-	Params []types.Type                // rei parameter types
-	Result types.Type                  // rei result type
-	Vars   []*types.Var                // type variables (Go type parameters), if generic
-	Bounds map[*types.Var][]*types.Con // per-variable constraints, from Go's
+	GoName   string                      // the original exported Go name (e.g. "Atoi")
+	Params   []types.Type                // rei parameter types (nil when Opaque); when Variadic, the last is the element type U
+	Result   types.Type                  // rei result type (nil when Opaque)
+	Vars     []*types.Var                // type variables (Go type parameters), if generic
+	Bounds   map[*types.Var][]*types.Con // per-variable constraints, from Go's
+	Variadic bool                        // Go variadic: last Params entry is the element type U, accepting 0+ trailing args
+	Opaque   string                      // non-empty ⇒ unrepresentable; the call-site reason
 }
 
 // ValueSig is an imported constant or package variable surfaced as a rei value
@@ -67,9 +86,63 @@ type Package struct {
 	tparams map[*gotypes.TypeParam]*types.Var
 }
 
-// Load loads a Go package by import path and surfaces its exported API.
-func Load(path string) (*Package, error) {
-	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedTypes}
+// Loader caches loaded Go packages keyed by (import path, resolution dir), so a
+// package imported by several modules — or several times within one module set —
+// runs the expensive packages.Load only once (REVIEW.md M4). The cache is keyed by
+// both path and dir because the same import path can resolve to a different package
+// from a different directory; a cached *Package is read-only after construction, so
+// sharing it across checkers/modules is safe. A Loader is safe for concurrent use.
+//
+// Prefer threading an explicit *Loader (for test isolation and a bounded lifetime)
+// over a global; the package-level Load remains for one-off callers with no Loader.
+type Loader struct {
+	mu    sync.Mutex
+	cache map[loaderKey]loaderEntry
+}
+
+type loaderKey struct{ path, dir string }
+
+type loaderEntry struct {
+	pkg *Package
+	err error
+}
+
+// NewLoader returns an empty FFI loader.
+func NewLoader() *Loader { return &Loader{cache: map[loaderKey]loaderEntry{}} }
+
+// Load loads a Go package by import path, returning a cached result for a repeated
+// (path, dir). dir is the directory the Go toolchain resolves the import from (a
+// project-local package is found relative to it); it is an explicit input, never
+// the ambient process cwd. The returned *Package is read-only and may be shared.
+func (l *Loader) Load(path, dir string) (*Package, error) {
+	key := loaderKey{path: path, dir: dir}
+	l.mu.Lock()
+	if e, ok := l.cache[key]; ok {
+		l.mu.Unlock()
+		return e.pkg, e.err
+	}
+	l.mu.Unlock()
+	// Load outside the lock: packages.Load is the expensive op and need not be
+	// serialized across distinct keys. A concurrent duplicate load of the same key
+	// is harmless (the result is identical and read-only); the cache simply keeps
+	// whichever lands last.
+	pkg, err := load(path, dir)
+	l.mu.Lock()
+	l.cache[key] = loaderEntry{pkg: pkg, err: err}
+	l.mu.Unlock()
+	return pkg, err
+}
+
+// Load loads a Go package by import path and surfaces its exported API without any
+// caching (one-off callers with no Loader). dir is the directory the Go toolchain
+// resolves the import from (a project-local package is found relative to it); it is
+// an explicit input, never the ambient process cwd — pass the project/file's
+// absolute directory. An empty dir defers to go/packages' default (the process
+// cwd), used only by callers with no project context.
+func Load(path, dir string) (*Package, error) { return load(path, dir) }
+
+func load(path, dir string) (*Package, error) {
+	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedTypes, Dir: dir}
 	pkgs, err := packages.Load(cfg, path)
 	if err != nil {
 		return nil, err
@@ -93,12 +166,12 @@ func Load(path string) (*Package, error) {
 		switch obj := obj.(type) {
 		case *gotypes.Func:
 			sig, ok := obj.Type().(*gotypes.Signature)
-			if !ok || sig.Recv() != nil || sig.Variadic() {
-				continue // variadics handled later
+			if !ok || sig.Recv() != nil {
+				continue
 			}
-			if rs := out.mapSignature(name, sig); rs != nil {
-				out.Funcs[lowerFirst(name)] = rs
-			}
+			// Always surface the function: a partially-unmappable one becomes
+			// opaque-with-reason (DYNAMICS.md §6), never dropped.
+			out.Funcs[lowerFirst(name)] = out.mapSignature(name, sig)
 		case *gotypes.Const, *gotypes.Var:
 			// A surfaced constant or package var, referenced as `pkg.name`.
 			if t := out.mapType(obj.Type()); t != nil {
@@ -109,45 +182,82 @@ func Load(path string) (*Package, error) {
 	return out, nil
 }
 
-// mapSignature converts a Go function signature to a rei one, or nil if any part
-// has no rei representation. A generic function's type parameters become rei type
-// variables and their Go constraints become rei bounds; an unrepresentable
-// constraint (a `~T`/union type set, or a method interface not yet surfaced) makes
-// the whole function opaque.
+// mapSignature converts a Go function signature to a rei one. It always returns a
+// non-nil FnSig: a part with no rei representation makes the function opaque (the
+// returned FnSig has Opaque set to the precise reason and nil Params/Result), so
+// the import still succeeds (DYNAMICS.md §6) and a CALL surfaces that exact reason
+// rather than a misleading "no exported function". A generic function's type
+// parameters become rei type variables and their Go constraints become rei
+// bounds; an unrepresentable constraint (a `~T`/union type set, or a method
+// interface not yet surfaced) makes the function opaque.
+//
+// A variadic Go `func(T, ...U)` surfaces its trailing `...U` as the element type
+// U with Variadic set; the call site (sema) accepts 0+ trailing args each checked
+// against U, and codegen emits them directly into the native Go variadic call.
 func (p *Package) mapSignature(goName string, sig *gotypes.Signature) *FnSig {
+	opaque := func(reason string) *FnSig { return &FnSig{GoName: goName, Opaque: reason} }
 	var vars []*types.Var
 	bounds := map[*types.Var][]*types.Con{}
 	if tpl := sig.TypeParams(); tpl != nil {
 		p.tparams = map[*gotypes.TypeParam]*types.Var{}
 		defer func() { p.tparams = nil }()
-		for i := 0; i < tpl.Len(); i++ {
-			v := &types.Var{Name: lowerFirst(tpl.At(i).Obj().Name())}
+		for tparam := range tpl.TypeParams() {
+			v := &types.Var{Name: lowerFirst(tparam.Obj().Name())}
 			vars = append(vars, v)
-			p.tparams[tpl.At(i)] = v
+			p.tparams[tparam] = v
 		}
 		for i := 0; i < tpl.Len(); i++ {
 			b, ok := mapConstraint(tpl.At(i).Constraint())
 			if !ok {
-				return nil
+				return opaque(fmt.Sprintf("type parameter %s has an unsupported constraint", tpl.At(i).Obj().Name()))
 			}
 			if len(b) > 0 {
 				bounds[vars[i]] = b
 			}
 		}
 	}
-	params := make([]types.Type, 0, sig.Params().Len())
-	for i := 0; i < sig.Params().Len(); i++ {
-		t := p.mapType(sig.Params().At(i).Type())
+	n := sig.Params().Len()
+	params := make([]types.Type, 0, n)
+	for i := range n {
+		pt := sig.Params().At(i).Type()
+		// The last parameter of a variadic Go function has slice type `[]U`; surface
+		// its element `U` directly (Variadic set). The call site accepts 0+ trailing
+		// args each checked against U; codegen emits them into the native Go call.
+		if sig.Variadic() && i == n-1 {
+			elem := pt.(*gotypes.Slice).Elem()
+			t := p.mapType(elem)
+			if t == nil {
+				return opaque(fmt.Sprintf("variadic parameter %d has unsupported element type %s", i+1, elem))
+			}
+			params = append(params, t)
+			continue
+		}
+		t := p.mapType(pt)
 		if t == nil {
-			return nil
+			return opaque(fmt.Sprintf("parameter %d has unsupported type %s", i+1, pt))
 		}
 		params = append(params, t)
 	}
 	result := p.mapResults(sig.Results())
 	if result == nil {
-		return nil
+		return opaque(unsupportedResult(p, sig.Results()))
 	}
-	return &FnSig{GoName: goName, Params: params, Result: result, Vars: vars, Bounds: bounds}
+	return &FnSig{GoName: goName, Params: params, Result: result, Vars: vars, Bounds: bounds, Variadic: sig.Variadic()}
+}
+
+// unsupportedResult names the first unrepresentable result for a precise call-site
+// diagnostic (mapResults already established that one exists).
+func unsupportedResult(p *Package, res *gotypes.Tuple) string {
+	for i := 0; i < res.Len(); i++ {
+		rt := res.At(i).Type()
+		if p.mapType(rt) == nil {
+			if res.Len() == 1 {
+				return fmt.Sprintf("result has unsupported type %s", rt)
+			}
+			return fmt.Sprintf("result %d has unsupported type %s", i+1, rt)
+		}
+	}
+	return "result has an unsupported type"
 }
 
 // mapConstraint translates a Go type-parameter constraint to rei bounds, returning
@@ -189,8 +299,8 @@ func mapConstraint(c gotypes.Type) ([]*types.Con, bool) {
 //	(A, B, …)         -> (A, B, …)
 func (p *Package) mapResults(res *gotypes.Tuple) types.Type {
 	vals := make([]types.Type, 0, res.Len())
-	for i := 0; i < res.Len(); i++ {
-		t := p.mapType(res.At(i).Type())
+	for v := range res.Variables() {
+		t := p.mapType(v.Type())
 		if t == nil {
 			return nil
 		}
@@ -293,18 +403,19 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 	p.Types[qual] = ft // register first: terminates recursion on self-referential methods
 	// The pointer method set includes both value- and pointer-receiver methods.
 	ms := gotypes.NewMethodSet(gotypes.NewPointer(n))
-	for i := 0; i < ms.Len(); i++ {
-		m, ok := ms.At(i).Obj().(*gotypes.Func)
+	for method := range ms.Methods() {
+		m, ok := method.Obj().(*gotypes.Func)
 		if !ok || !m.Exported() {
 			continue
 		}
 		msig, ok := m.Type().(*gotypes.Signature)
-		if !ok || msig.Variadic() || msig.TypeParams() != nil {
-			continue
+		if !ok || msig.TypeParams() != nil {
+			continue // a generic method has no monomorphic rei form yet
 		}
-		if rs := p.mapSignature(m.Name(), msig); rs != nil {
-			ft.Methods[lowerFirst(m.Name())] = rs
-		}
+		// Always surface the method: a variadic one accepts 0+ trailing args at the
+		// call site, a partially-unmappable one is opaque-with-reason (DYNAMICS.md §6)
+		// — never dropped.
+		ft.Methods[lowerFirst(m.Name())] = p.mapSignature(m.Name(), msig)
 	}
 	return con
 }
@@ -322,8 +433,8 @@ func (p *Package) mapFuncType(sig *gotypes.Signature) types.Type {
 		return nil
 	}
 	params := make([]types.Type, 0, sig.Params().Len())
-	for i := 0; i < sig.Params().Len(); i++ {
-		t := p.mapType(sig.Params().At(i).Type())
+	for v := range sig.Params().Variables() {
+		t := p.mapType(v.Type())
 		if t == nil {
 			return nil
 		}

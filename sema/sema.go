@@ -9,6 +9,8 @@
 package sema
 
 import (
+	"slices"
+
 	"rei.dev/ffi"
 	"rei.dev/shared/diag"
 	"rei.dev/shared/token"
@@ -96,8 +98,22 @@ type ConRef struct {
 	Variant string
 }
 
+// LoadConfig is the explicit configuration the checker needs to resolve imports
+// without reading any ambient process state. Dir is the absolute directory the Go
+// FFI loader resolves import paths from (a project-local Go package is found
+// relative to it); leave it empty only for a standalone check with no project
+// context. The compiler never consults the process cwd.
+type LoadConfig struct {
+	Dir string // absolute directory FFI (go/packages) resolves Go imports from
+	// Loader caches loaded Go packages across modules/checkers so packages.Load
+	// runs once per (path, dir) instead of per import per module (REVIEW.md M4).
+	// Optional: nil means each import is loaded uncached (one-off Check).
+	Loader *ffi.Loader
+}
+
 // Check builds Σ and checks a standalone module, returning decorations and
-// diagnostics. It is CheckModule with no rei-module dependencies.
+// diagnostics. It is CheckModule with no rei-module dependencies and no project
+// directory (FFI imports resolve from the default go/packages context).
 func Check(m *ast.Module) (*Info, *diag.Bag) {
 	info, _, bag := CheckModule(m, nil)
 	return info, bag
@@ -107,14 +123,25 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 // import path (as written, unquoted) to that module's already-computed interface,
 // so cross-module `mod.fn(…)` calls resolve; pass nil for a standalone module. It
 // returns the decorations codegen consumes, the module's own exported interface,
-// and diagnostics.
+// and diagnostics. FFI imports resolve from the default go/packages context; use
+// CheckModuleConfig to supply the project directory explicitly.
 func CheckModule(m *ast.Module, reiDeps map[string]*ModuleIface) (*Info, *ModuleIface, *diag.Bag) {
+	return CheckModuleConfig(m, reiDeps, LoadConfig{})
+}
+
+// CheckModuleConfig is CheckModule with an explicit LoadConfig, so the driver can
+// thread the project directory down to the FFI loader (a project-local Go package
+// resolves relative to cfg.Dir, never the process cwd).
+func CheckModuleConfig(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadConfig) (*Info, *ModuleIface, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := newChecker(bag, reiDeps)
-	c.registerPrelude() // built-in Option/Result before user declarations
-	c.loadImports(m)    // surface Go packages and rei modules (DYNAMICS.md §6)
-	c.collect(m)        // pass 1
-	c.check(m)          // pass 2
+	c.dir = cfg.Dir
+	c.loader = cfg.Loader
+	c.registerPrelude()     // built-in Option/Result before user declarations
+	c.loadImports(m)        // surface Go packages and rei modules (DYNAMICS.md §6)
+	c.collect(m)            // pass 1
+	c.validateConstraints() // every interface is now registered; reject unknown where bounds
+	c.check(m)              // pass 2
 	return c.info, c.exportedIface(m), bag
 }
 
@@ -161,6 +188,8 @@ type binding struct {
 
 type checker struct {
 	bag            *diag.Bag
+	dir            string                            // explicit FFI resolution directory (never the process cwd)
+	loader         *ffi.Loader                       // FFI package cache (REVIEW.md M4); nil ⇒ uncached
 	sigma          map[string]*types.Scheme          // top-level function schemes
 	records        map[string]*recordDef             // record type definitions, by name
 	adts           map[string]*adtDef                // ADT (sum type) definitions, by name
@@ -183,6 +212,30 @@ type checker struct {
 	tvars          map[string]*types.Var       // type variables in scope while resolving a decl
 	xi             map[*types.Var][]*types.Con // Ξ: declared constraints of the rigid vars in scope
 	obligs         []obligation                // pending instantiation bound checks (§7, S-Var)
+	exhaustObligs  []exhaustObligation         // pending exhaustiveness checks, drained after a body unifies (M3)
+	pendingConstr  []pendingConstraint         // `where`/embed constraint names to validate after collect
+}
+
+// exhaustObligation defers a match's exhaustiveness check until after the
+// enclosing body's unification has completed (symmetric with obligation /
+// dischargeObligations). Exhaustiveness is a property of the scrutinee's *solved*
+// type — its constructor set — but the scrutinee's type may be an unsolved meta at
+// the point the match is typed, pinned only by a later use (e.g. a subsequent arm,
+// or an assignment further down the body). Checking eagerly against the meta would
+// treat a finite ADT as an open/infinite type and miss real non-exhaustiveness;
+// deferring lets the head resolve first (M3).
+type exhaustObligation struct {
+	e  *ast.MatchExpr
+	st types.Type
+}
+
+// pendingConstraint records a resolved `where`/embed constraint reference whose
+// name must denote a built-in capability or a known interface. It is validated
+// after collect, once every interface (including imported ones) is registered —
+// mirroring the deferred alias resolution.
+type pendingConstraint struct {
+	name string // the resolved (possibly Go-qualified) constraint name
+	pos  token.Pos
 }
 
 // obligation records that a (possibly still-unsolved) type must satisfy a
@@ -241,15 +294,15 @@ func (r *recordDef) field(name string) (fieldDef, bool) {
 	return fieldDef{}, false
 }
 
-// builtins is a temporary minimal prelude so M3 programs can produce output.
-// It is replaced by the real hybrid prelude in M9.
+// builtins is the minimal program-output prelude: print_int/print_string write a
+// value to stdout (codegen lowers them to fmt.Println). They are distinct from
+// the rei-flavored debug.* intrinsics (reiShow, to stderr); an identifier
+// resolving here is classified IdentBuiltin (consumed by the LSP to color it as a
+// standard-library symbol).
 var builtins = map[string]*types.Scheme{
 	"print_int":    types.Monotype(&types.Fn{Params: []types.Type{types.Int}, Result: types.Unit}),
 	"print_string": types.Monotype(&types.Fn{Params: []types.Type{types.String}, Result: types.Unit}),
 }
-
-// IsBuiltin reports whether name is a temporary built-in function (used by codegen).
-func IsBuiltin(name string) bool { _, ok := builtins[name]; return ok }
 
 func (c *checker) fresh() *types.Meta { c.metaID++; return types.Fresh(c.metaID) }
 
@@ -351,7 +404,7 @@ func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[s
 	for _, b := range fn.Where {
 		v := byName[b.Var]
 		for _, ct := range b.Constraints {
-			bounds[v] = append(bounds[v], c.resolveConstraint(ct))
+			bounds[v] = append(bounds[v], c.resolveWhereConstraint(ct))
 		}
 	}
 	return vars, byName, bounds
@@ -404,7 +457,7 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 	whereCaps := map[string][]*types.Con{}
 	for _, b := range td.Where {
 		for _, ct := range b.Constraints {
-			whereCaps[b.Var] = append(whereCaps[b.Var], c.resolveConstraint(ct))
+			whereCaps[b.Var] = append(whereCaps[b.Var], c.resolveWhereConstraint(ct))
 		}
 	}
 	paramBounds := make([][]*types.Con, len(td.Params))
@@ -498,151 +551,6 @@ func (c *checker) collectUsing(u *ast.UsingDecl) {
 	c.aliases[u.Name] = &aliasInfo{params: params, byName: byName, rhs: u.Type}
 }
 
-// resolveAlias resolves a transparent alias's RHS, guarding against cycles
-// (`using A = B`, `using B = A`).
-// resolveAlias resolves a transparent alias's body once (cached on the
-// aliasInfo), with its type parameters in scope so the body can reference them,
-// and guarding against cycles (`using A<a> = B<a>`, `using B<a> = A<a>`). A body
-// that mentions a type variable that is not one of the alias's parameters is an
-// error (a free variable has no meaning in a transparent alias).
-func (c *checker) resolveAlias(name string, a *aliasInfo, pos token.Pos) types.Type {
-	if a.target != nil {
-		return a.target
-	}
-	if c.aliasResolving[name] {
-		c.bag.Errorf(pos, "type alias %q is recursive", name)
-		return c.fresh()
-	}
-	c.aliasResolving[name] = true
-	defer delete(c.aliasResolving, name)
-
-	savedTvars, savedXi := c.tvars, c.xi
-	c.tvars, c.xi = a.byName, nil
-	target := c.resolveType(a.rhs)
-	c.tvars, c.xi = savedTvars, savedXi
-
-	allowed := map[*types.Var]bool{}
-	for _, v := range a.params {
-		allowed[v] = true
-	}
-	types.Map(target, func(n types.Type) types.Type {
-		if v, ok := n.(*types.Var); ok && !allowed[v] {
-			c.bag.Errorf(pos, "type alias %q references undefined type variable %q", name, v.Name)
-		}
-		return n
-	})
-	a.target = target
-	return target
-}
-
-// instantiateAlias expands an alias application `Name<ā>`: it substitutes the
-// alias's parameters with the resolved arguments in its target. Arity is checked.
-func (c *checker) instantiateAlias(name string, params []*types.Var, target types.Type, args []ast.Type, pos token.Pos) types.Type {
-	if len(args) != len(params) {
-		c.bag.Errorf(pos, "type alias %s expects %d type argument(s), found %d", name, len(params), len(args))
-		return target
-	}
-	if len(params) == 0 {
-		return target
-	}
-	sub := make(map[*types.Var]types.Type, len(params))
-	for i, p := range params {
-		sub[p] = c.resolveType(args[i])
-	}
-	return types.Substitute(target, sub)
-}
-
-func posOf(n ast.Node) token.Pos {
-	p, _ := n.Span()
-	return p
-}
-
-// resolveType converts a surface type to a semantic type. M3 covers base types,
-// references, function types, and tuples; other named types pass through as a
-// Con and unknown type variables become rigid Vars (fully handled in M6).
-func (c *checker) resolveType(t ast.Type) types.Type {
-	switch t := t.(type) {
-	case *ast.NamedType:
-		// A module-qualified type `mod.T` from an imported rei module resolves to
-		// its Go-qualified name (e.g. "geom.Shape"), which the foreign type was
-		// registered under in loadImports.
-		if t.Module != "" {
-			if iface := c.reiModules[t.Module]; iface != nil {
-				name := iface.GoPkgName + "." + t.Name
-				// A `pub using` alias is transparent: resolve `mod.Alias<ā>` to the
-				// dependency's (already-qualified) target with its parameters
-				// substituted.
-				if ad, ok := c.reiAliases[name]; ok {
-					return c.instantiateAlias(name, ad.params, ad.target, t.Args, posOf(t))
-				}
-				args := make([]types.Type, len(t.Args))
-				for i, a := range t.Args {
-					args[i] = c.resolveType(a)
-				}
-				c.checkConWF(name, args, posOf(t)) // WF-Con: enforce the imported type's own bounds
-				return &types.Con{Name: name, Args: args}
-			}
-			// A Go-package-qualified named type (`time.Duration`): resolve to the
-			// foreign type's Go-qualified name — the key it was registered under in
-			// loadImports — so method calls and codegen resolve it. Without this the
-			// package selector is dropped and the type reads as a bare local Con.
-			if pkg := c.imports[t.Module]; pkg != nil {
-				args := make([]types.Type, len(t.Args))
-				for i, a := range t.Args {
-					args[i] = c.resolveType(a)
-				}
-				return &types.Con{Name: pkg.Name + "." + t.Name, Args: args}
-			}
-			// The qualifier names a module that is not imported here. The type may be
-			// reachable transitively (its value is usable), but naming it requires its
-			// own import — mirroring Go's "undefined: <pkg>".
-			c.bag.Errorf(posOf(t), "module %q is not imported; add `import` to name %s.%s", t.Module, t.Module, t.Name)
-			return c.fresh()
-		}
-		if t.Module == "" {
-			if len(t.Args) == 0 {
-				if base, ok := types.LookupBase(t.Name); ok {
-					return base
-				}
-			}
-			// A transparent alias resolves to its target (with type arguments
-			// substituted), so unification sees the underlying type rather than a
-			// fresh nominal Con.
-			if a, ok := c.aliases[t.Name]; ok {
-				target := c.resolveAlias(t.Name, a, posOf(t))
-				return c.instantiateAlias(t.Name, a.params, target, t.Args, posOf(t))
-			}
-		}
-		args := make([]types.Type, len(t.Args))
-		for i, a := range t.Args {
-			args[i] = c.resolveType(a)
-		}
-		c.checkConWF(t.Name, args, posOf(t)) // WF-Con: discharge declared bounds
-		return &types.Con{Name: t.Name, Args: args}
-	case *ast.VarType:
-		if v, ok := c.tvars[t.Name]; ok {
-			return v
-		}
-		return &types.Var{Name: t.Name}
-	case *ast.RefType:
-		return &types.Ref{Mut: t.Mut, Elem: c.resolveType(t.Elem)}
-	case *ast.FnType:
-		params := make([]types.Type, len(t.Params))
-		for i, p := range t.Params {
-			params[i] = c.resolveType(p)
-		}
-		return &types.Fn{Params: params, Result: c.resolveType(t.Result)}
-	case *ast.TupleType:
-		elems := make([]types.Type, len(t.Elems))
-		for i, e := range t.Elems {
-			elems[i] = c.resolveType(e)
-		}
-		return &types.Tuple{Elems: elems}
-	default:
-		return c.fresh()
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Pass 2 — check declarations
 // ---------------------------------------------------------------------------
@@ -673,6 +581,7 @@ func (c *checker) checkFn(fn *ast.FnDecl) {
 		c.tvars[v.Name] = v
 	}
 	obligStart := len(c.obligs)
+	exhaustStart := len(c.exhaustObligs)
 
 	c.pushScope()
 	c.bindParamScope(func() {
@@ -686,6 +595,7 @@ func (c *checker) checkFn(fn *ast.FnDecl) {
 	c.popScope()
 
 	c.dischargeObligations(obligStart)
+	c.dischargeExhaustive(exhaustStart)
 	c.xi = nil
 	c.tvars = nil
 }
@@ -730,8 +640,8 @@ func (c *checker) bindParamScope(bindParams func()) {
 }
 
 func (c *checker) lookup(name string) (binding, bool) {
-	for i := len(c.scopes) - 1; i >= 0; i-- {
-		if b, ok := c.scopes[i][name]; ok {
+	for _, v := range slices.Backward(c.scopes) {
+		if b, ok := v[name]; ok {
 			return b, true
 		}
 	}
@@ -779,57 +689,6 @@ func (c *checker) bindPattern(p ast.Pattern, t types.Type, mut bool) {
 		// (mutability does not propagate through a destructuring bind in v1).
 		c.checkPattern(p, t)
 	}
-}
-
-func (c *checker) checkAssign(s *ast.AssignStmt) {
-	lt := c.synthExpr(s.LValue)
-	mutable, isPlace := c.placeMut(s.LValue)
-	start, _ := s.Span()
-	if !isPlace {
-		c.bag.Errorf(start, "the left-hand side of an assignment must be an assignable place")
-	} else if !mutable {
-		c.bag.Errorf(start, "cannot assign to an immutable location (declare the binding `let mut`, or assign through a `&mut`)")
-	}
-	c.checkExpr(s.Value, lt) // `lv op= e` is checked as `lv = lv op e` (DYNAMICS.md §1)
-}
-
-// placeMut reports whether lv denotes an l-value place and, if so, whether that
-// place is mutable (STATICS.md §10). Mutability flows through field/index
-// projections and is granted by deref of a &mut.
-func (c *checker) placeMut(lv ast.Expr) (mutable, isPlace bool) {
-	switch lv := lv.(type) {
-	case *ast.Ident:
-		if b, ok := c.lookup(lv.Name); ok {
-			return b.mut, true // Pl-Var
-		}
-		return false, false
-	case *ast.Paren:
-		return c.placeMut(lv.X)
-	case *ast.FieldAccess:
-		return c.projMut(lv.Recv) // Pl-Fld (with auto-deref through a reference)
-	case *ast.TupleField:
-		return c.projMut(lv.Recv)
-	case *ast.Index:
-		return c.projMut(lv.Recv)
-	case *ast.Unary:
-		if lv.Op == token.STAR { // *lv: mutable iff ty(lv) = &mut τ (Pl-Deref)
-			if ref, ok := types.Force(c.info.Types[lv.X]).(*types.Ref); ok {
-				return ref.Mut, true
-			}
-			return false, true
-		}
-	}
-	return false, false
-}
-
-// projMut gives the mutability of a projection's receiver, accounting for the
-// implicit deref of a reference: a field/index reached through a &mut is mutable,
-// through a shared & is not, and otherwise it inherits the receiver's mutability.
-func (c *checker) projMut(recv ast.Expr) (mutable, isPlace bool) {
-	if ref, ok := types.Force(c.info.Types[recv]).(*types.Ref); ok {
-		return ref.Mut, true
-	}
-	return c.placeMut(recv)
 }
 
 // ---------------------------------------------------------------------------
@@ -885,13 +744,31 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 }
 
 // coercesToInterface reports whether a value of type `got` may be used where an
-// interface type `expected` is wanted: `got` is a concrete type that implements
-// the interface at the same instantiation (interface subsumption). The lowering
-// needs nothing extra — a Go value implicitly converts to any interface it
-// satisfies — so this is purely an admissibility check.
+// interface type `expected` is wanted, with no extra lowering. Two admissible
+// cases (each a no-op at the Go level):
+//
+//   - `expected` is Dynamic (Go `any`/`interface{}`): EVERY rei type coerces to
+//     it, since in Go every value is assignable to `any` (Go auto-boxes). Dynamic
+//     is the universal top of the FFI boundary (DYNAMICS §6). The reverse
+//     (Dynamic → T) is NOT implicit — it still requires the checked `as<T>` hatch.
+//   - `expected` is a rei interface that the concrete `got` implements (interface
+//     subsumption) — a Go value implicitly converts to any interface it satisfies.
 func (c *checker) coercesToInterface(got, expected types.Type) bool {
 	exp, ok := types.Force(expected).(*types.Con)
-	if !ok || c.ifaces[exp.Name] == nil {
+	if !ok {
+		return false
+	}
+	if exp.Name == "Dynamic" {
+		// Dynamic is a top type: any resolved type coerces into it. An unsolved
+		// metavariable (or a rigid type variable) is left to Unify so it can still be
+		// constrained rather than silently absorbed.
+		switch types.Force(got).(type) {
+		case *types.Meta, *types.Var:
+			return false
+		}
+		return true
+	}
+	if c.ifaces[exp.Name] == nil {
 		return false
 	}
 	g, ok := types.Force(got).(*types.Con)
@@ -1205,77 +1082,6 @@ func (c *checker) synthPipe(p *ast.Pipe) types.Type {
 	return c.record(p, c.synthExpr(eff))
 }
 
-func (c *checker) synthBinary(e *ast.Binary) types.Type {
-	switch e.Op {
-	case token.PLUS, token.MINUS, token.STAR, token.SLASH, token.PERCENT:
-		lt := c.synthExpr(e.Left)
-		c.checkExpr(e.Right, lt)
-		c.requireNumeric(e, lt)
-		return lt
-	case token.AMP, token.PIPE, token.CARET, token.SHL, token.SHR:
-		c.checkExpr(e.Left, types.Int)
-		c.checkExpr(e.Right, types.Int)
-		return types.Int
-	case token.EQ, token.NEQ, token.LT, token.GT, token.LE, token.GE:
-		lt := c.synthExpr(e.Left)
-		c.checkExpr(e.Right, lt)
-		return types.Bool
-	case token.ANDAND, token.OROR:
-		c.checkExpr(e.Left, types.Bool)
-		c.checkExpr(e.Right, types.Bool)
-		return types.Bool
-	default:
-		start, _ := e.Span()
-		c.bag.Errorf(start, "unsupported binary operator %s", e.Op)
-		return c.fresh()
-	}
-}
-
-func (c *checker) requireNumeric(e ast.Expr, t types.Type) {
-	if con, ok := types.Force(t).(*types.Con); ok && (con.Name == "Int" || con.Name == "Float") {
-		return
-	}
-	if _, ok := types.Force(t).(*types.Meta); ok {
-		return // unconstrained; let a later use pin it
-	}
-	start, _ := e.Span()
-	c.bag.Errorf(start, "arithmetic requires Int or Float, found %s", types.Force(t))
-}
-
-func (c *checker) synthUnary(e *ast.Unary) types.Type {
-	switch e.Op {
-	case token.MINUS:
-		t := c.synthExpr(e.X)
-		c.requireNumeric(e, t)
-		return t
-	case token.BANG:
-		c.checkExpr(e.X, types.Bool)
-		return types.Bool
-	case token.STAR: // deref
-		t := types.Force(c.synthExpr(e.X))
-		if ref, ok := t.(*types.Ref); ok {
-			return ref.Elem
-		}
-		start, _ := e.Span()
-		c.bag.Errorf(start, "cannot dereference a non-reference (type %s)", t)
-		return c.fresh()
-	case token.AMP:
-		et := c.synthExpr(e.X)
-		if e.Mut { // &mut requires a mutable place (S-RefMut)
-			mutable, isPlace := c.placeMut(e.X)
-			if !isPlace || !mutable {
-				start, _ := e.Span()
-				c.bag.Errorf(start, "`&mut` requires a mutable place (a `let mut` binding or a field/deref of one)")
-			}
-		}
-		return &types.Ref{Mut: e.Mut, Elem: et}
-	default:
-		start, _ := e.Span()
-		c.bag.Errorf(start, "unsupported unary operator %s", e.Op)
-		return c.fresh()
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Blocks (STATICS.md §8, S-Block) — value is the trailing expression
 // ---------------------------------------------------------------------------
@@ -1329,34 +1135,4 @@ func (c *checker) synthBlock(b *ast.Block) types.Type {
 func isExprStmt(s ast.Stmt) bool {
 	_, ok := s.(*ast.ExprStmt)
 	return ok
-}
-
-// numericLitFits reports whether a numeric literal can directly take the expected
-// base numeric type. Go renders int/float literals as untyped constants, so a
-// literal is valid at any same-class width without an explicit conversion.
-func numericLitFits(l *ast.Literal, expected types.Type) bool {
-	switch l.Kind {
-	case token.INT:
-		return types.IsIntegral(expected)
-	case token.FLOAT:
-		return types.IsFloating(expected)
-	}
-	return false
-}
-
-func litType(l *ast.Literal) types.Type {
-	switch l.Kind {
-	case token.INT:
-		return types.Int
-	case token.FLOAT:
-		return types.Float
-	case token.STRING:
-		return types.String
-	case token.BYTE:
-		return types.Byte
-	case token.TRUE, token.FALSE:
-		return types.Bool
-	default:
-		return types.Unit // ()
-	}
 }

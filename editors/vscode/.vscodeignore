@@ -1,0 +1,22 @@
+# Exclude everything that isn't needed in the packaged .vsix. The extension is
+# bundled to dist/extension.js by esbuild (see the `compile` script), so the
+# raw source and dependencies are not shipped.
+
+# Source (bundled into dist/ at publish time)
+extension.js
+
+# Dependencies (bundled by esbuild; vscode is provided by the host)
+node_modules/**
+
+# Dev/build config and lockfiles
+.vscode/**
+.vscode-test/**
+.gitignore
+.vscodeignore
+**/tsconfig.json
+**/.eslintrc.json
+package-lock.json
+
+# Source maps and miscellanea
+**/*.map
+**/*.ts

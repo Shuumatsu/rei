@@ -1,2 +1,10 @@
 /bin/
 node_modules/
+
+# Per-module build/test artifacts. `go test ./...` in cli drops `cli/rei`
+# (the testscript binary) and `go build` in lsp can drop `lsp/lsp`; building
+# the LSP entrypoint without -o drops `reilsp` in its package dir. These land
+# in module directories, so the anchored /bin/ above does not cover them.
+/cli/rei
+/lsp/lsp
+/lsp/cmd/reilsp/reilsp

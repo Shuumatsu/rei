@@ -4,7 +4,7 @@
   "description": "Language support and LSP integration for Rei",
   "version": "0.0.1",
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages"
@@ -12,7 +12,7 @@
   "activationEvents": [
     "onLanguage:rei"
   ],
-  "main": "./extension.js",
+  "main": "./dist/extension.js",
   "contributes": {
     "languages": [
       {
@@ -33,12 +33,34 @@
         "scopeName": "source.rei",
         "path": "./syntaxes/rei.tmLanguage.json"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "rei.restartServer",
+        "title": "Rei: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Rei",
+      "properties": {
+        "rei.server.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the Rei language server (`reilsp`) binary. Absolute, or relative to the first workspace folder. When empty, the bundled/relative default (`bin/reilsp` at the repo root) is used. Build the server with: `go build -o bin/reilsp ./lsp/cmd/reilsp`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "esbuild ./extension.js --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18",
+    "watch": "npm run compile -- --sourcemap --watch"
   },
   "dependencies": {
-    "vscode-languageclient": "^9.0.1"
+    "vscode-languageclient": "^10.0.1"
   },
   "devDependencies": {
-    "@types/vscode": "^1.80.0"
+    "@types/vscode": "^1.91.0",
+    "esbuild": "^0.25.0"
   }
 }

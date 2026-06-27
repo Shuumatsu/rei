@@ -39,13 +39,26 @@ type parser struct {
 	newlineEndsExpr bool // when set, a NEWLINE always terminates the expression
 	// (used for match-arm bodies, where the next line's leading `.C` is a new arm
 	// rather than a field-access continuation under GRAMMAR.md §7c clause 2)
+	panicking bool // panic-mode recovery: an expect failed in the current
+	// construct and we have already reported one diagnostic for it; subsequent
+	// expect failures are suppressed until the next synchronization point clears
+	// the flag (GRAMMAR.md error recovery; mirrors recursive-descent panic mode).
+
+	// split is a non-mutating override for one position in toks. When a glued
+	// closing token (`>>`/`>=`/`>>=`) is split to consume a single `>` while
+	// closing type arguments (GRAMMAR.md §7a), closeAngle records the remainder
+	// here instead of overwriting the shared toks slice, so the input token
+	// stream stays immutable (it may be cached/re-parsed by the LSP layer).
+	// splitPos == -1 means no override is pending.
+	split    token.Token
+	splitPos int
 }
 
 // Parse lexes and parses src into a Module, returning the bag of diagnostics
 // (lexical and syntactic). A non-nil Module is always returned, possibly partial.
 func Parse(src string) (*ast.Module, *diag.Bag) {
 	toks, bag := lexer.Tokenize(src)
-	p := &parser{toks: toks, bag: bag}
+	p := &parser{toks: toks, bag: bag, splitPos: -1}
 	return p.parseModule(), bag
 }
 
@@ -53,7 +66,7 @@ func Parse(src string) (*ast.Module, *diag.Bag) {
 // for tools like `rei fmt` that restore comments.
 func ParseWithComments(src string) (*ast.Module, []token.Comment, *diag.Bag) {
 	toks, comments, bag := lexer.TokenizeWithComments(src)
-	p := &parser{toks: toks, bag: bag}
+	p := &parser{toks: toks, bag: bag, splitPos: -1}
 	return p.parseModule(), comments, bag
 }
 
@@ -78,12 +91,21 @@ func (p *parser) popSuppress() {
 	p.suppress = p.suppress[:len(p.suppress)-1]
 }
 
+// tokAt returns the token at index i, honoring a pending closeAngle split
+// (an in-place remainder of a glued `>>`/`>=`/`>>=`) without mutating p.toks.
+func (p *parser) tokAt(i int) token.Token {
+	if i == p.splitPos {
+		return p.split
+	}
+	return p.toks[i]
+}
+
 // at returns the current significant token, skipping NEWLINEs while suppressed.
 func (p *parser) at() token.Token {
-	for p.suppressed() && p.toks[p.pos].Kind == token.NEWLINE {
+	for p.suppressed() && p.tokAt(p.pos).Kind == token.NEWLINE {
 		p.pos++
 	}
-	return p.toks[p.pos]
+	return p.tokAt(p.pos)
 }
 
 // is reports whether the current token has kind k.
@@ -93,6 +115,11 @@ func (p *parser) is(k token.Kind) bool { return p.at().Kind == k }
 func (p *parser) advance() token.Token {
 	t := p.at()
 	if t.Kind != token.EOF {
+		// Consuming the position that holds a pending split clears the override;
+		// the next token is a real entry of toks again.
+		if p.pos == p.splitPos {
+			p.splitPos = -1
+		}
 		p.pos++
 	}
 	return t
@@ -107,38 +134,82 @@ func (p *parser) accept(k token.Kind) (token.Token, bool) {
 }
 
 // expect consumes a token of kind k, reporting an error (without advancing) on
-// mismatch.
+// mismatch. It implements panic-mode recovery: only the FIRST mismatch inside a
+// construct reports a diagnostic and raises the panicking flag; further
+// mismatches stay silent until a synchronization point clears the flag (see
+// sync/recover). This collapses the old cascade of 6–7 diagnostics for one stray
+// token down to a single, well-anchored report.
+//
+// When the offending token is token.ILLEGAL the lexer has already reported it, so
+// the parser suppresses its own duplicate diagnostic but still enters panic mode
+// so the surrounding construct stops building (REVIEW.md Medium).
 func (p *parser) expect(k token.Kind) token.Token {
 	if p.is(k) {
 		return p.advance()
 	}
 	t := p.at()
-	p.errorf(t.Pos, "expected %s, found %s", k, desc(t))
+	if !p.panicking {
+		if t.Kind != token.ILLEGAL {
+			p.errorf(t.Pos, "expected %s, found %s", k, desc(t))
+		}
+		p.panicking = true
+	}
 	return t
 }
 
 // memberList iterates the members of a declaration list terminated by close (or
 // EOF), invoking member for each entry. It is the single enforcement point of
-// the parser's forward-progress invariant for such lists: because expect does
-// not advance on a mismatch, a malformed member can leave the cursor unmoved, so
-// an iteration that consumes nothing skips one token — guaranteeing the loop
-// always terminates. member is responsible for consuming its statement
-// terminator (endStmt). The sub-parser reports the diagnostic for the bad token,
-// so the skip itself is silent.
+// the parser's forward-progress invariant for such lists.
+//
+// Recovery: when a member's parse trips panic mode (an expect failed), it stops
+// half-built and returns with the cursor still on the offending token. memberList
+// then syncs to the nearest member terminator — a NEWLINE/';'/',' or the closing
+// bracket — and clears the panicking flag, so the next member starts clean and a
+// single stray token yields a single diagnostic instead of a cascade. If sync
+// could not advance (the offender is itself the terminator/close), one token is
+// skipped to guarantee the loop always terminates. member is responsible for
+// consuming its own statement terminator (endStmt) on the success path.
 func (p *parser) memberList(close token.Kind, member func()) {
 	for !p.is(close) && !p.is(token.EOF) {
 		before := p.pos
 		member()
+		if p.panicking {
+			p.sync(close)
+			// sync stops on the terminator without consuming it; drop the run of
+			// separators so the next member starts on a real member token rather
+			// than re-failing expect on the NEWLINE/';'/',' itself.
+			for p.is(token.NEWLINE) || p.is(token.SEMI) || p.is(token.COMMA) {
+				p.advance()
+			}
+		}
 		if p.pos == before {
 			p.advance()
 		}
 	}
 }
 
+// sync is panic-mode synchronization: it advances to the nearest terminator that
+// can start a fresh member or statement — a NEWLINE, ';', ',', the given closing
+// bracket, or EOF — then clears the panicking flag. The terminator itself is not
+// consumed (the caller's separator handling does that). It is the single place
+// that lowers panicking, so suppressed diagnostics resume only at a real
+// recovery boundary.
+func (p *parser) sync(close token.Kind) {
+	for !p.is(token.EOF) && !p.is(close) {
+		switch p.at().Kind {
+		case token.NEWLINE, token.SEMI, token.COMMA:
+			p.panicking = false
+			return
+		}
+		p.advance()
+	}
+	p.panicking = false
+}
+
 // skipNewlines drops newlines unconditionally — used in operand position after a
 // token that cannot end an expression (GRAMMAR.md §7c clause 1).
 func (p *parser) skipNewlines() {
-	for p.toks[p.pos].Kind == token.NEWLINE {
+	for p.tokAt(p.pos).Kind == token.NEWLINE {
 		p.pos++
 	}
 }
@@ -147,14 +218,32 @@ func (p *parser) skipNewlines() {
 // used to test §7c clause 2 continuation.
 func (p *parser) nextAfterNewlines() token.Token {
 	i := p.pos
-	for i < len(p.toks) && p.toks[i].Kind == token.NEWLINE {
+	for i < len(p.toks) && p.tokAt(i).Kind == token.NEWLINE {
 		i++
 	}
-	return p.toks[i]
+	return p.tokAt(i)
 }
 
 func (p *parser) errorf(pos token.Pos, format string, args ...any) {
 	p.bag.Add(diag.Diagnostic{Pos: pos, Severity: diag.Error, Msg: fmt.Sprintf(format, args...)})
+}
+
+// expected reports a recovery-style "expected <what>, found <token>" diagnostic
+// for the current token and enters panic mode, exactly as expect does for a
+// missing terminal. Sites that synthesize an error node where expect cannot be
+// used (parseType, parseAtom, parsePattern, the postfix-`.` arm) route through
+// here so they participate in the same single-report panic-mode discipline
+// rather than each adding to a cascade. An already-reported token.ILLEGAL is
+// suppressed (the lexer named it) but still raises the flag.
+func (p *parser) expected(what string) {
+	if p.panicking {
+		return
+	}
+	t := p.at()
+	if t.Kind != token.ILLEGAL {
+		p.errorf(t.Pos, "expected %s, found %s", what, desc(t))
+	}
+	p.panicking = true
 }
 
 func desc(t token.Token) string {
@@ -398,15 +487,15 @@ func (p *parser) looksLikeSum() bool {
 	// A leading `Variant(...)` / `Variant { … }` (a variant with a payload) is
 	// unambiguously a sum even with a single variant; a bare `Name`/`Name<...>`
 	// is an alias.
-	if p.toks[p.pos].Kind == token.UIDENT && p.pos+1 < len(p.toks) {
-		if k := p.toks[p.pos+1].Kind; k == token.LPAREN || k == token.LBRACE {
+	if p.tokAt(p.pos).Kind == token.UIDENT && p.pos+1 < len(p.toks) {
+		if k := p.tokAt(p.pos + 1).Kind; k == token.LPAREN || k == token.LBRACE {
 			return true
 		}
 	}
 	// Otherwise it is a sum only if a `|` separates variants before the end.
 	depth := 0
 	for i := p.pos; i < len(p.toks); i++ {
-		k := p.toks[i].Kind
+		k := p.tokAt(i).Kind
 		switch k {
 		case token.LPAREN, token.LBRACK, token.LT, token.LBRACE:
 			depth++
@@ -431,10 +520,10 @@ func (p *parser) looksLikeSum() bool {
 				// when the first variant is niladic). Otherwise the type body has
 				// ended and this is an alias.
 				j := i + 1
-				for j < len(p.toks) && p.toks[j].Kind == token.NEWLINE {
+				for j < len(p.toks) && p.tokAt(j).Kind == token.NEWLINE {
 					j++
 				}
-				return j < len(p.toks) && p.toks[j].Kind == token.PIPE
+				return j < len(p.toks) && p.tokAt(j).Kind == token.PIPE
 			}
 		case token.SEMI, token.EOF, token.DERIVE:
 			if depth <= 0 {
@@ -571,6 +660,12 @@ func (p *parser) parseMethodSig() *ast.MethodSig {
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
 	sig := &ast.MethodSig{Name: name.Lit}
+	if p.panicking {
+		// The `fn name` header failed; stop building rather than parsing a
+		// signature off the wrong cursor. memberList will sync past the bad token.
+		sig.NewSpanInto(start, p.prevEnd())
+		return sig
+	}
 	p.expect(token.LPAREN)
 	p.pushSuppress(true)
 	sig.Recv = p.parseReceiver()
@@ -598,8 +693,9 @@ func (p *parser) parseMethodSig() *ast.MethodSig {
 	return sig
 }
 
-func (p *parser) parseImplDecl(pub bool, start token.Pos) *ast.ImplDecl {
-	_ = pub // `pub impl` is accepted by the grammar but carries no meaning
+// parseImplDecl parses an `impl` block. The pub flag is accepted by the grammar
+// (`pub impl`) but carries no meaning, so the parameter is intentionally unnamed.
+func (p *parser) parseImplDecl(_ bool, start token.Pos) *ast.ImplDecl {
 	p.expect(token.IMPL)
 	id := &ast.ImplDecl{}
 	tn := p.parseTypeName()
@@ -627,6 +723,12 @@ func (p *parser) parseMethod() *ast.Method {
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
 	m := &ast.Method{Pub: pub, Name: name.Lit}
+	if p.panicking {
+		// The `fn name` header failed; stop building (no params, no body) so we do
+		// not parse a method off the wrong cursor. memberList syncs past the token.
+		m.NewSpanInto(start, p.prevEnd())
+		return m
+	}
 	p.expect(token.LPAREN)
 	p.pushSuppress(true)
 	m.Recv = p.parseReceiver()
@@ -692,7 +794,7 @@ func (p *parser) parseType() ast.Type {
 		return p.parseNamedTail(start, "", name.Lit)
 	default:
 		t := p.at()
-		p.errorf(t.Pos, "expected a type, found %s", desc(t))
+		p.expected("a type")
 		bad := &ast.NamedType{Name: "?"}
 		bad.NewSpanInto(start, t.End)
 		return bad
@@ -769,21 +871,31 @@ func (p *parser) parseTypeName() ast.TypeName {
 }
 
 // closeAngle consumes one closing `>`, splitting a glued `>>`/`>=`/`>>=` per
-// GRAMMAR.md §7a by re-emitting the remainder into the token stream.
+// GRAMMAR.md §7a. The remainder is recorded as a per-parser override (p.split)
+// at the current position rather than written back into p.toks, so the input
+// token stream is never mutated (it may be cached or re-parsed by the LSP).
 func (p *parser) closeAngle() {
-	t := p.at()
+	t := p.at() // skips any suppressed NEWLINEs, leaving p.pos on the closer
 	switch t.Kind {
 	case token.GT:
 		p.advance()
 	case token.SHR: // >> → consume one >, leave >
-		p.toks[p.pos] = splitAngle(t, token.GT)
+		p.setSplit(splitAngle(t, token.GT))
 	case token.GE: // >= → consume >, leave =
-		p.toks[p.pos] = splitAngle(t, token.ASSIGN)
+		p.setSplit(splitAngle(t, token.ASSIGN))
 	case token.SHREQ: // >>= → consume >, leave >=
-		p.toks[p.pos] = splitAngle(t, token.GE)
+		p.setSplit(splitAngle(t, token.GE))
 	default:
-		p.errorf(t.Pos, "expected '>' to close type arguments, found %s", desc(t))
+		p.expected("'>' to close type arguments")
 	}
+}
+
+// setSplit installs tok as the override for the current position, so the next
+// read (via tokAt) sees the remainder of a split glued closer. The override is
+// cleared when that position is finally advanced past.
+func (p *parser) setSplit(tok token.Token) {
+	p.split = tok
+	p.splitPos = p.pos
 }
 
 // splitAngle turns a glued closing token into its remainder after one `>` is
@@ -811,10 +923,9 @@ func (p *parser) parseBlock() *ast.Block {
 	p.skipNewlines()
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		before := p.pos
-		s := p.parseStmt()
-		if s != nil {
-			b.Stmts = append(b.Stmts, s)
-		}
+		// parseStmt always returns a non-nil statement (every path returns a
+		// concrete node), so no nil guard is needed here.
+		b.Stmts = append(b.Stmts, p.parseStmt())
 		if p.is(token.RBRACE) {
 			break
 		}
@@ -846,6 +957,14 @@ func (p *parser) parseStmt() ast.Stmt {
 			p.advance()
 			p.skipNewlines()
 			val := p.parseExpr()
+			// GRAMMAR.md §9.3: the assignment target must be a syntactic LValue
+			// (`"*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`). Reject
+			// arbitrary expressions (e.g. `1 + 2 = 3`, `f() = x`) with a precise
+			// diagnostic anchored at the left span.
+			if !isLValue(e) {
+				ls, _ := e.Span()
+				p.errorf(ls, "the left side of `=` must be an assignable place")
+			}
 			as := &ast.AssignStmt{LValue: e, Op: op, Value: val}
 			as.NewSpanInto(start, p.prevEnd())
 			return as
@@ -853,9 +972,35 @@ func (p *parser) parseStmt() ast.Stmt {
 		es := &ast.ExprStmt{X: e}
 		s, en := e.Span()
 		es.NewSpanInto(s, en)
-		_ = en
-		_ = s
 		return es
+	}
+}
+
+// isLValue reports whether e is a syntactic assignment target per GRAMMAR.md
+// §9.3: `"*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`. The optional
+// leading `*` (deref through a `&mut`) may appear only once, at the outermost
+// position; the remainder is an identifier with field/index suffixes.
+func isLValue(e ast.Expr) bool {
+	if u, ok := e.(*ast.Unary); ok && u.Op == token.STAR {
+		return isLValueChain(u.X) // `*place`
+	}
+	return isLValueChain(e)
+}
+
+// isLValueChain validates the `lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`
+// part of an LValue: an identifier base with any number of field-access or index
+// suffixes, and no leading deref (tuple-field `.0`, calls, and operators are not
+// assignable places).
+func isLValueChain(e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return true
+	case *ast.FieldAccess:
+		return isLValueChain(x.Recv)
+	case *ast.Index:
+		return isLValueChain(x.Recv)
+	default:
+		return false
 	}
 }
 
@@ -895,18 +1040,23 @@ func (p *parser) parseUse(start token.Pos) ast.Stmt {
 }
 
 // endStmt consumes a run of separators (NEWLINE/;) at top level or after a decl.
+// A separator is a recovery boundary, so it clears panic mode.
 func (p *parser) endStmt() {
+	if p.is(token.NEWLINE) || p.is(token.SEMI) {
+		p.panicking = false
+	}
 	for p.is(token.NEWLINE) || p.is(token.SEMI) {
 		p.advance()
 	}
 }
 
 // endStmtIn consumes at least one separator inside a block, reporting whether
-// one was present.
+// one was present. A separator is a recovery boundary, so it clears panic mode.
 func (p *parser) endStmtIn() bool {
 	if !p.is(token.NEWLINE) && !p.is(token.SEMI) {
 		return false
 	}
+	p.panicking = false
 	for p.is(token.NEWLINE) || p.is(token.SEMI) {
 		p.advance()
 	}
@@ -970,7 +1120,7 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 			lp.NewSpanInto(start, t.End)
 			return lp
 		}
-		p.errorf(t.Pos, "expected a numeric literal after '-' in a pattern")
+		p.expected("a numeric literal after '-' in a pattern")
 		bad := &ast.WildcardPat{}
 		bad.NewSpanInto(start, t.End)
 		return bad
@@ -984,7 +1134,7 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 		return p.parseListPattern(start)
 	default:
 		t := p.at()
-		p.errorf(t.Pos, "expected a pattern, found %s", desc(t))
+		p.expected("a pattern")
 		w := &ast.WildcardPat{}
 		w.NewSpanInto(start, t.End)
 		return w
@@ -1135,6 +1285,7 @@ func (p *parser) parseListPattern(start token.Pos) ast.Pattern {
 // ---------------------------------------------------------------------------
 
 func (p *parser) syncDecl() {
+	p.panicking = false
 	for !p.is(token.EOF) {
 		switch p.at().Kind {
 		case token.PUB, token.FN, token.TYPE, token.INTERFACE, token.IMPL, token.IMPORT:
@@ -1145,6 +1296,7 @@ func (p *parser) syncDecl() {
 }
 
 func (p *parser) syncStmt() {
+	p.panicking = false
 	for !p.is(token.EOF) && !p.is(token.RBRACE) {
 		if p.is(token.NEWLINE) || p.is(token.SEMI) {
 			return
@@ -1156,9 +1308,9 @@ func (p *parser) syncStmt() {
 // prevEnd returns the end position of the most recently consumed token.
 func (p *parser) prevEnd() token.Pos {
 	if p.pos == 0 {
-		return p.toks[0].Pos
+		return p.tokAt(0).Pos
 	}
-	return p.toks[p.pos-1].End
+	return p.tokAt(p.pos - 1).End
 }
 
 func isAssignOp(k token.Kind) bool {

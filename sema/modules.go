@@ -55,6 +55,10 @@ func newModuleIface() *ModuleIface {
 func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
 	iface := newModuleIface()
 	exported := map[string]bool{} // exported sum/record type names, to gate their methods
+	// ownerSub records, per exported owner type, the old→new parameter substitution
+	// the clone used, so the owner's methods are cloned with the SAME renaming and
+	// their references to the owner's parameters keep lining up (paramSubVars).
+	ownerSub := map[string]map[*types.Var]types.Type{}
 	for _, d := range m.Decls {
 		switch d := d.(type) {
 		case *ast.FnDecl:
@@ -65,35 +69,44 @@ func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
 			}
 		case *ast.TypeDecl:
 			if d.Pub {
+				// Deep-copy every published def so the ModuleIface is an immutable
+				// snapshot, independent of the producing checker's own (still-mutable)
+				// definition tables (M2). Consumers also clone on import; cloning on
+				// both sides makes the published surface read-only by construction.
 				if a, ok := c.adts[d.Name]; ok {
-					iface.ADTs[d.Name] = a
+					cl, sub := cloneADTSub(a)
+					iface.ADTs[d.Name] = cl
+					ownerSub[d.Name] = sub
 					exported[d.Name] = true
 				}
 				if r, ok := c.records[d.Name]; ok {
-					iface.Records[d.Name] = r
+					cl, sub := cloneRecordSub(r)
+					iface.Records[d.Name] = cl
+					ownerSub[d.Name] = sub
 					exported[d.Name] = true
 				}
 			}
 		case *ast.InterfaceDecl:
 			if d.Pub {
 				if def, ok := c.ifaces[d.Name]; ok {
-					iface.Interfaces[d.Name] = def
+					iface.Interfaces[d.Name] = cloneIface(def)
 				}
 			}
 		case *ast.UsingDecl:
 			if d.Pub {
 				if a, ok := c.aliases[d.Name]; ok && a.target != nil {
-					iface.Aliases[d.Name] = &aliasDef{params: a.params, target: a.target}
+					iface.Aliases[d.Name] = cloneAlias(&aliasDef{params: a.params, target: a.target})
 				}
 			}
 		}
 	}
 	// Methods of exported types are part of the surface (`value.method(…)` and
 	// structural satisfaction). A method on a non-exported type is unreachable
-	// across the boundary, since the receiver type itself cannot be named.
+	// across the boundary, since the receiver type itself cannot be named. Each
+	// owner's methods are cloned with the same parameter renaming as the owner type.
 	for owner, ms := range c.methods {
 		if exported[owner] {
-			iface.Methods[owner] = ms
+			iface.Methods[owner] = cloneMethods(ms, ownerSub[owner])
 		}
 	}
 	// Record the rei modules this one depends on (by Go import path), so a consumer
