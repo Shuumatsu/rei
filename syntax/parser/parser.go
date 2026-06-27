@@ -117,6 +117,24 @@ func (p *parser) expect(k token.Kind) token.Token {
 	return t
 }
 
+// memberList iterates the members of a declaration list terminated by close (or
+// EOF), invoking member for each entry. It is the single enforcement point of
+// the parser's forward-progress invariant for such lists: because expect does
+// not advance on a mismatch, a malformed member can leave the cursor unmoved, so
+// an iteration that consumes nothing skips one token — guaranteeing the loop
+// always terminates. member is responsible for consuming its statement
+// terminator (endStmt). The sub-parser reports the diagnostic for the bad token,
+// so the skip itself is silent.
+func (p *parser) memberList(close token.Kind, member func()) {
+	for !p.is(close) && !p.is(token.EOF) {
+		before := p.pos
+		member()
+		if p.pos == before {
+			p.advance()
+		}
+	}
+}
+
 // skipNewlines drops newlines unconditionally — used in operand position after a
 // token that cannot end an expression (GRAMMAR.md §7c clause 1).
 func (p *parser) skipNewlines() {
@@ -158,17 +176,12 @@ func (p *parser) parseModule() *ast.Module {
 		m.Imports = append(m.Imports, p.parseImport())
 		p.endStmt()
 	}
-	for !p.is(token.EOF) {
-		before := p.pos
-		d := p.parseDecl()
-		if d != nil {
+	p.memberList(token.EOF, func() {
+		if d := p.parseDecl(); d != nil {
 			m.Decls = append(m.Decls, d)
 		}
 		p.endStmt()
-		if p.pos == before { // no progress: force-advance to avoid a loop
-			p.advance()
-		}
-	}
+	})
 	m.NewSpanInto(start, p.at().Pos)
 	return m
 }
@@ -530,10 +543,10 @@ func (p *parser) parseInterfaceDecl(pub bool, start token.Pos) *ast.InterfaceDec
 	p.expect(token.LBRACE)
 	p.pushSuppress(false)
 	p.skipNewlines()
-	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+	p.memberList(token.RBRACE, func() {
 		id.Methods = append(id.Methods, p.parseMethodSig())
 		p.endStmt()
-	}
+	})
 	p.popSuppress()
 	p.expect(token.RBRACE)
 	id.NewSpanInto(start, p.prevEnd())
@@ -595,10 +608,10 @@ func (p *parser) parseImplDecl(pub bool, start token.Pos) *ast.ImplDecl {
 	p.expect(token.LBRACE)
 	p.pushSuppress(false)
 	p.skipNewlines()
-	for !p.is(token.RBRACE) && !p.is(token.EOF) {
+	p.memberList(token.RBRACE, func() {
 		id.Methods = append(id.Methods, p.parseMethod())
 		p.endStmt()
-	}
+	})
 	p.popSuppress()
 	p.expect(token.RBRACE)
 	id.NewSpanInto(start, p.prevEnd())
