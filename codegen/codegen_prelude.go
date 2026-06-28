@@ -23,7 +23,7 @@ import (
 func (e *emitter) closure(x *ast.Closure) goast.Expr {
 	ft, ok := types.Force(e.info.Types[x]).(*types.Fn)
 	if !ok {
-		return rawExpr("/* untyped closure */")
+		panic(unsupportedErr("internal: untyped closure"))
 	}
 	e.pushScope()
 	defer e.popScope()
@@ -78,7 +78,7 @@ func (e *emitter) closureParam(p ast.Pattern, typ types.Type) (string, []goast.S
 func (e *emitter) tupleLit(x *ast.TupleLit) goast.Expr {
 	tt, ok := types.Force(e.info.Types[x]).(*types.Tuple)
 	if !ok {
-		return rawExpr("/* untyped tuple */")
+		panic(unsupportedErr("internal: untyped tuple literal"))
 	}
 	e.usedTuples[len(tt.Elems)] = true
 	return &goast.CompositeLit{
@@ -140,27 +140,6 @@ func (e *emitter) noteBridgeUsage(mod, name string) {
 	case "option.from_ok":
 		e.usedOption, e.usedTuples[2] = true, true
 	}
-}
-
-// bindTuplePat binds the elements of a tuple pattern from a path expression
-// (e.g. `__m1` or `__m1.F0`), recursing into nested tuples.
-func (e *emitter) bindTuplePat(p *ast.TuplePat, path goast.Expr) []goast.Stmt {
-	var out []goast.Stmt
-	for i, sub := range p.Elems {
-		field := sel(path, "F"+strconv.Itoa(i))
-		switch sp := sub.(type) {
-		case *ast.BindPat:
-			g := e.declare(sp.Name)
-			out = append(out, define(ident(g), field), blank(ident(g)))
-		case *ast.WildcardPat, *ast.LitPat:
-			// nothing to bind (a literal element is a test, handled by the caller)
-		case *ast.TuplePat:
-			out = append(out, e.bindTuplePat(sp, field)...)
-		default:
-			out = append(out, rawStmt("// let: unsupported tuple sub-pattern (codegen)"))
-		}
-	}
-	return out
 }
 
 // useEarlyReturn emits the specialized early-return form of a recognized `use`
@@ -227,7 +206,7 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 	sig := pkg.Funcs[x.Name]
 	if sig == nil {
-		return rawExpr("/* unknown foreign function */")
+		panic(unsupportedErr("internal: unknown foreign function"))
 	}
 	e.imports[pkg.Path] = true
 	// Variadics are a call-site feature (DYNAMICS.md §6): a variadic signature
@@ -606,7 +585,7 @@ func (e *emitter) debugCall(x *ast.MethodCall) goast.Expr {
 	switch x.Name {
 	case "print":
 		if len(x.Args) != 1 {
-			return rawExpr("/* debug.print: bad arity */")
+			panic(unsupportedErr("internal: debug.print arity not validated by sema"))
 		}
 		// os.Stderr.WriteString(reiShow(arg) + "\n")
 		return call(sel(sel(ident("os"), "Stderr"), "WriteString"),
@@ -614,7 +593,7 @@ func (e *emitter) debugCall(x *ast.MethodCall) goast.Expr {
 	case "printf":
 		return e.debugPrintf(x)
 	}
-	return rawExpr("/* unknown debug function */")
+	panic(unsupportedErr("internal: unknown debug function"))
 }
 
 // debugPrintf expands `debug.printf("… {} …", ā)` at compile time into a string
@@ -626,7 +605,7 @@ func (e *emitter) debugPrintf(x *ast.MethodCall) goast.Expr {
 	}
 	lit, ok := x.Args[0].(*ast.Literal)
 	if !ok || lit.Kind != token.STRING {
-		return rawExpr("/* debug.printf: format must be a string literal */")
+		panic(unsupportedErr("internal: debug.printf format must be a string literal"))
 	}
 	segs, ok := parseFormatSegments(lit.Lit)
 	if !ok { // unparseable (e.g. raw string): print it verbatim

@@ -70,6 +70,23 @@ func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
 	return EmitPackage(file, m, info, packageName(m))
 }
 
+// codegenError is a controlled codegen abort: a form codegen cannot lower. The
+// spec promises a well-typed rei program emits Go that compiles (DESIGN §10), so
+// rather than emit a placeholder comment that yields non-compiling Go (referencing
+// unbound names), such a path panics with unsupportedErr, which EmitPackage
+// recovers into the returned error. Most call sites are unreachable given sema and
+// the match classifier; a few are genuine not-yet-supported forms (e.g.
+// constructor patterns in `let`) that now fail cleanly instead of silently.
+type codegenError struct{ msg string }
+
+func (e codegenError) Error() string { return e.msg }
+
+// unsupportedErr builds the abort value; callers `panic(unsupportedErr(...))` so
+// Go sees a terminating statement (no spurious "missing return").
+func unsupportedErr(format string, args ...any) codegenError {
+	return codegenError{msg: "codegen: " + fmt.Sprintf(format, args...)}
+}
+
 // newEmitter builds an emitter for module m, registering its declarations (and
 // any imported rei modules' exported types) so constructor/match/field codegen
 // can resolve names. It does not emit anything yet.
@@ -166,7 +183,20 @@ func derives(td *ast.TypeDecl, cap string) bool {
 // EmitPackage is Emit with an explicit Go package name. The project builder uses
 // it so each rei module emits its own Go package (named after the module) while
 // the entry module stays `package main`.
-func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (string, error) {
+func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (code string, err error) {
+	// A codegen path that cannot lower its input panics with codegenError (via
+	// unsupportedErr) instead of emitting a placeholder comment that produces
+	// non-compiling Go; recover it here into a clear error. Any other panic is a
+	// real bug and re-propagates.
+	defer func() {
+		if r := recover(); r != nil {
+			if ce, ok := r.(codegenError); ok {
+				code, err = "", ce
+				return
+			}
+			panic(r)
+		}
+	}()
 	e := newEmitter(m, info)
 
 	var decls []goast.Decl
@@ -943,7 +973,7 @@ func tailControlFlow(x ast.Expr) ast.Expr {
 func (e *emitter) useStmt(u *ast.UseStmt, expected types.Type) []goast.Stmt {
 	info := e.info.Uses[u]
 	if info == nil {
-		return []goast.Stmt{rawStmt("// use: unresolved")}
+		panic(unsupportedErr("internal: unresolved use binding"))
 	}
 	if info.Module != "" {
 		return e.useEarlyReturn(info, expected)
@@ -957,14 +987,26 @@ func (e *emitter) useStmt(u *ast.UseStmt, expected types.Type) []goast.Stmt {
 // inferred Go type, so they stay an idiomatic `:=`.
 func (e *emitter) letDecl(goName string, s *ast.LetStmt, rhs goast.Expr) goast.Stmt {
 	if s.Type != nil {
+		// Interface widening: when the binding's declared type lowers to a Go
+		// interface (Dynamic, the Error interface, a declared interface, or a
+		// sealed ADT) but the initializer has a concrete type, bind at the declared
+		// type so Go boxes the value (`var d any = 42`). A bare `:=` would infer the
+		// concrete type, and a later type-assertion (`as<T>`) or `match` on the
+		// binding would be ill-typed Go. This is checked before the numeric pin
+		// below, which keys on the (concrete) initializer type and would otherwise
+		// mis-pin `let d: Dynamic = 42` to `int`.
+		if e.isGoInterfaceAnnot(s.Type) {
+			return varDecl(goName, e.goTypeAST(s.Type), rhs)
+		}
 		if t := e.info.Types[s.Init]; t != nil && (types.IsIntegral(t) || types.IsFloating(t)) {
 			return varDecl(goName, e.goType(t), rhs)
 		}
 	}
-	// A constructor RHS lowers to a *concrete* variant struct; if the binding's
+	// An unannotated constructor RHS lowers to a *concrete* variant struct; if its
 	// type is an ADT (a sealed interface), bind it at the interface type — else Go
 	// `:=` infers the concrete variant and a later `match` (a type-switch, which
-	// requires an interface) would not type-check.
+	// requires an interface) would not type-check. (The annotated case is handled
+	// by the interface-widening branch above.)
 	if _, isCon := s.Init.(*ast.Constructor); isCon {
 		if t := types.Force(e.info.Types[s.Init]); t != nil {
 			if con, ok := t.(*types.Con); ok && e.isADT(con) {
@@ -973,6 +1015,23 @@ func (e *emitter) letDecl(goName string, s *ast.LetStmt, rhs goast.Expr) goast.S
 		}
 	}
 	return define(ident(goName), rhs)
+}
+
+// isGoInterfaceAnnot reports whether a `let` type annotation lowers to a Go
+// interface, so a concrete initializer must be boxed by binding at the annotated
+// type (see letDecl). The interface-typed forms are Dynamic (Go `any`), the
+// prelude Error, the Option/Result ADTs, any declared interface, and any sealed
+// ADT declared in this module.
+func (e *emitter) isGoInterfaceAnnot(t ast.Type) bool {
+	nt, ok := t.(*ast.NamedType)
+	if !ok || nt.Module != "" {
+		return false
+	}
+	switch nt.Name {
+	case "Dynamic", "Error", "Option", "Result":
+		return true
+	}
+	return e.interfaces[nt.Name] || e.isADTName(nt.Name)
 }
 
 // varDecl emits `var name Type = value` (used where a `:=` would infer the wrong
@@ -1023,12 +1082,16 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 			return out
 		case *ast.WildcardPat:
 			return []goast.Stmt{blank(e.expr(s.Init))}
-		case *ast.TuplePat:
+		default:
+			// Tuple / record / nested irrefutable destructuring binds through the
+			// shared lowerPattern (irrefutableBinds) — the single source of truth for
+			// pattern binding — so e.g. `let (a, { x, y }) = …` binds the record
+			// fields instead of emitting a placeholder that references unbound names.
+			// The RHS is evaluated into tmp first, so a self-shadowing `let (x, y) =
+			// (y, x)` still resolves its references to the outer bindings.
 			tmp := e.freshTmp()
 			out := []goast.Stmt{define(ident(tmp), e.expr(s.Init))}
-			return append(out, e.bindTuplePat(p, ident(tmp))...)
-		default:
-			return []goast.Stmt{rawStmt("/* unsupported let pattern */")}
+			return append(out, e.irrefutableBinds(s.Pat, ident(tmp))...)
 		}
 	case *ast.ExprStmt:
 		if isUnitLiteral(s.X) {
@@ -1054,7 +1117,7 @@ func (e *emitter) stmt(s ast.Stmt, rest []ast.Stmt) []goast.Stmt {
 			Rhs: []goast.Expr{e.expr(s.Value)},
 		}}
 	default:
-		return []goast.Stmt{rawStmt("/* unsupported statement */")}
+		panic(unsupportedErr("internal: unexpected statement %T", s))
 	}
 }
 
@@ -1244,7 +1307,7 @@ func (e *emitter) expr(x ast.Expr) goast.Expr {
 	case *ast.Block:
 		return e.blockValue(x)
 	default:
-		return rawExpr("/* unsupported expr */")
+		panic(unsupportedErr("internal: unexpected expression %T", x))
 	}
 }
 

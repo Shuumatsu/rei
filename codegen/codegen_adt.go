@@ -23,7 +23,7 @@ import (
 func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 	ref := e.info.Cons[x]
 	if ref == nil {
-		return rawExpr("/* unresolved constructor */")
+		panic(unsupportedErr("internal: unresolved constructor"))
 	}
 	e.noteADT(ref.ADT)
 	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), e.typeArgsOf(x))}
@@ -489,7 +489,7 @@ func (e *emitter) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern
 		)
 		return &goast.CaseClause{Body: stmts}, true
 	default:
-		return &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported pattern form (codegen)")}}, false
+		panic(unsupportedErr("internal: unexpected pattern %T in type-switch arm", pat))
 	}
 }
 
@@ -529,7 +529,7 @@ func (e *emitter) unreachableDefault() *goast.CaseClause {
 func (e *emitter) irrefutableBinds(sub ast.Pattern, path goast.Expr) []goast.Stmt {
 	lowered := e.lowerPattern(sub, path, nil)
 	if lowered.cond != nil {
-		return []goast.Stmt{rawStmt("// match: nested pattern not yet supported (codegen)")}
+		panic(unsupportedErr("constructor patterns are not yet supported in let bindings"))
 	}
 	return append(lowered.prologue, lowered.binds...)
 }
@@ -593,7 +593,7 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 				)
 				body.List = append(body.List, &goast.CaseClause{Body: stmts})
 			default:
-				body.List = append(body.List, &goast.CaseClause{Body: []goast.Stmt{rawStmt("// match: unsupported value pattern (codegen)")}})
+				panic(unsupportedErr("internal: unexpected pattern %T in value-switch arm", pat))
 			}
 		}
 		if len(lits) > 0 {
@@ -670,7 +670,7 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 	case *ast.ConPat:
 		ref := e.info.Cons[p]
 		if ref == nil {
-			return []goast.Stmt{rawStmt("// if let: unresolved constructor")}
+			panic(unsupportedErr("internal: unresolved constructor in if-let"))
 		}
 		e.noteADT(ref.ADT)
 		con, _ := types.Force(e.info.Types[x.LetExpr]).(*types.Con)

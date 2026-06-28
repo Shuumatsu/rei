@@ -136,10 +136,8 @@ func unaryExpr(op token.Kind, x goast.Expr) goast.Expr {
 	return &goast.UnaryExpr{Op: tok, X: x}
 }
 
-// rawExpr splices verbatim Go text as an expression node. It is used only for
-// internal-error placeholders (which intentionally yield unparseable output that
-// surfaces as a "generated Go did not parse" error).
+// rawExpr splices verbatim Go text as an expression node. It is used only to emit
+// numeric/string literals, whose rei and Go surface syntax coincide; codegen paths
+// that cannot lower their input abort via unsupportedErr instead of splicing a
+// placeholder.
 func rawExpr(text string) goast.Expr { return goast.NewIdent(text) }
-
-// rawStmt splices verbatim Go text (typically a comment) as a statement node.
-func rawStmt(text string) goast.Stmt { return &goast.ExprStmt{X: goast.NewIdent(text)} }
