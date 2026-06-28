@@ -9,7 +9,8 @@ directly. The language is defined normatively by the specs in
 [`DYNAMICS.md`](docs/spec/DYNAMICS.md) (semantics by translation to Go).
 
 The compiler is written in Go (it leans on `go/format`, `go/packages`, and
-`go/types`), so a Go toolchain (1.26+) is the only prerequisite.
+`go/types`), so a Go toolchain (1.26+) is the only prerequisite for using the
+CLI. Repository-wide development commands are run with Task (`go-task`).
 
 ---
 
@@ -25,8 +26,7 @@ cd cli
 go run ./cmd/rei <command> <file.rei>
 ```
 
-or build a standalone binary into the repo's `bin/` (also what `make build`
-produces):
+or build a standalone binary into the repo's `bin/`:
 
 ```sh
 cd cli
@@ -147,11 +147,11 @@ module system at once — a sibling module's `pub` type, the rei-sourced prelude
 
 ### Prerequisites
 
-Go 1.26+ and `make`. All other dependencies are fetched by the Go module tooling
-(`github.com/urfave/cli/v3` for the CLI, `github.com/rogpeppe/go-internal` for
-end-to-end tests, `golang.org/x/tools` for the FFI loader, and the `go.lsp.dev/*`
-packages for the language server). The VSCode extension additionally needs
-Node.js if you want to package it.
+Go 1.26+ and Task (`go-task`). All other dependencies are fetched by the Go
+module tooling (`github.com/urfave/cli/v3` for the CLI,
+`github.com/rogpeppe/go-internal` for end-to-end tests, `golang.org/x/tools` for
+the FFI loader, and the `go.lsp.dev/*` packages for the language server). The
+VSCode extension additionally needs Node.js if you want to package it.
 
 ### Workspace shape
 
@@ -169,16 +169,18 @@ does not satisfy for unpublished `v0.0.0` modules.
 
 ### Build, test, vet
 
-Because there is no root module, build/test/vet run **per module**. A `Makefile`
-harness drives the whole workspace; run it from anywhere:
+Because there is no root module, workspace commands use explicit package
+patterns. A `Taskfile.yml` harness drives the whole workspace; run it from
+anywhere:
 
 ```sh
-make verify     # the full gate: build + vet + fmtcheck + test (all modules) + e2e
-make build      # per-module `go build ./...`
-make vet        # per-module `go vet ./...`
-make test       # per-module `go test ./...`
-make fmtcheck   # `gofmt -l` over every module dir (must print nothing)
-make e2e        # compile-and-run the emitted Go for every example
+task verify     # build + vet + test + e2e
+task build      # `go build` over every workspace package
+task vet        # `go vet` over every workspace package
+task test       # `go test` over every workspace package
+task fmt        # `gofmt -w` over every module dir
+task lint       # `golangci-lint` over every workspace package
+task e2e        # compile-and-run the emitted Go for every example
 ```
 
 To work on a single module, run the Go commands from inside it, e.g.:
@@ -235,7 +237,7 @@ checker). Nothing in the compiler core depends on `cli` or `lsp`.
 The suite has four tiers:
 
 1. **Unit tables** — in-package `*_test.go` files (lexer, parser, sema, diag,
-   ffi, lsp, …). Run via `make test`, or per module (`cd sema && go test ./...`).
+   ffi, lsp, …). Run via `task test`, or per module (`cd sema && go test ./...`).
 2. **Golden files** — `.rei` inputs compared to expected output:
    - parser: `syntax/parser/testdata/parse/*.rei` → `*.sexp`
    - codegen: `codegen/testdata/codegen/*.rei` → `*.go`
@@ -250,7 +252,7 @@ The suite has four tiers:
 3. **End-to-end (`testscript`)** — `cli/cmd/rei/testdata/script/*.txtar` drive the
    built CLI like a user would, and **compile and run the emitted Go**, asserting
    program output. Run with `cd cli && go test ./cmd/rei`. A broader e2e harness,
-   which compiles the emitted Go for *every* example, runs via `make e2e`.
+   which compiles the emitted Go for *every* example, runs via `task e2e`.
 4. **Fuzzing** — the lexer, parser, checker, and LSP semantic tokens must never
    panic:
 

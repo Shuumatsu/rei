@@ -1,0 +1,50 @@
+version: '3'
+
+silent: true
+
+vars:
+  MODULE_DIRS: shared syntax typesys ffi stdlib sema codegen driver cli lsp
+  GO_PACKAGES: ./shared/... ./syntax/... ./typesys/... ./ffi/... ./stdlib/... ./sema/... ./codegen/... ./driver/... ./cli/... ./lsp/...
+
+tasks:
+  default:
+    desc: List available tasks
+    cmd: task --list
+
+  build:
+    desc: Build all Go packages
+    dir: '{{.TASKFILE_DIR}}'
+    cmd: go build {{.GO_PACKAGES}}
+
+  vet:
+    desc: Vet all Go packages
+    dir: '{{.TASKFILE_DIR}}'
+    cmd: go vet {{.GO_PACKAGES}}
+
+  fmt:
+    desc: Format Go modules
+    dir: '{{.TASKFILE_DIR}}'
+    cmd: gofmt -w {{.MODULE_DIRS}}
+
+  test:
+    desc: Test all Go packages
+    dir: '{{.TASKFILE_DIR}}'
+    cmd: go test {{.GO_PACKAGES}}
+
+  e2e:
+    desc: Compile and run emitted Go for every example
+    dir: '{{.TASKFILE_DIR}}'
+    cmd: bash scripts/e2e.sh
+
+  lint:
+    desc: Lint all Go packages
+    dir: '{{.TASKFILE_DIR}}'
+    cmd: golangci-lint run --config .golangci.yml {{.GO_PACKAGES}}
+
+  verify:
+    desc: Build, vet, test, and run e2e
+    cmds:
+      - task: build
+      - task: vet
+      - task: test
+      - task: e2e
