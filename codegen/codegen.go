@@ -36,6 +36,7 @@ type emitter struct {
 	fns            map[string]*ast.FnDecl    // for resolving function references
 	variants       map[string]*ast.Variant   // "ADT.Variant" -> variant (field names/order)
 	adtVariants    map[string][]*ast.Variant // ADT name -> variants in declaration order
+	eqTypes        map[string]bool           // declared type name -> has derived Eq method
 	typeParamNames map[string][]string       // type name -> its parameter names
 	interfaces     map[string]bool           // declared interface names (for bound -> Go constraint)
 	methodsOf      map[string][]*ast.Method  // type name -> methods defined on it (its impl blocks)
@@ -79,6 +80,7 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 		fns:            map[string]*ast.FnDecl{},
 		variants:       map[string]*ast.Variant{},
 		adtVariants:    map[string][]*ast.Variant{},
+		eqTypes:        map[string]bool{},
 		typeParamNames: map[string][]string{},
 		interfaces:     map[string]bool{"Error": true}, // prelude Error -> Go `error`
 		methodsOf:      map[string][]*ast.Method{},
@@ -100,6 +102,9 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 			e.fns[d.Name] = d
 		case *ast.TypeDecl:
 			e.typeParamNames[d.Name] = d.Params
+			if derives(d, "Eq") {
+				e.eqTypes[d.Name] = true
+			}
 			if sum, ok := d.Body.(*ast.SumBody); ok {
 				e.adtVariants[d.Name] = sum.Variants
 				for _, v := range sum.Variants {
@@ -124,13 +129,16 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	for _, mod := range info.ReiTypeModules {
 		e.foreignImport[mod.GoPkgName] = mod.GoImportPath
 		for _, t := range mod.CodegenTypes() {
+			q := mod.GoPkgName + "." + t.Name
+			if t.Derives["Eq"] {
+				e.eqTypes[q] = true
+			}
 			if !t.IsSum {
 				continue
 			}
 			// Register the imported sum type's variants under its Go-qualified name so
 			// cross-module construction and matching resolve labels/arity. (Type-param
 			// names are read only for local impl owners, so they need no entry here.)
-			q := mod.GoPkgName + "." + t.Name
 			vs := make([]*ast.Variant, len(t.Variants))
 			for i, cv := range t.Variants {
 				v := &ast.Variant{Name: cv.Name, IsRecord: cv.IsRecord}
@@ -144,6 +152,15 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 		}
 	}
 	return e
+}
+
+func derives(td *ast.TypeDecl, cap string) bool {
+	for _, d := range td.Derives {
+		if d == cap {
+			return true
+		}
+	}
+	return false
 }
 
 // EmitPackage is Emit with an explicit Go package name. The project builder uses
@@ -627,6 +644,12 @@ func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
 	}}
 	for _, m := range e.methodsOf[td.Name] {
 		methods.List = append(methods.List, e.methodSigField(m))
+	}
+	if derives(td, "Eq") {
+		methods.List = append(methods.List, field("Eq", &goast.FuncType{
+			Params:  &goast.FieldList{List: []*goast.Field{field("o", instantiate(ident(td.Name), typeParamArgs(td.Params)))}},
+			Results: results(ident("bool")),
+		}))
 	}
 	decls = append(decls, &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
 		Name:       ident(td.Name),
@@ -1177,7 +1200,7 @@ func (e *emitter) expr(x ast.Expr) goast.Expr {
 	case *ast.Downcast:
 		return e.downcast(x)
 	case *ast.Binary:
-		return binaryExpr(x.Op, e.expr(x.Left), e.expr(x.Right))
+		return e.binary(x)
 	case *ast.Unary:
 		return unaryExpr(x.Op, e.expr(x.X))
 	case *ast.Call:
@@ -1223,6 +1246,24 @@ func (e *emitter) expr(x ast.Expr) goast.Expr {
 	default:
 		return rawExpr("/* unsupported expr */")
 	}
+}
+
+func (e *emitter) binary(x *ast.Binary) goast.Expr {
+	left := e.expr(x.Left)
+	right := e.expr(x.Right)
+	if (x.Op == token.EQ || x.Op == token.NEQ) && e.hasDerivedEq(e.info.Types[x.Left]) {
+		eq := call(sel(binaryOperand(left), "Eq"), right)
+		if x.Op == token.NEQ {
+			return &goast.UnaryExpr{Op: gotoken.NOT, X: eq}
+		}
+		return eq
+	}
+	return binaryExpr(x.Op, left, right)
+}
+
+func (e *emitter) hasDerivedEq(t types.Type) bool {
+	con, ok := types.Force(t).(*types.Con)
+	return ok && e.eqTypes[con.Name]
 }
 
 // recordLit emits `D[args]{ Field: v, … }` (DYNAMICS.md §3); type arguments come

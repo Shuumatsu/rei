@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"golang.org/x/mod/modfile"
 )
 
 // InternalCompileExitCode is the RESERVED exit code reported when the *generated*
@@ -67,6 +69,42 @@ func (s *scratch) Cleanup() {
 	if s.cleanup != nil {
 		s.cleanup()
 	}
+}
+
+// baseModFile starts a run scratch module's go.mod with the given module path and
+// the pinned Go directive — the minimal prefix shared by the single-file runner
+// (module "reimain") and the project runner (scratchModFile then layers the
+// project's own require/replace directives on top).
+func baseModFile(modulePath string) (*modfile.File, error) {
+	mf := &modfile.File{}
+	if err := mf.AddModuleStmt(modulePath); err != nil {
+		return nil, err
+	}
+	if err := mf.AddGoStmt(goVersion); err != nil {
+		return nil, err
+	}
+	return mf, nil
+}
+
+// writeScratchMod finishes a run scratch module rooted at tmp: if any of srcs uses
+// the prelude it materializes the shared std module under tmp/.reistd and adds the
+// matching replace to mf, then formats mf and writes tmp/go.mod. This is the single
+// source of truth for std-wiring + go.mod emission shared by the single-file and
+// project runners (the block used to be duplicated across them and had drifted).
+func writeScratchMod(tmp string, mf *modfile.File, srcs ...string) error {
+	if usesStd(srcs...) {
+		if err := materializeStd(filepath.Join(tmp, ".reistd")); err != nil {
+			return err
+		}
+		if err := addStdReplace(mf); err != nil {
+			return err
+		}
+	}
+	gomod, err := mf.Format()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(tmp, "go.mod"), gomod, 0o644)
 }
 
 // buildThenRun compiles the Go module in modDir (which must contain a go.mod and

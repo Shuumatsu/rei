@@ -169,13 +169,14 @@ func qualifyType(t types.Type, local map[string]bool, prefix string) types.Type 
 }
 
 // CodegenType and CodegenVariant are the codegen-facing view of one exported
-// declared type. They expose only what code generation must recover to construct
-// and pattern-match an imported sum type — its name and its variants' labels — so
-// codegen consumes this single canonical interface rather than a parallel copy of
-// the source AST.
+// declared type. They expose only what code generation must recover for imported
+// types — sum variants for construction/pattern matching and derived capabilities
+// for method-based lowering such as Eq — so codegen consumes this single
+// canonical interface rather than a parallel copy of the source AST.
 type CodegenType struct {
 	Name     string
 	IsSum    bool
+	Derives  map[string]bool
 	Variants []CodegenVariant
 }
 
@@ -188,14 +189,14 @@ type CodegenVariant struct {
 	IsRecord   bool
 }
 
-// CodegenTypes returns the codegen view of this interface's exported sum types,
-// in name order. (A record carries no variant structure that codegen must recover
-// across a module boundary.)
+// CodegenTypes returns the codegen view of this interface's exported declared
+// types, in name order per kind. Records carry no variant structure, but their
+// derived capabilities still affect expression lowering.
 func (m *ModuleIface) CodegenTypes() []CodegenType {
-	out := make([]CodegenType, 0, len(m.ADTs))
+	out := make([]CodegenType, 0, len(m.ADTs)+len(m.Records))
 	for _, name := range sortedMapKeys(m.ADTs) {
 		a := m.ADTs[name]
-		ct := CodegenType{Name: name, IsSum: true}
+		ct := CodegenType{Name: name, IsSum: true, Derives: cloneCaps(a.derives)}
 		for _, v := range a.variants {
 			ct.Variants = append(ct.Variants, CodegenVariant{
 				Name:       v.name,
@@ -204,6 +205,10 @@ func (m *ModuleIface) CodegenTypes() []CodegenType {
 			})
 		}
 		out = append(out, ct)
+	}
+	for _, name := range sortedMapKeys(m.Records) {
+		r := m.Records[name]
+		out = append(out, CodegenType{Name: name, Derives: cloneCaps(r.derives)})
 	}
 	return out
 }
@@ -246,12 +251,6 @@ func (c *checker) synthReiModuleCall(iface *ModuleIface, e *ast.MethodCall) type
 	if len(e.Args) != len(ft.Params) {
 		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", iface.GoPkgName, e.Name, len(ft.Params), len(e.Args))
 	}
-	for i, arg := range e.Args {
-		if i < len(ft.Params) {
-			c.checkExpr(arg, ft.Params[i])
-		} else {
-			c.synthExpr(arg)
-		}
-	}
+	c.checkArgs(e.Args, ft.Params, nil)
 	return c.record(e, ft.Result)
 }

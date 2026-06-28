@@ -147,7 +147,30 @@ func BuildProject(dir string) *ProjectResult {
 	return pr
 }
 
+// BuildProjectTests is BuildProject in test mode: it includes sibling
+// *_test.rei modules for the target project only. Workspace dependencies are
+// still built as production libraries.
+func BuildProjectTests(dir string) *ProjectResult {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	ctx, err := newProjectBuildContext(abs)
+	if err != nil {
+		pr := &ProjectResult{Dir: abs, Bag: &diag.Bag{}, file: source.New(abs, ""), ifaces: map[string]*sema.ModuleIface{}}
+		pr.globalErrf("cannot load Go workspace: %v", err)
+		return pr
+	}
+	pr := buildProjectMode(ctx, abs, true)
+	ctx.finishTop(abs, pr)
+	return pr
+}
+
 func buildProject(ctx *projectBuildContext, dir string) *ProjectResult {
+	return buildProjectMode(ctx, dir, false)
+}
+
+func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *ProjectResult {
 	if pr := ctx.built[dir]; pr != nil {
 		return pr
 	}
@@ -157,7 +180,7 @@ func buildProject(ctx *projectBuildContext, dir string) *ProjectResult {
 	pr := &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*sema.ModuleIface{}}
 	defer ctx.leave(dir, pr)
 
-	units, err := discoverModules(dir)
+	units, err := discoverModulesMode(dir, includeTests)
 	if err != nil {
 		pr.globalErrf("%v", err)
 		return pr
@@ -460,6 +483,10 @@ func cyclePath(stack []string, target string) []string {
 
 // discoverModules reads and parses every .rei file in dir (one module per file).
 func discoverModules(dir string) ([]*modUnit, error) {
+	return discoverModulesMode(dir, false)
+}
+
+func discoverModulesMode(dir string, includeTests bool) ([]*modUnit, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -467,6 +494,9 @@ func discoverModules(dir string) ([]*modUnit, error) {
 	var names []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".rei") {
+			continue
+		}
+		if !includeTests && strings.HasSuffix(e.Name(), "_test.rei") {
 			continue
 		}
 		names = append(names, e.Name())
@@ -546,19 +576,7 @@ func RunProject(ctx context.Context, dir string) (int, *ProjectResult, error) {
 	for _, m := range pr.Modules {
 		srcs = append(srcs, m.Go)
 	}
-	if usesStd(srcs...) {
-		if err := materializeStd(filepath.Join(tmp, ".reistd")); err != nil {
-			return 1, pr, err
-		}
-		if err := addStdReplace(mf); err != nil {
-			return 1, pr, err
-		}
-	}
-	gomod, err := mf.Format()
-	if err != nil {
-		return 1, pr, err
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), gomod, 0o644); err != nil {
+	if err := writeScratchMod(tmp, mf, srcs...); err != nil {
 		return 1, pr, err
 	}
 
@@ -575,11 +593,8 @@ func RunProject(ctx context.Context, dir string) (int, *ProjectResult, error) {
 // wiring AddReplace over any directive the project already has for rei.dev/std,
 // eliminating the duplicate-replace class the toolchain rejects (REVIEW.md #17).
 func scratchModFile(dir string) (*modfile.File, error) {
-	mf := &modfile.File{}
-	if err := mf.AddModuleStmt(projectModulePath(dir)); err != nil {
-		return nil, err
-	}
-	if err := mf.AddGoStmt(goVersion); err != nil {
+	mf, err := baseModFile(projectModulePath(dir))
+	if err != nil {
 		return nil, err
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))

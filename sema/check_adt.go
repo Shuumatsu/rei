@@ -105,13 +105,7 @@ func (c *checker) applyConstructor(e *ast.Constructor, adt *adtDef, vd *variantD
 		if len(e.Args) != len(vd.fields) {
 			c.bag.Errorf(posOf(e), "constructor %s.%s expects %d argument(s), found %d", adt.name, vd.name, len(vd.fields), len(e.Args))
 		}
-		for i, arg := range e.Args {
-			if i < len(vd.fields) {
-				c.checkExpr(arg, types.Substitute(vd.fields[i], sub))
-			} else {
-				c.synthExpr(arg)
-			}
-		}
+		c.checkArgs(e.Args, vd.fields, sub)
 	}
 	c.info.Cons[e] = &ConRef{ADT: adt.name, Variant: vd.name}
 	t := &types.Con{Name: adt.name, Args: args}
@@ -130,10 +124,7 @@ func (c *checker) checkConstructorRecordFields(e *ast.Constructor, adt *adtDef, 
 		}
 		return
 	}
-	idx := map[string]int{}
-	for i, n := range vd.fieldNames {
-		idx[n] = i
-	}
+	idx := fieldIndex(vd.fieldNames)
 	seen := map[string]bool{}
 	for _, fi := range e.Fields {
 		i, ok := idx[fi.Name]
@@ -380,10 +371,7 @@ func (c *checker) checkConPatternRecordFields(p *ast.ConPat, adt *adtDef, vd *va
 // and plain-record patterns): each name must be a declared field; `{ f }` punning
 // binds `f` to the field value, `{ f: p }` matches p against the field type.
 func (c *checker) bindFieldPats(fps []*ast.FieldPat, names []string, fieldTypes []types.Type, sub map[*types.Var]types.Type, owner string) {
-	idx := map[string]int{}
-	for i, n := range names {
-		idx[n] = i
-	}
+	idx := fieldIndex(names)
 	for _, fp := range fps {
 		i, ok := idx[fp.Name]
 		if !ok {
@@ -420,7 +408,7 @@ func (c *checker) checkRecordPattern(p *ast.RecordPat, t types.Type) {
 	for i, f := range def.fields {
 		names[i], ftypes[i] = f.name, f.typ
 	}
-	c.bindFieldPats(p.Fields, names, ftypes, paramSub(def, con.Args), def.name)
+	c.bindFieldPats(p.Fields, names, ftypes, paramSubVars(def.params, con.Args), def.name)
 }
 
 func (c *checker) checkListPattern(p *ast.ListPat, t types.Type) {
@@ -444,6 +432,15 @@ func paramSubVars(params []*types.Var, args []types.Type) map[*types.Var]types.T
 		}
 	}
 	return sub
+}
+
+// fieldIndex maps each field name to its declaration position.
+func fieldIndex(names []string) map[string]int {
+	idx := make(map[string]int, len(names))
+	for i, n := range names {
+		idx[n] = i
+	}
+	return idx
 }
 
 func litPatType(p *ast.LitPat) types.Type {

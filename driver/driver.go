@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"golang.org/x/mod/modfile"
-
 	"rei.dev/codegen"
 	"rei.dev/ffi"
 	"rei.dev/sema"
@@ -102,26 +100,11 @@ func Run(ctx context.Context, path string) (int, *Result, error) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(res.Go), 0o644); err != nil {
 		return 1, res, err
 	}
-	mf := &modfile.File{}
-	if err := mf.AddModuleStmt("reimain"); err != nil {
-		return 1, res, err
-	}
-	if err := mf.AddGoStmt(goVersion); err != nil {
-		return 1, res, err
-	}
-	if usesStd(res.Go) { // program uses the prelude → wire in the shared std module
-		if err := materializeStd(filepath.Join(dir, ".reistd")); err != nil {
-			return 1, res, err
-		}
-		if err := addStdReplace(mf); err != nil {
-			return 1, res, err
-		}
-	}
-	gomod, err := mf.Format()
+	mf, err := baseModFile("reimain")
 	if err != nil {
 		return 1, res, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), gomod, 0o644); err != nil {
+	if err := writeScratchMod(dir, mf, res.Go); err != nil {
 		return 1, res, err
 	}
 

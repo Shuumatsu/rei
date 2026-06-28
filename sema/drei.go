@@ -771,29 +771,54 @@ func decodeRecv(s string) ast.Receiver {
 
 // encodeType serializes a type. A base or nullary constructor is a bare atom, a
 // type variable is `(var Name)`, and compound types are tagged forms.
+// encodeEach encodes a slice of types into S-expr forms — the recursive list
+// shape shared by con-args, fn-params, and tuple-elems — so the per-element
+// recurse-and-check is written once rather than at every type-list site.
+func encodeEach(ts []types.Type) ([]sexpr, error) {
+	out := make([]sexpr, len(ts))
+	for i, t := range ts {
+		s, err := encodeType(t)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = s
+	}
+	return out, nil
+}
+
+// decodeEach is the decode dual of encodeEach. It returns nil (not an empty
+// slice) for an empty input so a zero-arg type's field stays nil, exactly as the
+// hand-written append loops left it.
+func decodeEach(items []sexpr, v varResolver) ([]types.Type, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	out := make([]types.Type, len(items))
+	for i, it := range items {
+		t, err := decodeType(it, v)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = t
+	}
+	return out, nil
+}
+
 func encodeType(t types.Type) (sexpr, error) {
 	switch t := types.Force(t).(type) {
 	case *types.Con:
 		if len(t.Args) == 0 {
 			return sa(t.Name), nil
 		}
-		items := []sexpr{sa("con"), sa(t.Name)}
-		for _, a := range t.Args {
-			s, err := encodeType(a)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, s)
+		args, err := encodeEach(t.Args)
+		if err != nil {
+			return nil, err
 		}
-		return sl(items...), nil
+		return sl(append([]sexpr{sa("con"), sa(t.Name)}, args...)...), nil
 	case *types.Fn:
-		params := make([]sexpr, len(t.Params))
-		for i, p := range t.Params {
-			s, err := encodeType(p)
-			if err != nil {
-				return nil, err
-			}
-			params[i] = s
+		params, err := encodeEach(t.Params)
+		if err != nil {
+			return nil, err
 		}
 		res, err := encodeType(t.Result)
 		if err != nil {
@@ -801,15 +826,11 @@ func encodeType(t types.Type) (sexpr, error) {
 		}
 		return sl(sa("fn"), sl(params...), res), nil
 	case *types.Tuple:
-		items := []sexpr{sa("tuple")}
-		for _, e := range t.Elems {
-			s, err := encodeType(e)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, s)
+		elems, err := encodeEach(t.Elems)
+		if err != nil {
+			return nil, err
 		}
-		return sl(items...), nil
+		return sl(append([]sexpr{sa("tuple")}, elems...)...), nil
 	case *types.Ref:
 		mut := "imm"
 		if t.Mut {
@@ -848,46 +869,35 @@ func decodeType(s sexpr, v varResolver) (types.Type, error) {
 		if err != nil {
 			return nil, err
 		}
-		c := &types.Con{Name: name}
-		for _, a := range l.items[2:] {
-			at, err := decodeType(a, v)
-			if err != nil {
-				return nil, err
-			}
-			c.Args = append(c.Args, at)
+		args, err := decodeEach(l.items[2:], v)
+		if err != nil {
+			return nil, err
 		}
-		return c, nil
+		return &types.Con{Name: name, Args: args}, nil
 	case "fn":
 		ps, err := l.listAt(1)
 		if err != nil {
 			return nil, err
 		}
-		fn := &types.Fn{}
-		for _, p := range ps.items {
-			pt, err := decodeType(p, v)
-			if err != nil {
-				return nil, err
-			}
-			fn.Params = append(fn.Params, pt)
+		params, err := decodeEach(ps.items, v)
+		if err != nil {
+			return nil, err
 		}
 		resForm, err := l.at(2)
 		if err != nil {
 			return nil, err
 		}
-		if fn.Result, err = decodeType(resForm, v); err != nil {
+		res, err := decodeType(resForm, v)
+		if err != nil {
 			return nil, err
 		}
-		return fn, nil
+		return &types.Fn{Params: params, Result: res}, nil
 	case "tuple":
-		t := &types.Tuple{}
-		for _, e := range l.items[1:] {
-			et, err := decodeType(e, v)
-			if err != nil {
-				return nil, err
-			}
-			t.Elems = append(t.Elems, et)
+		elems, err := decodeEach(l.items[1:], v)
+		if err != nil {
+			return nil, err
 		}
-		return t, nil
+		return &types.Tuple{Elems: elems}, nil
 	case "ref":
 		mut, err := l.atomAt(1)
 		if err != nil {

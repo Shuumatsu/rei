@@ -532,13 +532,7 @@ func (c *checker) synthMethodCall(e *ast.MethodCall) types.Type {
 	if len(e.Args) != len(mi.params) {
 		c.bag.Errorf(posOf(e), "method %q expects %d argument(s), found %d", e.Name, len(mi.params), len(e.Args))
 	}
-	for i, a := range e.Args {
-		if i < len(mi.params) {
-			c.checkExpr(a, types.Substitute(mi.params[i], sub))
-		} else {
-			c.synthExpr(a)
-		}
-	}
+	c.checkArgs(e.Args, mi.params, sub)
 	return c.record(e, types.Substitute(mi.result, sub))
 }
 
@@ -566,13 +560,7 @@ func (c *checker) synthVarMethodCall(v *types.Var, e *ast.MethodCall) types.Type
 		if len(e.Args) != len(mi.params) {
 			c.bag.Errorf(posOf(e), "method %q expects %d argument(s), found %d", e.Name, len(mi.params), len(e.Args))
 		}
-		for i, a := range e.Args {
-			if i < len(mi.params) {
-				c.checkExpr(a, mi.params[i])
-			} else {
-				c.synthExpr(a)
-			}
-		}
+		c.checkArgs(e.Args, mi.params, nil)
 		return c.record(e, mi.result)
 	}
 	c.bag.Errorf(posOf(e), "type variable %s has no method %q (add a `where %s: Interface` bound that provides it)", v.Name, e.Name, v.Name)
@@ -591,13 +579,7 @@ func (c *checker) synthIfaceMethodCall(con *types.Con, e *ast.MethodCall) types.
 		if len(e.Args) != len(mi.params) {
 			c.bag.Errorf(posOf(e), "method %q expects %d argument(s), found %d", e.Name, len(mi.params), len(e.Args))
 		}
-		for i, a := range e.Args {
-			if i < len(mi.params) {
-				c.checkExpr(a, mi.params[i])
-			} else {
-				c.synthExpr(a)
-			}
-		}
+		c.checkArgs(e.Args, mi.params, nil)
 		return c.record(e, mi.result)
 	}
 	c.bag.Errorf(posOf(e), "type %s has no method %q", con.Name, e.Name)

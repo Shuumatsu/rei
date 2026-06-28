@@ -586,9 +586,29 @@ func (e *emitter) unreachableDefault() *goast.CaseClause {
 	}}
 }
 
-// bindConFields binds a constructor pattern's simple sub-patterns to the matched
-// struct's fields (one level; nested destructuring is a later refinement). It
-// handles both positional `.C(p…)` and record-form `.C { f, f: p }` patterns.
+// irrefutableBinds returns the binding statements for a sub-pattern that a native
+// switch case has ALREADY discriminated on, so only its (irrefutable) bindings
+// remain. It routes through lowerPattern — the single source of truth for pattern
+// binding — so the native-switch paths no longer carry a parallel, weaker binder
+// (the System A / System B split-brain). For a well-typed program a residual
+// condition cannot occur here: patternNeedsIfChain routes every refutable nested
+// pattern to the if-chain path instead, so the only sub-patterns that reach a
+// native case are irrefutable. The existing visible marker is kept for that
+// unreachable case rather than silently dropping the test. bindPatternName emits
+// `name := …; _ = name`, so an unused payload binding never trips Go's "declared
+// and not used" (#24).
+func (e *emitter) irrefutableBinds(sub ast.Pattern, path goast.Expr) []goast.Stmt {
+	lowered := e.lowerPattern(sub, path, nil)
+	if lowered.cond != nil {
+		return []goast.Stmt{rawStmt("// match: nested pattern not yet supported (codegen)")}
+	}
+	return append(lowered.prologue, lowered.binds...)
+}
+
+// bindConFields binds a constructor pattern's sub-patterns to the matched struct's
+// fields, for both positional `.C(p…)` and record-form `.C { f, f: p }` patterns.
+// The type-switch case has already discriminated the variant, so each sub-pattern
+// is bound via the shared irrefutableBinds rather than a parallel binder.
 func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []goast.Stmt {
 	v := e.variants[ref.ADT+"."+ref.Variant]
 	if v == nil {
@@ -606,38 +626,19 @@ func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []g
 		if i >= len(v.Fields) {
 			break
 		}
-		field := variantFieldName(v.Fields[i], i)
-		switch sp := sub.(type) {
-		case *ast.BindPat:
-			// bindPatternName emits `name := …; _ = name` so an unused payload
-			// binding does not trip Go's "declared and not used" (#24).
-			stmts = append(stmts, e.bindPatternName(sp.Name, sel(ident(tmp), field))...)
-		case *ast.WildcardPat:
-			// nothing to bind
-		default:
-			stmts = append(stmts, rawStmt("// match: nested pattern not yet supported (codegen)"))
-		}
+		stmts = append(stmts, e.irrefutableBinds(sub, sel(ident(tmp), variantFieldName(v.Fields[i], i)))...)
 	}
 	return stmts
 }
 
 // bindFieldPat binds one record/record-variant field sub-pattern `fp` to the
 // already-selected Go field access `path`. Punning `{ f }` binds f; `{ f: p }`
-// binds p (one level).
+// binds p through the shared irrefutableBinds.
 func (e *emitter) bindFieldPat(fp *ast.FieldPat, path goast.Expr) []goast.Stmt {
-	// bindPatternName emits `name := …; _ = name` so an unused field binding does
-	// not trip Go's "declared and not used" (#24), matching the tuple-bind path.
 	if fp.Pat == nil { // punning `{ f }` binds f to the field
 		return e.bindPatternName(fp.Name, path)
 	}
-	switch sp := fp.Pat.(type) {
-	case *ast.BindPat:
-		return e.bindPatternName(sp.Name, path)
-	case *ast.WildcardPat:
-		return nil
-	default:
-		return []goast.Stmt{rawStmt("// match: nested record pattern not yet supported (codegen)")}
-	}
+	return e.irrefutableBinds(fp.Pat, path)
 }
 
 // recordMatchStmts lowers a match on a record scrutinee. A record has a single

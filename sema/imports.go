@@ -228,13 +228,7 @@ func (c *checker) checkFFIArgs(e *ast.MethodCall, who string, params []types.Typ
 		if len(e.Args) != len(params) {
 			c.bag.Errorf(posOf(e), "%s expects %d argument(s), found %d", who, len(params), len(e.Args))
 		}
-		for i, arg := range e.Args {
-			if i < len(params) {
-				c.checkExpr(arg, params[i])
-			} else {
-				c.synthExpr(arg)
-			}
-		}
+		c.checkArgs(e.Args, params, nil)
 		return
 	}
 	// Variadic: params[len-1] is the element type U; everything before it is fixed.

@@ -179,13 +179,7 @@ func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
 	if len(e.Args) != len(ft.Params) {
 		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", mod, e.Name, len(ft.Params), len(e.Args))
 	}
-	for i, arg := range e.Args {
-		if i < len(ft.Params) {
-			c.checkExpr(arg, ft.Params[i])
-		} else {
-			c.synthExpr(arg)
-		}
-	}
+	c.checkArgs(e.Args, ft.Params, nil)
 	return c.record(e, ft.Result)
 }
 

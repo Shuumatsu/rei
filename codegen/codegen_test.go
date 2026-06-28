@@ -107,6 +107,22 @@ fn main() -> Unit {
 	}
 }
 
+// TestDerivedEqADTConstructorComparisonUsesEqMethod locks in equality lowering
+// for sum-type constructor expressions. Raw Go `ColorRed{} != ColorBlue{}` is
+// invalid because the variants are different concrete structs; Rei equality must
+// compare through the derived ADT Eq method instead.
+func TestDerivedEqADTConstructorComparisonUsesEqMethod(t *testing.T) {
+	out := emit(t, "eq.rei", `type Color = Red | Blue derive(Eq)
+
+fn different() -> Bool {
+  Color.Red != Color.Blue
+}
+`)
+	if !strings.Contains(out, "return !(ColorRed{}).Eq(ColorBlue{})") {
+		t.Fatalf("derived ADT inequality should lower through Eq method, got:\n%s", out)
+	}
+}
+
 // TestReiShowNumericWidths locks in codegen-review M2: the reiShow runtime renders
 // every numeric width through strconv with the correct bit size (not a Go `%v`
 // fallback), so Int64/Uint/Float32/etc. render consistently with Int/Float.

@@ -874,19 +874,7 @@ func (c *checker) synthField(e *ast.FieldAccess) types.Type {
 		c.bag.Errorf(start, "record %s has no field %q", con.Name, e.Name)
 		return c.fresh()
 	}
-	return types.Substitute(fd.typ, paramSub(def, con.Args))
-}
-
-// paramSub maps a record's parameter variables to the concrete arguments of a
-// particular instance, for field-type substitution.
-func paramSub(def *recordDef, args []types.Type) map[*types.Var]types.Type {
-	sub := map[*types.Var]types.Type{}
-	for i, v := range def.params {
-		if i < len(args) {
-			sub[v] = args[i]
-		}
-	}
-	return sub
+	return types.Substitute(fd.typ, paramSubVars(def.params, con.Args))
 }
 
 func (c *checker) recordKey(tn ast.TypeName) string {
@@ -934,7 +922,7 @@ func (c *checker) synthRecordUpd(e *ast.RecordUpd) types.Type {
 		c.bag.Errorf(start, "type %s is not a record", con.Name)
 		return bt
 	}
-	sub := paramSub(def, con.Args)
+	sub := paramSubVars(def.params, con.Args)
 	for _, fi := range e.Fields {
 		c.checkOneFieldInit(fi, def, sub)
 	}
@@ -1036,14 +1024,27 @@ func (c *checker) synthCall(e *ast.Call) types.Type {
 		start, _ := e.Span()
 		c.bag.Errorf(start, "wrong number of arguments: expected %d, found %d", len(fn.Params), len(e.Args))
 	}
-	for i, arg := range e.Args {
-		if i < len(fn.Params) {
-			c.checkExpr(arg, fn.Params[i])
-		} else {
-			c.synthExpr(arg)
-		}
-	}
+	c.checkArgs(e.Args, fn.Params, nil)
 	return fn.Result
+}
+
+// checkArgs type-checks each positional argument against its corresponding
+// parameter type, synthesizing any surplus arguments. Arity is reported by the
+// caller (with a context-specific message), so a mismatched count still has its
+// overlapping prefix checked. When sub is non-nil each parameter is instantiated
+// through it, matching the lazy per-argument substitution the call sites used.
+func (c *checker) checkArgs(args []ast.Expr, params []types.Type, sub map[*types.Var]types.Type) {
+	for i, a := range args {
+		if i >= len(params) {
+			c.synthExpr(a)
+			continue
+		}
+		p := params[i]
+		if sub != nil {
+			p = types.Substitute(p, sub)
+		}
+		c.checkExpr(a, p)
+	}
 }
 
 // pipeDesugar rewrites `x |> rhs` into a plain application with x prepended
