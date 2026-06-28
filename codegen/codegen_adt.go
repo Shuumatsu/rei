@@ -93,11 +93,17 @@ func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
 	if con, ok := scrutT.(*types.Con); ok && e.isADT(con) {
 		return e.typeSwitchStmts(x, con, rt)
 	}
+	// Records and tuples have no idiomatic Go switch form; they lower to the same
+	// if-chain the general path emits. A refutable tuple/record arm (any literal
+	// sub-pattern) already routes here via matchNeedsIfChain, so the dedicated
+	// emitters only ever handled the all-irrefutable case — route that through
+	// ifChainMatchStmts (driven by lowerPattern) too, rather than keeping parallel
+	// binders. Behaviour-preserving; removes the System A / System B duplication.
 	if con, ok := scrutT.(*types.Con); ok && e.info.Records[con.Name] {
-		return e.recordMatchStmts(x, rt)
+		return e.ifChainMatchStmts(x, scrutT, rt)
 	}
 	if _, ok := scrutT.(*types.Tuple); ok {
-		return e.tupleMatchStmts(x, rt)
+		return e.ifChainMatchStmts(x, scrutT, rt)
 	}
 	return e.valueSwitchStmts(x, rt)
 }
@@ -414,83 +420,6 @@ func declaresName(body []goast.Stmt) bool {
 	return false
 }
 
-// tupleMatchStmts lowers a match on a tuple scrutinee to an if-else chain. A
-// tuple has a single shape, so each arm destructures it and tests only its
-// refutable (literal) element sub-patterns; an arm whose pattern is irrefutable
-// (binders/wildcards) always matches and ends the chain.
-func (e *emitter) tupleMatchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
-	tmp := e.freshTmp()
-	out := []goast.Stmt{define(ident(tmp), e.expr(x.Scrutinee))}
-	matched := false
-	for _, arm := range x.Arms {
-		for _, pat := range flattenOr(arm.Pat) {
-			cond := e.tuplePatCond(pat, ident(tmp))
-			// tuplePatCond must run in the enclosing scope (it reads no bindings);
-			// emitArm scopes the binders + body so each arm renames independently.
-			body := e.emitArm(
-				func() []goast.Stmt { return e.tuplePatBinds(pat, ident(tmp)) },
-				func() []goast.Stmt { return e.armBody(arm, rt) },
-			)
-			if cond == nil { // irrefutable arm: always matches, so the chain ends
-				// Wrap in a Go block so the arm's bindings get their own scope (the
-				// emitArm logical scope). Without the surrounding IIFE this match is
-				// inlined into the enclosing function, where an arm binder that reuses a
-				// parameter/outer name (e.g. `(a, b)` with a parameter `a`) would
-				// otherwise collide in the function's own Go scope.
-				out = append(out, blockIfBinds(body))
-				matched = true
-				break
-			}
-			out = append(out, &goast.IfStmt{Cond: cond, Body: &goast.BlockStmt{List: body}})
-		}
-		if matched {
-			break
-		}
-	}
-	if !matched { // every arm was refutable (the checker proved exhaustiveness)
-		out = append(out, &goast.ExprStmt{X: call(ident("panic"), strLit("unreachable: non-exhaustive match"))})
-	}
-	return out
-}
-
-// tuplePatCond builds the boolean test for a tuple-match arm: the conjunction of
-// equality checks for the pattern's literal elements. It returns nil when the
-// pattern is irrefutable (only binders/wildcards/nested-irrefutable tuples).
-func (e *emitter) tuplePatCond(p ast.Pattern, path goast.Expr) goast.Expr {
-	switch p := p.(type) {
-	case *ast.LitPat:
-		return &goast.BinaryExpr{X: path, Op: gotoken.EQL, Y: litPatGo(p)}
-	case *ast.TuplePat:
-		var cond goast.Expr
-		for i, sub := range p.Elems {
-			c := e.tuplePatCond(sub, sel(path, "F"+strconv.Itoa(i)))
-			switch {
-			case c == nil:
-			case cond == nil:
-				cond = c
-			default:
-				cond = &goast.BinaryExpr{X: cond, Op: gotoken.LAND, Y: c}
-			}
-		}
-		return cond
-	default:
-		return nil // WildcardPat / BindPat (and unsupported sub-patterns) match unconditionally
-	}
-}
-
-// tuplePatBinds binds the binders of a tuple-match arm's pattern.
-func (e *emitter) tuplePatBinds(p ast.Pattern, path goast.Expr) []goast.Stmt {
-	switch p := p.(type) {
-	case *ast.BindPat:
-		g := e.declare(p.Name)
-		return []goast.Stmt{define(ident(g), path), blank(ident(g))}
-	case *ast.TuplePat:
-		return e.bindTuplePat(p, path)
-	default:
-		return nil // WildcardPat / LitPat bind nothing
-	}
-}
-
 func (e *emitter) isADT(con *types.Con) bool {
 	for k := range e.variants {
 		if strings.HasPrefix(k, con.Name+".") {
@@ -639,45 +568,6 @@ func (e *emitter) bindFieldPat(fp *ast.FieldPat, path goast.Expr) []goast.Stmt {
 		return e.bindPatternName(fp.Name, path)
 	}
 	return e.irrefutableBinds(fp.Pat, path)
-}
-
-// recordMatchStmts lowers a match on a record scrutinee. A record has a single
-// shape, so a record-destructuring `{ … }` or binder pattern is irrefutable and
-// the first arm always matches (literal/nested record sub-patterns are not yet
-// supported, mirroring constructor patterns).
-func (e *emitter) recordMatchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
-	tmp := e.freshTmp()
-	out := []goast.Stmt{define(ident(tmp), e.expr(x.Scrutinee))}
-	if len(x.Arms) == 0 {
-		return out
-	}
-	arm := x.Arms[0]
-	pat := flattenOr(arm.Pat)[0]
-	armStmts := e.emitArm(
-		func() []goast.Stmt { return e.recordPatBinds(pat, ident(tmp)) },
-		func() []goast.Stmt { return e.armBody(arm, rt) },
-	)
-	// The arm's field binders get their own scope (a block) when they declare Go
-	// names, so an inlined record match (no IIFE) cannot collide with a
-	// parameter/outer binding of the same name.
-	return append(out, blockIfBinds(armStmts))
-}
-
-// recordPatBinds binds a record scrutinee's fields for a `{ … }` destructuring or
-// a whole-value binder pattern.
-func (e *emitter) recordPatBinds(p ast.Pattern, path goast.Expr) []goast.Stmt {
-	switch p := p.(type) {
-	case *ast.RecordPat:
-		var out []goast.Stmt
-		for _, fp := range p.Fields {
-			out = append(out, e.bindFieldPat(fp, sel(path, exported(fp.Name)))...)
-		}
-		return out
-	case *ast.BindPat:
-		return e.bindPatternName(p.Name, path)
-	default: // wildcard binds nothing
-		return nil
-	}
 }
 
 func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {

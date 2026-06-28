@@ -41,6 +41,51 @@ fn main() -> Unit {
 `,
 		},
 		{
+			// All-binder tuple/record match (no literal sub-patterns) — the
+			// irrefutable case the now-removed dedicated emitters uniquely handled,
+			// which routes through ifChainMatchStmts after the pattern-emitter
+			// unification. Asserts it still compiles and binds correctly.
+			name: "irrefutable-tuple-and-record-match",
+			src: `
+fn bad() -> Unit {
+  let xs = ([] : List<Int>)
+  print_int(xs[0])
+}
+
+fn sum(t: (Int, Int)) -> Int {
+  match t {
+    (a, b) -> a + b
+  }
+}
+
+fn swap(t: (Int, Int)) -> (Int, Int) {
+  match t {
+    (a, b) -> (b, a)
+  }
+}
+
+type Point = { x: Int, y: Int }
+
+fn px(p: Point) -> Int {
+  match p {
+    { x, y } -> x + y
+  }
+}
+
+fn expect(got: Int, want: Int) -> Unit {
+  if got == want { print_int(1) } else { bad() }
+}
+
+fn main() -> Unit {
+  expect(sum((3, 4)), 7)
+  let s = swap((1, 2))
+  expect(s.0, 2)
+  expect(s.1, 1)
+  expect(px(Point { x: 10, y: 5 }), 15)
+}
+`,
+		},
+		{
 			name: "nested-constructor-patterns",
 			src: `
 fn bad() -> Unit {
