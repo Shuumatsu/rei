@@ -131,12 +131,32 @@ func F[constraints(Q)](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }
 ```
 `pub` ⇒ an exported (capitalized) Go name; private ⇒ a lowercase name.
 
-**Methods** `impl D<ā> { fn m(self, x̄:τ̄)->τ_r … }` emit Go methods on the (possibly generic)
-receiver — `func (r ⟦self⟧D[Ā]) M(x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }`, where `⟦self⟧` is `*` for `&mut self`
-(a pointer receiver) and empty for `self`/`&self`. A method declares **no** type parameters of its
-own (Go forbids it); the receiver supplies `Ā`. For a sum type the method signature is also listed
-in `D`'s Go interface (§3, ADT) and each variant gets a thin delegating method. A method call on a
-constrained type parameter (the `where v: I<σ̄>` case, `S-MethodVar`) lowers identically to `⟦v⟧.M(…)`.
+**Methods** `impl D<ā> { fn m(self, x̄:τ̄)->τ_r … }` lower to a **shared free function** that takes
+the receiver as its first argument and carries the type parameters — the owner's `Ā` followed by
+the method's own `B̄` (a generic method):
+```go
+func mD[Ā constraints(Q_D), B̄ any](r ⟦self⟧D[Ā], x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }   // mD = reimethod_D_m
+```
+plus a Go **method** that delegates to it. Because a Go method cannot declare type parameters, the
+method's own `B̄` are **erased to `any`** on that method (and on the §3 interface entry for a sum
+type); the receiver supplies `Ā`:
+```go
+func (r ⟦self⟧D[Ā]) M(x̂ ⟦τ̄⟧[B̄↦any]) ⟦τ_r⟧[B̄↦any] { return mD[Ā, any…](r, x̂) }
+```
+`⟦self⟧` is `*` for `&mut self` (a pointer receiver) and empty for `self`/`&self`; for a sum type
+the receiver is the ADT interface value. A **call** `e.m(ē)` lowers to the shared free function
+with explicit type arguments — `mD[⟦Ā⟧, ⟦B̄⟧](⟦e⟧, ⟦ē⟧)` — so the result stays fully typed even
+where Go could not infer a parameter that occurs only inside the interface-typed receiver; the
+erased Go method is therefore a method-set entry (structural satisfaction, dynamic dispatch) rather
+than the path of a static call. For a non-generic method (`B̄` empty) this is exactly the prior
+form: `mD[Ā]` and `M`, neither erased. A method call on a constrained type parameter (the
+`where v: I<σ̄>` case, `S-MethodVar`) lowers to `⟦v⟧.M(…)`.
+
+> **Note.** Dynamic dispatch of a generic method is type-erased: through the boxed interface its
+> result is `any`, and a method whose own type parameter appears in a callback parameter (e.g.
+> `f: fn(a) -> b`) cannot be invoked dynamically (Go function types are invariant, so the erased
+> `func(A) any` does not accept a concrete `func(A) B`). Static calls — the common case — go to the
+> shared free function and are unaffected.
 
 **Tuples.** `TupleN[A1,…,An] struct { F0 A1; …; F{N-1} An }` is generated on demand;
 `(e₁,…,eₙ)` translates to `TupleN[…]{⟦e₁⟧,…}`; a tuple pattern projects the fields.
@@ -156,6 +176,7 @@ constrained type parameter (the `where v: I<σ̄>` case, `S-MethodVar`) lowers i
 ⟦(e:τ)⟧          = ⟦e⟧
 ⟦D.C(ē)⟧         = DC[…]{ ⟦ē⟧ }
 ⟦{ s̄; e }⟧       = a Go block: ⟦s̄⟧ … ; result via the enclosing return/assign
+⟦unsafe { s̄ }⟧   = ⟦{ s̄ }⟧                        (transparent: the marker has no runtime)
 ```
 
 **`match`** `match e { pᵢ -> eᵢ }` on an ADT scrutinee → a Go type-switch; a wildcard

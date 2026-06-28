@@ -2,12 +2,12 @@
 // bind a and b in the body; both a bare destructuring closure and one passed to
 // list.map must emit defined identifiers.
 fn apply2(f: fn((Int, Int)) -> Int, p: (Int, Int)) -> Int {
-  f(p)
+    f(p)
 }
 
 fn main() -> Unit {
-  let add: fn((Int, Int)) -> Int = |(a, b)| a + b
-  let pairs = [(1, 2), (3, 4)]
-  let sums = list.map(pairs, |(a, b)| a + b)
-  print_int(apply2(add, (10, 20)) + list.len(sums))
+    let add: fn((Int, Int)) -> Int = |(a, b)| a + b
+    let pairs = [(1, 2), (3, 4)]
+    let sums = list.map(pairs, |(a, b)| a + b)
+    print_int(apply2(add, (10, 20)) + list.len(sums))
 }

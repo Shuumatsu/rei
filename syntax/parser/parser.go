@@ -655,6 +655,25 @@ func (p *parser) parseReceiver() ast.Receiver {
 	return ast.RecvValue
 }
 
+// parseReceiverOpt parses a method receiver (`self`/`&self`/`&mut self`) if one is
+// present, else returns RecvNone without consuming — the method is an associated
+// function. A receiver is unambiguous: a parameter starts with an identifier, never
+// `self` (a keyword) or a leading `&`.
+func (p *parser) parseReceiverOpt() ast.Receiver {
+	if _, ok := p.accept(token.AMP); ok {
+		if _, ok := p.accept(token.MUT); ok {
+			p.expect(token.SELF)
+			return ast.RecvRefMut
+		}
+		p.expect(token.SELF)
+		return ast.RecvRef
+	}
+	if _, ok := p.accept(token.SELF); ok {
+		return ast.RecvValue
+	}
+	return ast.RecvNone
+}
+
 func (p *parser) parseMethodSig() *ast.MethodSig {
 	start := p.at().Pos
 	p.expect(token.FN)
@@ -731,14 +750,21 @@ func (p *parser) parseMethod() *ast.Method {
 	}
 	p.expect(token.LPAREN)
 	p.pushSuppress(true)
-	m.Recv = p.parseReceiver()
-	for {
-		if _, ok := p.accept(token.COMMA); !ok {
-			break
+	// A method's first parameter may be a receiver (`self`/`&self`/`&mut self`); if
+	// it is not, this is an *associated function* (no receiver, RecvNone), and the
+	// first item in the list is an ordinary parameter with no leading comma.
+	m.Recv = p.parseReceiverOpt()
+	needComma := m.Recv != ast.RecvNone
+	for !p.is(token.RPAREN) {
+		if needComma {
+			if _, ok := p.accept(token.COMMA); !ok {
+				break
+			}
+			if p.is(token.RPAREN) {
+				break // trailing comma
+			}
 		}
-		if p.is(token.RPAREN) {
-			break
-		}
+		needComma = true
 		ps := p.at().Pos
 		pname := p.expect(token.IDENT)
 		p.expect(token.COLON)

@@ -32,12 +32,12 @@ func main() {
 		return a + b
 	}
 	pairs := []Tuple2[int, int]{Tuple2[int, int]{1, 2}, Tuple2[int, int]{3, 4}}
-	sums := reilib_list_map(pairs, func(__m2 Tuple2[int, int]) int {
+	sums := reilib_list_map[Tuple2[int, int], int](pairs, func(__m2 Tuple2[int, int]) int {
 		a := __m2.F0
 		_ = a
 		b := __m2.F1
 		_ = b
 		return a + b
 	})
-	fmt.Println(apply2(add, Tuple2[int, int]{10, 20}) + reilib_list_len(sums))
+	fmt.Println(apply2(add, Tuple2[int, int]{10, 20}) + reilib_list_len[int](sums))
 }

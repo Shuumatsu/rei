@@ -26,6 +26,11 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 		panic(unsupportedErr("internal: unresolved constructor"))
 	}
 	e.noteADT(ref.ADT)
+	// A constructor used as a VALUE (form A) has a function type: η-expand it to
+	// `func(fields…) D { return DCtor[…]{fields} }`.
+	if ft, ok := types.Force(e.info.Types[x]).(*types.Fn); ok {
+		return e.constructorValue(ref, ft)
+	}
 	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), e.typeArgsOf(x))}
 	if x.Fields != nil {
 		// Record-form `C { f: e, … }`: a keyed composite literal (a record variant
@@ -37,6 +42,27 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 	}
 	lit.Elts = e.exprs(x.Args) // positional, in field order
 	return lit
+}
+
+// constructorValue η-expands a constructor used as a value into a closure that
+// builds the variant: `func(__a0 T0, …) D[…] { return DCtor[…]{__a0, …} }`. Both
+// positional and record variants build a positional Go struct literal (the Go
+// struct's fields are in declaration order).
+func (e *emitter) constructorValue(ref *sema.ConRef, ft *types.Fn) goast.Expr {
+	var targs []goast.Expr
+	if con, ok := types.Force(ft.Result).(*types.Con); ok {
+		targs = e.goTypeArgs(con.Args)
+	}
+	params := &goast.FieldList{}
+	args := make([]goast.Expr, len(ft.Params))
+	for i, pt := range ft.Params {
+		name := "__a" + strconv.Itoa(i)
+		params.List = append(params.List, field(name, e.goType(pt)))
+		args[i] = ident(name)
+	}
+	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), targs), Elts: args}
+	fnType := &goast.FuncType{Params: params, Results: results(e.goType(ft.Result))}
+	return &goast.FuncLit{Type: fnType, Body: &goast.BlockStmt{List: []goast.Stmt{ret(lit)}}}
 }
 
 // noteADT records runtime/import requirements whenever an ADT is constructed or

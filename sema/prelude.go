@@ -102,7 +102,31 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 
 	list := func(t types.Type) types.Type { return &types.Con{Name: "List", Args: []types.Type{t}} }
 	chanT := func(t types.Type) types.Type { return &types.Con{Name: "Chan", Args: []types.Type{t}} }
+	mapT := func(k, v types.Type) types.Type { return &types.Con{Name: "Map", Args: []types.Type{k, v}} }
+	opt := func(t types.Type) types.Type { return &types.Con{Name: "Option", Args: []types.Type{t}} }
 	fn := func(ps []types.Type, r types.Type) types.Type { return &types.Fn{Params: ps, Result: r} }
+	// keyVal builds a (k, v) scheme with k: Comparable — the Map key bound. The Go
+	// runtime constrains K to `comparable`, so the call site needs only the bound.
+	keyVal := func(params func(k, v *types.Var) []types.Type, result func(k, v *types.Var) types.Type) *types.Scheme {
+		k, v := &types.Var{Name: "k"}, &types.Var{Name: "v"}
+		return &types.Scheme{
+			Vars:   []*types.Var{k, v},
+			Bounds: map[*types.Var][]*types.Con{k: {{Name: "Comparable"}}},
+			Type:   fn(params(k, v), result(k, v)),
+		}
+	}
+	switch module + "." + name {
+	case "map.empty": // build an empty map: () -> Map<k, v>
+		return keyVal(func(k, v *types.Var) []types.Type { return nil }, func(k, v *types.Var) types.Type { return mapT(k, v) }), true
+	case "map.set": // insert/update, returning the map: (Map<k,v>, k, v) -> Map<k,v>
+		return keyVal(func(k, v *types.Var) []types.Type { return []types.Type{mapT(k, v), k, v} }, func(k, v *types.Var) types.Type { return mapT(k, v) }), true
+	case "map.get": // look up a key: (Map<k,v>, k) -> Option<v>
+		return keyVal(func(k, v *types.Var) []types.Type { return []types.Type{mapT(k, v), k} }, func(k, v *types.Var) types.Type { return opt(v) }), true
+	case "map.len": // number of entries: (Map<k,v>) -> Int
+		return keyVal(func(k, v *types.Var) []types.Type { return []types.Type{mapT(k, v)} }, func(k, v *types.Var) types.Type { return types.Int }), true
+	case "map.contains": // key membership: (Map<k,v>, k) -> Bool
+		return keyVal(func(k, v *types.Var) []types.Type { return []types.Type{mapT(k, v), k} }, func(k, v *types.Var) types.Type { return types.Bool }), true
+	}
 	switch module + "." + name {
 	case "list.map":
 		a, b := &types.Var{Name: "a"}, &types.Var{Name: "b"}
@@ -175,7 +199,14 @@ func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
 		c.bag.Errorf(posOf(e), "module %s has no function %q", mod, e.Name)
 		return c.fresh()
 	}
-	ft := types.Force(c.instantiate(sch, posOf(e))).(*types.Fn)
+	inst, targs := c.instantiateArgs(sch, posOf(e))
+	if len(targs) > 0 {
+		// Record the instantiation so codegen can emit explicit Go type arguments on
+		// the combinator call (e.g. result.Map[A, B, E]). Go cannot infer a parameter
+		// that occurs only inside the interface-typed Result/Option argument.
+		c.info.CallTypeArgs[e] = targs
+	}
+	ft := types.Force(inst).(*types.Fn)
 	if len(e.Args) != len(ft.Params) {
 		c.bag.Errorf(posOf(e), "%s.%s expects %d argument(s), found %d", mod, e.Name, len(ft.Params), len(e.Args))
 	}

@@ -73,7 +73,9 @@ p ::= _ | ℓ | x | D.C(p,…) | .C(p,…) | (p,…) | [p,…,..x?] | p|p | x@p
 
 `use`, `|>`, and `if let` are **surface sugar**: they are eliminated by elaboration
 (`DYNAMICS.md` §1) before or during typing and have no primitive typing rule here. They
-are typed as their desugarings.
+are typed as their desugarings. `unsafe { s̄ }` is likewise transparent — it is typed
+exactly as the block `{ s̄ }` and lowers to it (`DYNAMICS.md` §4); the marker only signals
+intent and adds no typing or runtime of its own in v1.
 
 ---
 
@@ -143,7 +145,11 @@ pointer-receiver (`&mut self`) method belongs to the method set of `&mut D` only
 A bound `K = κ₁+…+κₙ` is satisfied iff each `κᵢ` is (conjunction). The built-in facts
 (`E-Builtin`) enumerate which concrete types are `Comparable`/`Ord`/… and which `derive`
 or method definition provides `Eq`/`Show`/… (the `derive` table in Σ). Entailment consults
-only the declared `Ξ` and Σ; bounds are never inferred from usage.
+only the declared `Ξ` and Σ; bounds are never inferred from usage. `derive(Ord)` carries a
+**field obligation**: every field of the type must itself be `Ord` (codegen emits a
+lexicographic comparator, and Go has no generic ordering), so `derive(Ord)` on a type with a
+non-`Ord` field (e.g. a `List` or `Bool` field) is rejected. The other derivations have
+generic runtimes and impose no field obligation.
 
 ---
 
@@ -217,8 +223,17 @@ Interface satisfaction is the structural relation `E-Iface` (§5), not method lo
 receiver is a **type variable** `a`, `S-MethodVar` instead resolves `m` through an interface named
 in a `where a: I<σ̄>` bound (`Ξ`), using `I`'s method set instantiated at `σ̄`; this is the
 static-dispatch counterpart and lowers to a call on the Go constrained type parameter. A method on
-a generic type may use only the owner's type parameters — a signature mentioning any other type
-variable is rejected as a *generic method* (no Go representation; use a free function).
+a generic type may also introduce **its own** type variables beyond the owner's — a *generic
+method*. They are unbounded (a method has no `where` clause) and rigid in the body; a call
+instantiates them like any scheme (`S-Var`). It lowers to a free function carrying them
+(`DYNAMICS.md` §3), so it has a Go representation. An **interface** method, however, may mention
+only the interface's own parameters (a Go interface method cannot be generic).
+
+A method may also be called **on the type**, with its receiver as the first argument — uniform
+function call: `D.m(e, ē)` is typed exactly as `e.m(ē)` (the receiver `e` is checked against `D`,
+a `&mut self` method requires it to be a mutable place), and an associated function `D.f(ē)` is the
+no-receiver case of the same form. Both lower through the receiver-as-zeroth-argument shape
+(`DYNAMICS.md` §3): `D.m(e, ē) ⇒ ⟦e.m(ē)⟧`.
 
 A block synthesizes from its result expression after threading its statements (§8):
 
@@ -348,11 +363,13 @@ run `derive` to populate the method table); typing is **pass 2**.
 inferred), the body is *checked* against `τ_r` with the parameters **rigid**, and every
 type that appears must be `ok` — so an undeclared capability surfaces as a failed `WF`/`⊨`
 obligation that names the missing `where`. `impl D<ā>` is `ok` iff `D` is declared in the current
-module and each method is well-formed: a unique name, a valid receiver, and a signature mentioning
-only `ā` (the owner's type parameters) plus concrete types — any other type variable is rejected as
-a *generic method* (no Go representation; use a free function). Inside each body the owner's
-declared bounds `Q_D` are in scope (`Ξ = (ā : Q_D)`); a method adds no parameters or bounds of its
-own. An `interface I<b̄>: J̄ { … }` is `ok` iff its method signatures mention only `b̄`, every
+module and each method is well-formed: a unique name and a valid receiver. A method's signature
+may mention `ā` (the owner's type parameters), concrete types, **and** type variables of its own
+— a *generic method*. Inside each body the owner's declared bounds `Q_D` are in scope, together
+with the method's own type variables, **unbounded**, as additional rigid parameters
+(`Ξ = (ā : Q_D), (b̄ : ∅)`); a method declares no `where` clause, so it adds no bounds. An
+`interface I<b̄>: J̄ { … }` is `ok` iff its method signatures mention only `b̄` (an interface
+method cannot be generic), every
 embedded `J̄` is an interface, and embedding is acyclic. A program is `ok` iff Σ is coherent (no
 duplicate constructor, and at most one method of a given name per type — counting embedded methods)
 and every declaration is `ok`.

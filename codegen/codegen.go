@@ -37,6 +37,7 @@ type emitter struct {
 	variants       map[string]*ast.Variant   // "ADT.Variant" -> variant (field names/order)
 	adtVariants    map[string][]*ast.Variant // ADT name -> variants in declaration order
 	eqTypes        map[string]bool           // declared type name -> has derived Eq method
+	ordTypes       map[string]bool           // declared type name -> has derived Ord (a generated comparator)
 	typeParamNames map[string][]string       // type name -> its parameter names
 	interfaces     map[string]bool           // declared interface names (for bound -> Go constraint)
 	methodsOf      map[string][]*ast.Method  // type name -> methods defined on it (its impl blocks)
@@ -44,7 +45,8 @@ type emitter struct {
 	tmp            int                       // counter for generated temporaries
 	scopes         []map[string]string       // shadow-renaming scope stack (DYNAMICS.md §5)
 	shadowN        int
-	place          placement // where a tail value goes (default: return)
+	place          placement       // where a tail value goes (default: return)
+	eraseTParams   map[string]bool // method type params to render as `any` (generic-method Go method/interface entry)
 
 	// Runtime usage tracking, to emit only the prelude the program needs.
 	usedOption    bool
@@ -98,6 +100,7 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 		variants:       map[string]*ast.Variant{},
 		adtVariants:    map[string][]*ast.Variant{},
 		eqTypes:        map[string]bool{},
+		ordTypes:       map[string]bool{},
 		typeParamNames: map[string][]string{},
 		interfaces:     map[string]bool{"Error": true}, // prelude Error -> Go `error`
 		methodsOf:      map[string][]*ast.Method{},
@@ -121,6 +124,9 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 			e.typeParamNames[d.Name] = d.Params
 			if derives(d, "Eq") {
 				e.eqTypes[d.Name] = true
+			}
+			if derives(d, "Ord") {
+				e.ordTypes[d.Name] = true
 			}
 			if sum, ok := d.Body.(*ast.SumBody); ok {
 				e.adtVariants[d.Name] = sum.Variants
@@ -149,6 +155,9 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 			q := mod.GoPkgName + "." + t.Name
 			if t.Derives["Eq"] {
 				e.eqTypes[q] = true
+			}
+			if t.Derives["Ord"] {
+				e.ordTypes[q] = true
 			}
 			if !t.IsSum {
 				continue
@@ -291,7 +300,163 @@ func (e *emitter) typeDecl(td *ast.TypeDecl) []goast.Decl {
 	if len(td.Derives) > 0 {
 		decls = append(decls, e.deriveMethods(td)...)
 	}
+	if derives(td, "Ord") {
+		decls = append(decls, e.deriveOrd(td)...)
+	}
 	return decls
+}
+
+// deriveOrd emits the lexicographic comparator a `derive(Ord)` type uses for
+// `<`/`>`/`<=`/`>=` (Go has no generic ordering, so a function is generated). It
+// produces `reiCmp_T(a, b) int` returning negative / zero / positive, comparing
+// variants by declaration order (a rank function) and then fields left-to-right;
+// each field is compared with `cmp.Compare` (an ordered primitive or an Ord-bounded
+// type parameter) or recursively with the field type's own `reiCmp_` (a nested
+// Ord-deriving type). sema has already checked every field is Ord.
+func (e *emitter) deriveOrd(td *ast.TypeDecl) []goast.Decl {
+	switch body := td.Body.(type) {
+	case *ast.RecordBody:
+		var fcs []fieldCmp
+		for _, f := range body.Fields {
+			fcs = append(fcs, fieldCmp{typ: f.Type, x: sel(ident("a"), exported(f.Name)), y: sel(ident("b"), exported(f.Name))})
+		}
+		return []goast.Decl{e.cmpFnDecl(td, ordCmpName(td.Name), e.cmpFields(fcs))}
+	case *ast.SumBody:
+		return e.deriveOrdADT(td, body)
+	}
+	return nil
+}
+
+// cmpFnDecl builds a `func reiCmp_T[params](a, b T) int` shell with the given body.
+func (e *emitter) cmpFnDecl(td *ast.TypeDecl, name string, body []goast.Stmt) *goast.FuncDecl {
+	selfT := func() goast.Expr { return instantiate(ident(td.Name), typeParamArgs(td.Params)) }
+	return &goast.FuncDecl{
+		Name: ident(name),
+		Type: &goast.FuncType{
+			TypeParams: e.boundedTypeParams(td.Name, td.Params),
+			Params:     &goast.FieldList{List: []*goast.Field{field("a", selfT()), field("b", selfT())}},
+			Results:    results(ident("int")),
+		},
+		Body: &goast.BlockStmt{List: body},
+	}
+}
+
+// deriveOrdADT emits a sum type's comparator plus its rank function (variant index
+// by declaration order). The comparator orders by rank first, then field-wise
+// within the same variant.
+func (e *emitter) deriveOrdADT(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
+	params := td.Params
+	variantT := func(v *ast.Variant) goast.Expr { return instantiate(ident(td.Name+v.Name), typeParamArgs(params)) }
+
+	// reiRank_T(s) int — the variant's declaration index.
+	rankSwitch := &goast.TypeSwitchStmt{Assign: &goast.ExprStmt{X: &goast.TypeAssertExpr{X: ident("s")}}, Body: &goast.BlockStmt{}}
+	for i, v := range sum.Variants {
+		rankSwitch.Body.List = append(rankSwitch.Body.List, &goast.CaseClause{
+			List: []goast.Expr{variantT(v)}, Body: []goast.Stmt{ret(intLit(i))},
+		})
+	}
+	rankFn := &goast.FuncDecl{
+		Name: ident(ordRankName(td.Name)),
+		Type: &goast.FuncType{
+			TypeParams: e.boundedTypeParams(td.Name, params),
+			Params:     &goast.FieldList{List: []*goast.Field{field("s", instantiate(ident(td.Name), typeParamArgs(params)))}},
+			Results:    results(ident("int")),
+		},
+		Body: &goast.BlockStmt{List: []goast.Stmt{rankSwitch, ret(intLit(0))}},
+	}
+
+	// reiCmp_T(a, b) int — rank first, then fields within the matched variant.
+	e.imports["cmp"] = true
+	rankCall := func(arg goast.Expr) goast.Expr {
+		return call(instantiate(ident(ordRankName(td.Name)), typeParamArgs(params)), arg)
+	}
+	body := []goast.Stmt{&goast.IfStmt{
+		Init: &goast.AssignStmt{Lhs: []goast.Expr{ident("__ra"), ident("__rb")}, Tok: gotoken.DEFINE, Rhs: []goast.Expr{rankCall(ident("a")), rankCall(ident("b"))}},
+		Cond: binaryExpr(token.NEQ, ident("__ra"), ident("__rb")),
+		Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(qualified("cmp", "Compare"), ident("__ra"), ident("__rb")))}},
+	}}
+	if anyVariantHasFields(sum) {
+		sw := &goast.TypeSwitchStmt{Assign: define(ident("x"), &goast.TypeAssertExpr{X: ident("a")}), Body: &goast.BlockStmt{}}
+		for _, v := range sum.Variants {
+			var caseBody []goast.Stmt
+			if len(v.Fields) == 0 {
+				caseBody = []goast.Stmt{ret(intLit(0))} // same rank, no fields ⇒ equal
+			} else {
+				caseBody = append(caseBody, define(ident("y"), &goast.TypeAssertExpr{X: ident("b"), Type: variantT(v)}))
+				var fcs []fieldCmp
+				for i, f := range v.Fields {
+					fname := variantFieldName(f, i)
+					fcs = append(fcs, fieldCmp{typ: f.Type, x: sel(ident("x"), fname), y: sel(ident("y"), fname)})
+				}
+				caseBody = append(caseBody, e.cmpFields(fcs)...)
+			}
+			sw.Body.List = append(sw.Body.List, &goast.CaseClause{List: []goast.Expr{variantT(v)}, Body: caseBody})
+		}
+		body = append(body, sw)
+	}
+	body = append(body, ret(intLit(0)))
+	return []goast.Decl{rankFn, e.cmpFnDecl(td, ordCmpName(td.Name), body)}
+}
+
+func anyVariantHasFields(sum *ast.SumBody) bool {
+	for _, v := range sum.Variants {
+		if len(v.Fields) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ordCmpName / ordRankName are the generated comparator and rank functions for a
+// derive(Ord) type.
+func ordCmpName(name string) string  { return "reiCmp_" + strings.ReplaceAll(name, ".", "_") }
+func ordRankName(name string) string { return "reiRank_" + strings.ReplaceAll(name, ".", "_") }
+
+func intLit(n int) goast.Expr { return &goast.BasicLit{Kind: gotoken.INT, Value: strconv.Itoa(n)} }
+
+// fieldCmp is one field comparison: the field's source type and the two operands.
+type fieldCmp struct {
+	typ  ast.Type
+	x, y goast.Expr
+}
+
+// cmpFields lowers a lexicographic comparison of an ordered field list to Go: every
+// field but the last is `if __c := cmp(x,y); __c != 0 { return __c }`, the last is
+// `return cmp(x,y)`; an empty list returns 0.
+func (e *emitter) cmpFields(fields []fieldCmp) []goast.Stmt {
+	if len(fields) == 0 {
+		return []goast.Stmt{ret(intLit(0))}
+	}
+	var out []goast.Stmt
+	for i, f := range fields {
+		cmp := e.cmpFieldExpr(f.typ, f.x, f.y)
+		if i == len(fields)-1 {
+			out = append(out, ret(cmp))
+			break
+		}
+		out = append(out, &goast.IfStmt{
+			Init: define(ident("__c"), cmp),
+			Cond: binaryExpr(token.NEQ, ident("__c"), intLit(0)),
+			Body: &goast.BlockStmt{List: []goast.Stmt{ret(ident("__c"))}},
+		})
+	}
+	return out
+}
+
+// cmpFieldExpr compares one field to an `int`: a nested Ord-deriving type via its
+// own comparator (recursively), otherwise via cmp.Compare (an ordered primitive or
+// an Ord-bounded type parameter). sema guarantees the field type is Ord, so these
+// are the only shapes that reach here.
+func (e *emitter) cmpFieldExpr(t ast.Type, x, y goast.Expr) goast.Expr {
+	if nt, ok := t.(*ast.NamedType); ok && nt.Module == "" && (e.isADTName(nt.Name) || e.info.Records[nt.Name]) {
+		args := make([]goast.Expr, len(nt.Args))
+		for i, a := range nt.Args {
+			args[i] = e.goTypeAST(a)
+		}
+		return call(instantiate(ident(ordCmpName(nt.Name)), args), x, y)
+	}
+	e.imports["cmp"] = true
+	return call(qualified("cmp", "Compare"), binaryOperand(x), binaryOperand(y))
 }
 
 // usingDecl emits a transparent type alias `using Name<ā> = T` as a Go type alias
@@ -345,13 +510,28 @@ func (e *emitter) implDecl(id *ast.ImplDecl) []goast.Decl {
 	params := e.typeParamNames[owner]
 	var decls []goast.Decl
 	for _, m := range id.Methods {
+		if m.Recv == ast.RecvNone {
+			decls = append(decls, e.assocFnDecl(owner, m))
+			continue
+		}
+		selfType := recvType(m.Recv, owner, params)
+		// A generic method's body lives in a shared free function carrying the
+		// method's own type parameters (the receiver supplies the owner's); the Go
+		// method delegates to it with those parameters erased to `any`, since a Go
+		// method cannot declare type parameters. Calls lower to the shared function
+		// directly (see methodCall), so the erased method is a method-set entry only.
+		if mtps := e.methodTParams(owner, m); len(mtps) > 0 {
+			decls = append(decls, e.sharedMethodFn(owner, m, selfType, mtps))
+			decls = append(decls, e.delegatingMethod(owner, m, selfType, typeParamArgs(params), mtps))
+			continue
+		}
 		e.pushScope()
 		e.declare("self")
 		for _, p := range m.Params {
 			e.declare(p.Name)
 		}
 		fd := &goast.FuncDecl{
-			Recv: &goast.FieldList{List: []*goast.Field{field("self", recvType(m.Recv, owner, params))}},
+			Recv: &goast.FieldList{List: []*goast.Field{field("self", selfType)}},
 			Name: ident(exported(m.Name)),
 			Type: &goast.FuncType{Params: e.methodParams(m)},
 			Body: &goast.BlockStmt{List: e.blockAST(m.Body, m.Result)},
@@ -369,54 +549,178 @@ func (e *emitter) implDeclADT(id *ast.ImplDecl, owner string) []goast.Decl {
 	params := e.typeParamNames[owner]
 	var decls []goast.Decl
 	for _, m := range id.Methods {
-		shared := "reimethod_" + owner + "_" + m.Name
-		// Shared body: self is the ADT interface value.
-		e.pushScope()
-		e.declare("self")
-		for _, p := range m.Params {
-			e.declare(p.Name)
+		if m.Recv == ast.RecvNone {
+			decls = append(decls, e.assocFnDecl(owner, m))
+			continue
 		}
-		sharedParams := &goast.FieldList{List: []*goast.Field{
-			field("self", instantiate(ident(owner), typeParamArgs(params))),
-		}}
-		sharedParams.List = append(sharedParams.List, e.methodParams(m).List...)
-		sharedFn := &goast.FuncDecl{
-			Name: ident(shared),
-			Type: &goast.FuncType{TypeParams: e.boundedTypeParams(owner, params), Params: sharedParams},
-			Body: &goast.BlockStmt{List: e.blockAST(m.Body, m.Result)},
-		}
-		if !isUnitType(m.Result) {
-			sharedFn.Type.Results = results(e.goTypeAST(m.Result))
-		}
-		decls = append(decls, sharedFn)
-		e.popScope()
-
+		mtps := e.methodTParams(owner, m)
+		// Shared body: self is the ADT interface value (already a reference).
+		selfType := instantiate(ident(owner), typeParamArgs(params))
+		decls = append(decls, e.sharedMethodFn(owner, m, selfType, mtps))
 		// Per-variant delegating methods (declaration order).
 		for _, v := range e.ownerVariants(owner) {
-			callArgs := []goast.Expr{ident("self")}
-			for _, p := range m.Params {
-				callArgs = append(callArgs, ident(goSafe(p.Name)))
-			}
-			callExpr := call(instantiate(ident(shared), typeParamArgs(params)), callArgs...)
-			var stmt goast.Stmt
-			if isUnitType(m.Result) {
-				stmt = &goast.ExprStmt{X: callExpr}
-			} else {
-				stmt = ret(callExpr)
-			}
-			fd := &goast.FuncDecl{
-				Recv: &goast.FieldList{List: []*goast.Field{field("self", instantiate(ident(owner+v.Name), typeParamArgs(params)))}},
-				Name: ident(exported(m.Name)),
-				Type: &goast.FuncType{Params: e.methodParams(m)},
-				Body: &goast.BlockStmt{List: []goast.Stmt{stmt}},
-			}
-			if !isUnitType(m.Result) {
-				fd.Type.Results = results(e.goTypeAST(m.Result))
-			}
-			decls = append(decls, fd)
+			recv := instantiate(ident(owner+v.Name), typeParamArgs(params))
+			decls = append(decls, e.delegatingMethod(owner, m, recv, typeParamArgs(params), mtps))
 		}
 	}
 	return decls
+}
+
+// sharedMethodName is the free function a method's body lowers to: the receiver
+// becomes its zeroth argument (DYNAMICS.md §3).
+func sharedMethodName(owner, method string) string { return "reimethod_" + owner + "_" + method }
+
+// assocFnName is the free function an associated function (an impl method with no
+// receiver) lowers to.
+func assocFnName(owner, fn string) string { return "reiassoc_" + owner + "_" + fn }
+
+// assocFnDecl emits an associated function (no receiver) as a namespaced free
+// function carrying the owner's type parameters (with bounds) plus its own. A call
+// `Owner.f(ā)` lowers to a call on this function (methodCall).
+func (e *emitter) assocFnDecl(owner string, m *ast.Method) *goast.FuncDecl {
+	e.pushScope()
+	for _, p := range m.Params {
+		e.declare(p.Name)
+	}
+	fd := &goast.FuncDecl{
+		Name: ident(assocFnName(owner, m.Name)),
+		Type: &goast.FuncType{TypeParams: e.sharedFnTypeParams(owner, e.methodTParams(owner, m)), Params: e.methodParams(m)},
+		Body: &goast.BlockStmt{List: e.blockAST(m.Body, m.Result)},
+	}
+	if !isUnitType(m.Result) {
+		fd.Type.Results = results(e.goTypeAST(m.Result))
+	}
+	e.popScope()
+	return fd
+}
+
+// sharedMethodFn emits the free function holding a method's body. Its type
+// parameters are the owner's (carrying their bounds) followed by the method's own
+// (a generic method — unbounded `any`); the body sees the real type parameters, so
+// nothing is erased here.
+func (e *emitter) sharedMethodFn(owner string, m *ast.Method, selfType goast.Expr, mtps []string) *goast.FuncDecl {
+	e.pushScope()
+	e.declare("self")
+	for _, p := range m.Params {
+		e.declare(p.Name)
+	}
+	params := &goast.FieldList{List: []*goast.Field{field("self", selfType)}}
+	params.List = append(params.List, e.methodParams(m).List...)
+	fd := &goast.FuncDecl{
+		Name: ident(sharedMethodName(owner, m.Name)),
+		Type: &goast.FuncType{TypeParams: e.sharedFnTypeParams(owner, mtps), Params: params},
+		Body: &goast.BlockStmt{List: e.blockAST(m.Body, m.Result)},
+	}
+	if !isUnitType(m.Result) {
+		fd.Type.Results = results(e.goTypeAST(m.Result))
+	}
+	e.popScope()
+	return fd
+}
+
+// delegatingMethod emits the thin Go method that forwards to the shared free
+// function. A generic method's own type parameters are erased to `any` here (the
+// receiver cannot carry them); the shared function is instantiated at the owner's
+// type arguments followed by `any` for each erased parameter.
+func (e *emitter) delegatingMethod(owner string, m *ast.Method, recv goast.Expr, ownerArgs []goast.Expr, mtps []string) *goast.FuncDecl {
+	sharedArgs := append([]goast.Expr{}, ownerArgs...)
+	for range mtps {
+		sharedArgs = append(sharedArgs, ident("any"))
+	}
+	callArgs := []goast.Expr{ident("self")}
+	for _, p := range m.Params {
+		callArgs = append(callArgs, ident(goSafe(p.Name)))
+	}
+	callExpr := call(instantiate(ident(sharedMethodName(owner, m.Name)), sharedArgs), callArgs...)
+	var stmt goast.Stmt
+	if isUnitType(m.Result) {
+		stmt = &goast.ExprStmt{X: callExpr}
+	} else {
+		stmt = ret(callExpr)
+	}
+	e.eraseTParams = setOf(mtps)
+	defer func() { e.eraseTParams = nil }()
+	fd := &goast.FuncDecl{
+		Recv: &goast.FieldList{List: []*goast.Field{field("self", recv)}},
+		Name: ident(exported(m.Name)),
+		Type: &goast.FuncType{Params: e.methodParams(m)},
+		Body: &goast.BlockStmt{List: []goast.Stmt{stmt}},
+	}
+	if !isUnitType(m.Result) {
+		fd.Type.Results = results(e.goTypeAST(m.Result))
+	}
+	return fd
+}
+
+// sharedFnTypeParams renders a shared method function's Go type-parameter clause:
+// the owner's parameters (with their declared bounds) followed by the method's own
+// (a generic method), each constrained by `any`.
+func (e *emitter) sharedFnTypeParams(owner string, mtps []string) *goast.FieldList {
+	fl := e.boundedTypeParams(owner, e.typeParamNames[owner])
+	if len(mtps) == 0 {
+		return fl
+	}
+	if fl == nil {
+		fl = &goast.FieldList{}
+	}
+	for _, p := range mtps {
+		fl.List = append(fl.List, field(exported(p), ident("any")))
+	}
+	return fl
+}
+
+// methodTParams returns a method's own type parameters: the type variables in its
+// signature that are not the owner's, in first-occurrence order (mirrors sema's
+// methodTypeParams). They are the parameters the shared free function carries and
+// the Go method erases to `any`.
+func (e *emitter) methodTParams(owner string, m *ast.Method) []string {
+	ownerSet := map[string]bool{}
+	for _, p := range e.typeParamNames[owner] {
+		ownerSet[p] = true
+	}
+	var names []string
+	seen := map[string]bool{}
+	var walk func(t ast.Type)
+	walk = func(t ast.Type) {
+		switch t := t.(type) {
+		case *ast.VarType:
+			if !ownerSet[t.Name] && !seen[t.Name] {
+				seen[t.Name] = true
+				names = append(names, t.Name)
+			}
+		case *ast.NamedType:
+			for _, a := range t.Args {
+				walk(a)
+			}
+		case *ast.RefType:
+			walk(t.Elem)
+		case *ast.FnType:
+			for _, p := range t.Params {
+				walk(p)
+			}
+			walk(t.Result)
+		case *ast.TupleType:
+			for _, el := range t.Elems {
+				walk(el)
+			}
+		}
+	}
+	for _, p := range m.Params {
+		walk(p.Type)
+	}
+	walk(m.Result)
+	return names
+}
+
+func setOf(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
 }
 
 // methodParams renders a method's explicit parameters (the self receiver is
@@ -433,8 +737,11 @@ func (e *emitter) methodParams(m *ast.Method) *goast.FieldList {
 // methodSigField renders a method's signature as a Go interface-method field
 // (name plus parameter and result types, no receiver). The signature matches the
 // method emitted on the concrete type, so the type satisfies the interface
-// structurally. Used to list an ADT's own methods in its sealed interface.
-func (e *emitter) methodSigField(m *ast.Method) *goast.Field {
+// structurally. Used to list an ADT's own methods in its sealed interface. A
+// generic method's own type parameters are erased to `any`, matching the Go method.
+func (e *emitter) methodSigField(owner string, m *ast.Method) *goast.Field {
+	e.eraseTParams = setOf(e.methodTParams(owner, m))
+	defer func() { e.eraseTParams = nil }()
 	params := &goast.FieldList{}
 	for _, p := range m.Params {
 		params.List = append(params.List, &goast.Field{Type: e.goTypeAST(p.Type)})
@@ -517,9 +824,10 @@ func isUnitType(t ast.Type) bool {
 }
 
 // deriveMethods emits Go methods for a type's derive(...) clause. Show, Eq, and
-// Clone need generated bodies; Comparable/Ord/Hash are satisfied by Go's native
-// comparability/ordering and only contribute capabilities (handled in the
-// checker), so they need no method here.
+// Clone need generated bodies; Comparable/Hash are satisfied by Go's native
+// comparability and only contribute capabilities (handled in the checker), so they
+// need no method here. Ord generates a comparator function separately (deriveOrd),
+// since a user type is not natively ordered in Go.
 func (e *emitter) deriveMethods(td *ast.TypeDecl) []goast.Decl {
 	// An ADT is a Go interface, which cannot be a method receiver — the derived
 	// methods live on each variant struct instead (the param/result types that
@@ -607,6 +915,22 @@ func (e *emitter) deriveMethodsADT(td *ast.TypeDecl, sum *ast.SumBody) []goast.D
 // pointer-receiver methods, so the auto-&/&mut of STATICS.md §10 needs no
 // explicit wrapping here.
 func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
+	// `Type.fn(ā)` — a bare-type-name receiver — is a static call. A method called
+	// this way is uniform function call (`Owner.m(recv, ā)` ≡ `recv.m(ā)`); an
+	// associated function lowers to its namespaced free function.
+	if con, ok := x.Recv.(*ast.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
+		len(con.Args) == 0 && len(con.Fields) == 0 &&
+		(e.isADTName(con.Con.Name) || e.info.Records[con.Con.Name]) {
+		owner := con.Con.Name
+		if m := e.lookupMethodDecl(owner, x.Name); m != nil && m.Recv != ast.RecvNone {
+			return e.ufcsCall(owner, m, x)
+		}
+		fn := goast.Expr(ident(assocFnName(owner, x.Name)))
+		if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+			fn = instantiate(fn, e.goTypeArgs(targs))
+		}
+		return call(fn, e.exprs(x.Args)...)
+	}
 	if id, ok := x.Recv.(*ast.Ident); ok {
 		if id.Name == "debug" {
 			return e.debugCall(x)
@@ -622,6 +946,22 @@ func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
 			return e.ffiCall(pkg, x)
 		}
 	}
+	// A generic method call lowers to its shared free function with explicit type
+	// arguments, the receiver as the zeroth argument (DYNAMICS.md §3). Go cannot
+	// infer a type parameter that occurs only inside the interface-typed receiver,
+	// so they are supplied; the call stays fully typed even though the Go method
+	// itself is `any`-erased. (CallTypeArgs is recorded only for a generic method.)
+	if targs, ok := e.info.CallTypeArgs[x]; ok && len(targs) > 0 && allResolved(targs) {
+		if owner := e.methodOwnerName(x.Recv); owner != "" {
+			recv := e.expr(x.Recv)
+			if m := e.lookupMethodDecl(owner, x.Name); m != nil {
+				wantPtr := !e.isADTName(owner) && (m.Recv == ast.RecvRef || m.Recv == ast.RecvRefMut)
+				recv = e.adaptReceiver(x.Recv, recv, wantPtr)
+			}
+			callArgs := append([]goast.Expr{recv}, e.exprs(x.Args)...)
+			return call(instantiate(ident(sharedMethodName(owner, x.Name)), e.goTypeArgs(targs)), callArgs...)
+		}
+	}
 	// A method on an imported Go value: emit recv.GoName(args) with the same
 	// boundary marshaling as a foreign function result.
 	if m := e.foreignMethod(x); m != nil {
@@ -631,6 +971,125 @@ func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
 		return e.marshalResult(goCall, types.Force(e.info.Types[x]))
 	}
 	return call(sel(e.expr(x.Recv), exported(x.Name)), e.exprs(x.Args)...)
+}
+
+// ufcsCall lowers a static method call `Owner.m(recv, args)` — uniform function
+// call, where the first argument is the receiver, so it is exactly `recv.m(args)`.
+// A generic method goes through the shared free function (its Go method is
+// `any`-erased); any other method is the ordinary Go method call, where Go
+// auto-addresses a pointer receiver.
+func (e *emitter) ufcsCall(owner string, m *ast.Method, x *ast.MethodCall) goast.Expr {
+	recvExpr := x.Args[0]
+	rest := e.exprs(x.Args[1:])
+	if mtps := e.methodTParams(owner, m); len(mtps) > 0 {
+		wantPtr := !e.isADTName(owner) && (m.Recv == ast.RecvRef || m.Recv == ast.RecvRefMut)
+		recv := e.adaptReceiver(recvExpr, e.expr(recvExpr), wantPtr)
+		fn := goast.Expr(ident(sharedMethodName(owner, x.Name)))
+		if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+			fn = instantiate(fn, e.goTypeArgs(targs))
+		}
+		return call(fn, append([]goast.Expr{recv}, rest...)...)
+	}
+	return call(sel(e.expr(recvExpr), exported(x.Name)), rest...)
+}
+
+// staticMemberValue materializes `Owner.member` as a first-class function value
+// (form A — the receiver is the first parameter). It is an η-expansion: a closure
+// over the member's parameters that forwards to the underlying call. The closure's
+// signature is the member's form-A function type (sema-recorded), so a method's
+// receiver appears at its declared reference-ness. A method forwards to the Go
+// method (or the shared free function when generic); an associated function to its
+// namespaced free function.
+func (e *emitter) staticMemberValue(owner string, x *ast.FieldAccess) goast.Expr {
+	ft, ok := types.Force(e.info.Types[x]).(*types.Fn)
+	if !ok {
+		return ident(e.goIdent(x.Name)) // defensive: not a function type (already an error)
+	}
+	params := &goast.FieldList{}
+	args := make([]goast.Expr, len(ft.Params))
+	for i, pt := range ft.Params {
+		name := fmt.Sprintf("__a%d", i)
+		params.List = append(params.List, field(name, e.goType(pt)))
+		args[i] = ident(name)
+	}
+	fnType := &goast.FuncType{Params: params}
+	if !types.IsUnit(ft.Result) {
+		fnType.Results = results(e.goType(ft.Result))
+	}
+	body := e.staticMemberBody(owner, x, ft, args)
+	var stmt goast.Stmt = &goast.ExprStmt{X: body}
+	if !types.IsUnit(ft.Result) {
+		stmt = ret(body)
+	}
+	return &goast.FuncLit{Type: fnType, Body: &goast.BlockStmt{List: []goast.Stmt{stmt}}}
+}
+
+// staticMemberBody builds the forwarding call inside a static member's η-expansion.
+func (e *emitter) staticMemberBody(owner string, x *ast.FieldAccess, ft *types.Fn, args []goast.Expr) goast.Expr {
+	m := e.lookupMethodDecl(owner, x.Name)
+	if m == nil || m.Recv == ast.RecvNone {
+		// associated function → its namespaced free function (instantiated if generic)
+		fn := goast.Expr(ident(assocFnName(owner, x.Name)))
+		if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+			fn = instantiate(fn, e.goTypeArgs(targs))
+		}
+		return call(fn, args...)
+	}
+	recv, rest := args[0], args[1:]
+	if mtps := e.methodTParams(owner, m); len(mtps) > 0 {
+		// generic method → shared free function; adapt the receiver to its self type
+		// (the shared function takes a record's &self/&mut self self by pointer).
+		if !e.isADTName(owner) && (m.Recv == ast.RecvRef || m.Recv == ast.RecvRefMut) {
+			if _, isRef := types.Force(ft.Params[0]).(*types.Ref); !isRef {
+				recv = &goast.UnaryExpr{Op: gotoken.AND, X: recv}
+			}
+		}
+		fn := goast.Expr(ident(sharedMethodName(owner, x.Name)))
+		if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+			fn = instantiate(fn, e.goTypeArgs(targs))
+		}
+		return call(fn, append([]goast.Expr{recv}, rest...)...)
+	}
+	// ordinary method → the Go method call; Go auto-addresses the receiver param.
+	return call(sel(recv, exported(x.Name)), rest...)
+}
+
+// methodOwnerName is the declared type name of a method call's receiver (looking
+// through a reference), or "" if the receiver is not a record/ADT value.
+func (e *emitter) methodOwnerName(recv ast.Expr) string {
+	rt := types.Force(e.info.Types[recv])
+	if ref, ok := rt.(*types.Ref); ok {
+		rt = types.Force(ref.Elem)
+	}
+	if con, ok := rt.(*types.Con); ok {
+		return con.Name
+	}
+	return ""
+}
+
+// lookupMethodDecl finds a method's AST declaration on owner by name.
+func (e *emitter) lookupMethodDecl(owner, name string) *ast.Method {
+	for _, m := range e.methodsOf[owner] {
+		if m.Name == name {
+			return m
+		}
+	}
+	return nil
+}
+
+// adaptReceiver inserts the &/* that Go's method auto-addressing would, so a
+// receiver lowered to a shared free function matches its self parameter: a pointer
+// for a record's &self/&mut self method, a value otherwise.
+func (e *emitter) adaptReceiver(recvExpr ast.Expr, recv goast.Expr, wantPointer bool) goast.Expr {
+	_, isRef := types.Force(e.info.Types[recvExpr]).(*types.Ref)
+	switch {
+	case wantPointer && !isRef:
+		return &goast.UnaryExpr{Op: gotoken.AND, X: recv}
+	case !wantPointer && isRef:
+		return &goast.StarExpr{X: recv}
+	default:
+		return recv
+	}
 }
 
 // foreignMethod returns the surfaced signature of an imported Go method when x is
@@ -673,7 +1132,10 @@ func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
 		{Names: []*goast.Ident{ident("is" + td.Name)}, Type: &goast.FuncType{Params: &goast.FieldList{}}},
 	}}
 	for _, m := range e.methodsOf[td.Name] {
-		methods.List = append(methods.List, e.methodSigField(m))
+		if m.Recv == ast.RecvNone {
+			continue // an associated function is not part of the instance method set
+		}
+		methods.List = append(methods.List, e.methodSigField(td.Name, m))
 	}
 	if derives(td, "Eq") {
 		methods.List = append(methods.List, field("Eq", &goast.FuncType{
@@ -928,6 +1390,8 @@ func (e *emitter) tailStmt(x ast.Expr, expected types.Type) []goast.Stmt {
 		}
 	case *ast.IfExpr:
 		return e.ifStmts(x, expected)
+	case *ast.UnsafeExpr:
+		return e.tailStmt(x.Body, expected) // transparent to its block
 	case *ast.Block:
 		// A rei block is its own scope; wrap the inlined statements in a Go block
 		// (when they declare names) so a block-local binder cannot collide with a
@@ -961,8 +1425,8 @@ func tailControlFlow(x ast.Expr) ast.Expr {
 			return nil // an if-chain match cannot assign-in-place (it `return`s to break)
 		}
 		return x
-	case *ast.IfExpr, *ast.Block:
-		return x
+	case *ast.IfExpr, *ast.Block, *ast.UnsafeExpr:
+		return x // `unsafe { … }` is transparent to its block (tailStmt unwraps it)
 	}
 	return nil
 }
@@ -1250,12 +1714,69 @@ func (e *emitter) exprs(xs []ast.Expr) []goast.Expr {
 	return out
 }
 
+// identExpr emits a value identifier. A reference to a generic function carries
+// explicit Go type arguments (recorded in Info.CallTypeArgs, in scheme-variable
+// order) so the call never relies on Go's own inference. Go cannot recover a type
+// parameter that appears only inside a generic-interface-typed argument (an ADT,
+// Option, or Result value — DYNAMICS.md §3/§6), nor instantiate a generic
+// function passed as a value; supplying the arguments explicitly makes every
+// generic call well-typed Go uniformly. If any argument is still an unbound meta
+// (it never happens for a well-typed program), we fall back to bare inference.
+func (e *emitter) identExpr(x *ast.Ident) goast.Expr {
+	base := ident(e.goIdent(x.Name))
+	targs := e.info.CallTypeArgs[x]
+	if len(targs) == 0 || !allResolved(targs) {
+		return base
+	}
+	return instantiate(base, e.goTypeArgs(targs))
+}
+
+// allResolved reports whether every type is fully solved (no unbound unification
+// variable remains), so it can be emitted as a concrete Go type argument.
+func allResolved(ts []types.Type) bool {
+	for _, t := range ts {
+		if hasUnboundMeta(t) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasUnboundMeta(t types.Type) bool {
+	switch t := types.Force(t).(type) {
+	case *types.Meta:
+		return true // Force returns a bare *Meta only when it is unbound
+	case *types.Con:
+		for _, a := range t.Args {
+			if hasUnboundMeta(a) {
+				return true
+			}
+		}
+	case *types.Fn:
+		for _, p := range t.Params {
+			if hasUnboundMeta(p) {
+				return true
+			}
+		}
+		return hasUnboundMeta(t.Result)
+	case *types.Ref:
+		return hasUnboundMeta(t.Elem)
+	case *types.Tuple:
+		for _, el := range t.Elems {
+			if hasUnboundMeta(el) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (e *emitter) expr(x ast.Expr) goast.Expr {
 	switch x := x.(type) {
 	case *ast.Literal:
 		return literalGo(x)
 	case *ast.Ident:
-		return ident(e.goIdent(x.Name))
+		return e.identExpr(x)
 	case *ast.Paren:
 		return e.expr(x.X)
 	case *ast.Ascription:
@@ -1269,6 +1790,13 @@ func (e *emitter) expr(x ast.Expr) goast.Expr {
 	case *ast.Call:
 		return e.callExpr(x)
 	case *ast.FieldAccess:
+		// `Type.member` (bare type) is a first-class static member — a method or
+		// associated function as a function value (form A). Materialize it.
+		if con, ok := x.Recv.(*ast.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
+			len(con.Args) == 0 && len(con.Fields) == 0 &&
+			(e.isADTName(con.Con.Name) || e.info.Records[con.Con.Name]) {
+			return e.staticMemberValue(con.Con.Name, x)
+		}
 		// `pkg.name` referencing a surfaced foreign constant or var emits the
 		// qualified Go identifier (e.g. math.Pi), not a struct field access.
 		if id, ok := x.Recv.(*ast.Ident); ok {
@@ -1306,6 +1834,8 @@ func (e *emitter) expr(x ast.Expr) goast.Expr {
 		return &goast.IndexExpr{X: e.expr(x.Recv), Index: e.expr(x.Index)}
 	case *ast.Block:
 		return e.blockValue(x)
+	case *ast.UnsafeExpr:
+		return e.expr(x.Body) // `unsafe { … }` evaluates to its block value
 	default:
 		panic(unsupportedErr("internal: unexpected expression %T", x))
 	}
@@ -1321,7 +1851,23 @@ func (e *emitter) binary(x *ast.Binary) goast.Expr {
 		}
 		return eq
 	}
+	// An ordering comparison on a derive(Ord) type lowers through the generated
+	// comparator (Go cannot `<` two interface/struct values): `reiCmp_T(a, b) <op> 0`.
+	if isOrderingOp(x.Op) {
+		if con, ok := types.Force(e.info.Types[x.Left]).(*types.Con); ok && e.ordTypes[con.Name] {
+			cmp := call(instantiate(ident(ordCmpName(con.Name)), e.goTypeArgs(con.Args)), left, right)
+			return binaryExpr(x.Op, cmp, intLit(0))
+		}
+	}
 	return binaryExpr(x.Op, left, right)
+}
+
+func isOrderingOp(op token.Kind) bool {
+	switch op {
+	case token.LT, token.GT, token.LE, token.GE:
+		return true
+	}
+	return false
 }
 
 func (e *emitter) hasDerivedEq(t types.Type) bool {
@@ -1670,6 +2216,9 @@ func (e *emitter) goTypeAST(t ast.Type) goast.Expr {
 		}
 		return instantiate(base, args)
 	case *ast.VarType:
+		if e.eraseTParams[t.Name] {
+			return ident("any") // a generic method's own type param, erased on the Go method
+		}
 		return ident(exported(t.Name))
 	case *ast.RefType:
 		return &goast.StarExpr{X: e.goTypeAST(t.Elem)}
@@ -1684,6 +2233,53 @@ func (e *emitter) goTypeAST(t ast.Type) goast.Expr {
 	}
 }
 
+// reiStringValue decodes a rei string literal's source text (quotes included) to
+// the actual string it denotes. A raw string (r"…" / r#"…"#) takes its body
+// verbatim; an interpreted string ("…") processes rei's escapes, including the
+// Rust-style \u{HEX} code-point escape that Go does not understand. The lexer has
+// already validated the literal's shape, so the bounds here are safe; an
+// unrecognized escape is passed through as its literal character.
+func reiStringValue(lit string) string {
+	if strings.HasPrefix(lit, "r") {
+		hashes := 0
+		for 1+hashes < len(lit) && lit[1+hashes] == '#' {
+			hashes++
+		}
+		return lit[2+hashes : len(lit)-1-hashes] // between the opening " and its closer
+	}
+	body := lit[1 : len(lit)-1] // strip the surrounding quotes
+	var b strings.Builder
+	for i := 0; i < len(body); i++ {
+		if body[i] != '\\' {
+			b.WriteByte(body[i])
+			continue
+		}
+		i++
+		switch body[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case 'r':
+			b.WriteByte('\r')
+		case '0':
+			b.WriteByte(0)
+		case 'u': // \u{HEX} — body[i+1] is '{', then hex digits, then '}'
+			j := i + 2
+			for j < len(body) && body[j] != '}' {
+				j++
+			}
+			if cp, err := strconv.ParseInt(body[i+2:j], 16, 32); err == nil {
+				b.WriteRune(rune(cp))
+			}
+			i = j
+		default: // \\ \" \' and any other escaped char: keep the character itself
+			b.WriteByte(body[i])
+		}
+	}
+	return b.String()
+}
+
 func literalGo(l *ast.Literal) goast.Expr {
 	switch l.Kind {
 	case token.TRUE:
@@ -1695,7 +2291,11 @@ func literalGo(l *ast.Literal) goast.Expr {
 	case token.FLOAT:
 		return &goast.BasicLit{Kind: gotoken.FLOAT, Value: l.Lit}
 	case token.STRING:
-		return &goast.BasicLit{Kind: gotoken.STRING, Value: l.Lit}
+		// Decode the rei literal to its value, then re-quote for Go. rei and Go
+		// share the common escapes (\n \t \\ \"), but raw strings (r"…" / r#"…"#)
+		// and the \u{…} code-point escape have no Go spelling, so emitting l.Lit
+		// verbatim would produce invalid Go. strconv.Quote re-encodes canonically.
+		return strLit(reiStringValue(l.Lit))
 	case token.BYTE:
 		return &goast.BasicLit{Kind: gotoken.CHAR, Value: l.Lit}
 	}

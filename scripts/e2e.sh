@@ -11,8 +11,7 @@
 #   - Single-file programs in examples/*.rei: `check` and `build` always; `run`
 #     when the file defines `fn main` (only those are runnable per the spec — a
 #     mainless file still type-checks and builds as a Go library package).
-#   - Project directories examples/modules and examples/showcase: check, build,
-#     run.
+#   - The project directory examples/calc: check, build, run.
 #
 # All example paths are absolute so the harness is cwd-independent. We invoke the
 # CLI from the `cli` module directory (the driver resolves local Go FFI packages
@@ -64,7 +63,7 @@ for rei in "$EXAMPLES_DIR"/*.rei; do
 done
 
 # Project directories.
-for proj in modules showcase; do
+for proj in calc; do
   dir="$EXAMPLES_DIR/$proj"
   [ -d "$dir" ] || continue
   run_step "check $proj/" go run ./cmd/rei check "$dir"

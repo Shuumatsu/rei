@@ -113,9 +113,23 @@ func (e *emitter) moduleCall(mod string, x *ast.MethodCall) goast.Expr {
 	}
 	if mod == "option" || mod == "result" {
 		e.imports[stdModulePath+"/"+mod] = true
-		return call(qualified(mod, exported(x.Name)), args...)
+		fn := goast.Expr(qualified(mod, exported(x.Name)))
+		// Explicit type arguments where Go cannot infer them — a combinator type
+		// parameter that occurs only inside its Option/Result (interface) argument,
+		// e.g. result.map's error type (`result.Map[A, B, E](r, f)`).
+		if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+			fn = instantiate(fn, e.goTypeArgs(targs))
+		}
+		return call(fn, args...)
 	}
-	return call(ident("reilib_"+mod+"_"+x.Name), args...)
+	// list/map primitives. Explicit type arguments where Go cannot infer them — a
+	// `map.empty()` has no argument to infer its key/value types from, so they come
+	// from the expected type (recorded in CallTypeArgs).
+	prim := goast.Expr(ident("reilib_" + mod + "_" + x.Name))
+	if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+		prim = instantiate(prim, e.goTypeArgs(targs))
+	}
+	return call(prim, args...)
 }
 
 // isFFIBridge reports whether mod.name is a Go-implemented FFI bridge primitive
@@ -368,7 +382,7 @@ func (e *emitter) downcast(x *ast.Downcast) goast.Expr {
 
 func isPreludeModuleName(name string) bool {
 	switch name {
-	case "option", "result", "list", "chan":
+	case "option", "result", "list", "map", "chan":
 		return true
 	}
 	return false
@@ -378,7 +392,7 @@ func isPreludeModuleName(name string) bool {
 func (e *emitter) runtime() string {
 	// Combinators pull in the types they need.
 	for k := range e.usedModuleF {
-		if strings.HasPrefix(k, "option.") || k == "chan.try_recv" {
+		if strings.HasPrefix(k, "option.") || k == "chan.try_recv" || k == "map.get" {
 			e.usedOption = true
 		}
 		if strings.HasPrefix(k, "result.") {
@@ -520,6 +534,28 @@ var combinatorRuntime = map[string]string{
 
 `,
 	"list.len": `func reilib_list_len[A any](xs []A) int { return len(xs) }
+
+`,
+	// map combinators: a Map<k, v> is a Go map[K]V (K comparable). `empty` needs
+	// explicit type arguments at the call site (it has no argument to infer from);
+	// the rest infer K/V from the map argument. `set` mutates and returns the map
+	// (Go map reference semantics, like List is a slice).
+	"map.empty": `func reilib_map_empty[K comparable, V any]() map[K]V { return map[K]V{} }
+
+`,
+	"map.set": `func reilib_map_set[K comparable, V any](m map[K]V, k K, v V) map[K]V { m[k] = v; return m }
+
+`,
+	"map.get": `func reilib_map_get[K comparable, V any](m map[K]V, k K) Option[V] {
+	if v, ok := m[k]; ok { return OptionSome[V]{v} }
+	return OptionNone[V]{}
+}
+
+`,
+	"map.len": `func reilib_map_len[K comparable, V any](m map[K]V) int { return len(m) }
+
+`,
+	"map.contains": `func reilib_map_contains[K comparable, V any](m map[K]V, k K) bool { _, ok := m[k]; return ok }
 
 `,
 	// FFI bridge folds: turn a nil-safe FFI shape into a Result/Option per a Go

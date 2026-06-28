@@ -115,6 +115,29 @@ func TestIntMatchRequiresWildcard(t *testing.T) {
 	}
 }
 
+// TestListPatternShapeUsefulness locks in that distinct list-pattern shapes
+// coexist without a false "unreachable" warning (they are keyed by length + rest
+// in the usefulness analysis), while a genuinely redundant duplicate shape is
+// still flagged, and List stays open so a wildcard is still required.
+func TestListPatternShapeUsefulness(t *testing.T) {
+	// `[]` and `[h, ..t]` are disjoint shapes — neither is unreachable (no warning).
+	if got := checkWarnings(t, "fn f(xs: List<Int>) -> Int { match xs { [] -> 0, [h, ..t] -> h, _ -> 0 } }"); got != "" {
+		t.Errorf("disjoint list shapes should be clean, got: %q", got)
+	}
+	// `[a]` and `[a, b]` are also disjoint (different fixed lengths).
+	if got := checkWarnings(t, "fn f(xs: List<Int>) -> Int { match xs { [a] -> a, [a, b] -> a + b, _ -> 0 } }"); got != "" {
+		t.Errorf("different fixed-length list shapes should be clean, got: %q", got)
+	}
+	// Two identical shapes: the second is genuinely unreachable and is still flagged.
+	if got := checkWarnings(t, "fn f(xs: List<Int>) -> Int { match xs { [a] -> a, [b] -> b, _ -> 0 } }"); !strings.Contains(got, "unreachable") {
+		t.Errorf("a duplicate list shape should warn unreachable, got: %q", got)
+	}
+	// List is open: `[]` + `[h, ..t]` without a wildcard is still non-exhaustive.
+	if got := checkSrc(t, "fn f(xs: List<Int>) -> Int { match xs { [] -> 0, [h, ..t] -> h } }"); !strings.Contains(got, "non-exhaustive") {
+		t.Errorf("List should require a wildcard, got: %q", got)
+	}
+}
+
 func TestConstructorTyping(t *testing.T) {
 	// Qualified constructor application checks its argument types.
 	if got := checkSrc(t, shapeDecl+"fn f() -> Shape { Shape.Circle(1.0) }"); got != "" {

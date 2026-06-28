@@ -1,4 +1,4 @@
-// Generics in rei.
+// Generics (GRAMMAR.md §9.1; STATICS.md §4–§5, §7).
 //
 // Type variables are lowercase and *implicit*: a definition is generic whenever
 // its signature mentions one — there is no `[T]` / `<T>` parameter list to
@@ -9,23 +9,25 @@
 // A generic ADT. Its parameter `a` is in scope in its `impl` block.
 type Box<a> = MkBox(a)
 
-// Methods on a generic type: the receiver carries the owner's parameters, and a
-// method may use only those parameters (`a` here). A method that needed its own
-// type parameter would be a *generic method* — which Go can't represent — so such
-// an operation is written as a free function instead (see `box_map`).
+// Methods on a generic type. The receiver carries the owner's parameters (`a`),
+// and a method may also introduce *its own* type parameters — a generic method.
+// `map`'s result element type `b` is the method's own: it appears only in `map`,
+// not on `Box`. (A Go method cannot declare type parameters, so a generic method
+// lowers to a free function taking the receiver as its first argument, with the
+// extra parameters erased to `any` on the method itself — invisible at the source
+// level, where the call stays fully typed.)
 impl Box<a> {
-  fn get(&self) -> a {
-    match self {
-      .MkBox(v) -> v
+    fn get(&self) -> a {
+        match self {
+            .MkBox(v) -> v
+        }
     }
-  }
-}
 
-// `box_map` introduces its own result element type `b`, so it is a free function,
-// not a method. Free functions are where rei's "generic operations" (map, filter,
-// fold, …) live.
-fn box_map(b: Box<a>, f: fn(a) -> b) -> Box<b> {
-  Box.MkBox(f(b.get()))
+    fn map(&self, f: fn(a) -> b) -> Box<b> {
+        match self {
+            .MkBox(v) -> Box.MkBox(f(v))
+        }
+    }
 }
 
 // A generic type may declare bounds on its parameters; its methods inherit them.
@@ -34,48 +36,50 @@ fn box_map(b: Box<a>, f: fn(a) -> b) -> Box<b> {
 type Pair<t> where t: Ord = MkPair(t, t)
 
 impl Pair<t> {
-  fn larger(&self) -> t {
-    match self {
-      .MkPair(x, y) -> if x > y { x } else { y }
+    fn larger(&self) -> t {
+        match self {
+            .MkPair(x, y) -> if x > y { x } else { y }
+        }
     }
-  }
 }
 
 // A `where` bound: `Ord` permits `<`/`>` and sorting. Using `>` without declaring
 // `t: Ord` would be a compile error that names the missing bound.
 fn largest(a: t, b: t) -> t where t: Ord {
-  if a > b { a } else { b }
+    if a > b { a } else { b }
 }
 
 // Bounds compose with `+`. Here `t` must be ordered (for `>`); the value is just
 // returned, so nothing else is required.
 fn clamp_low(x: t, lo: t) -> t where t: Ord {
-  largest(x, lo)
+    largest(x, lo)
 }
 
 // `Comparable` is the bound for `==` (and for use as a `Map` key); `Ord` implies
 // it. Built-in types are Comparable; a user type gains it via `derive(Eq)`.
 fn same(a: t, b: t) -> Int where t: Comparable {
-  if a == b { 1 } else { 0 }
+    if a == b { 1 } else { 0 }
 }
 
 fn main() -> Unit {
-  // Methods on a generic type, and a generic free function over it.
-  let b = Box.MkBox(21)
-  let doubled = box_map(b, |n| n * 2)
-  print_int(doubled.get()) // 42
+    // A generic method `map` on a generic type: `a` (the element) comes from the
+    // receiver, `b` (the result element) is the method's own type parameter,
+    // inferred from the closure per call.
+    let b = Box.MkBox(21)
+    let doubled = b.map(|n| n * 2)
+    print_int(doubled.get()) // 42
 
-  // The same `box_map` at a different instantiation (Int -> Int again here, but
-  // `b` could be any type): inference solves the type variables per call.
-  let nested = box_map(Box.MkBox(3), |n| n + 4)
-  print_int(nested.get()) // 7
+    // The same `map` at a different instantiation — here it even changes the
+    // element type (Int -> String length is contrived; stay Int for clean output).
+    let nested = Box.MkBox(3).map(|n| n + 4)
+    print_int(nested.get()) // 7
 
-  // Bounded generic functions: Ord (`>`) and Comparable (`==`).
-  print_int(largest(7, 3))    // 7
-  print_int(clamp_low(2, 10)) // 10
-  print_int(same(5, 5))       // 1
-  print_int(same(5, 6))       // 0
+    // Bounded generic functions: Ord (`>`) and Comparable (`==`).
+    print_int(largest(7, 3))    // 7
+    print_int(clamp_low(2, 10)) // 10
+    print_int(same(5, 5))       // 1
+    print_int(same(5, 6))       // 0
 
-  // A generic type whose method inherits the type's `t: Ord` bound.
-  print_int(Pair.MkPair(3, 9).larger()) // 9
+    // A generic type whose method inherits the type's `t: Ord` bound.
+    print_int(Pair.MkPair(3, 9).larger()) // 9
 }

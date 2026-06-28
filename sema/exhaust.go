@@ -2,6 +2,7 @@ package sema
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"rei.dev/syntax/ast"
@@ -335,7 +336,19 @@ func normalizePat(p ast.Pattern) []pat {
 		if p.HasRest && len(p.Elems) == 0 {
 			return []pat{{wild: true}} // [..rest] matches any list
 		}
-		return productPat("[]list", p.Elems) // open type: never completes, dropped in default
+		// Key the list constructor by its *shape* — fixed length, plus `+` for a
+		// `..rest` tail — so distinct shapes are distinct constructors. Without this,
+		// every list pattern shared one key and the usefulness check treated two
+		// disjoint shapes (e.g. `[]` and `[h, ..t]`) as covering each other, falsely
+		// flagging the second as unreachable. List stays an *open* type in
+		// signature() (a wildcard is still required for exhaustiveness, §9.2); these
+		// keys only refine reachability, so they can never introduce a false
+		// unreachable, only avoid one.
+		key := "[]list/" + strconv.Itoa(len(p.Elems))
+		if p.HasRest {
+			key += "+"
+		}
+		return productPat(key, p.Elems)
 	default:
 		return []pat{{wild: true}}
 	}

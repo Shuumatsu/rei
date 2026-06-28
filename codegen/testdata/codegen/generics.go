@@ -18,5 +18,5 @@ func max3[T cmp.Ordered](a T, b T, c T) T {
 }
 
 func main() {
-	fmt.Println(id(42))
+	fmt.Println(id[int](42))
 }

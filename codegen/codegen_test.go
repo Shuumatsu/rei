@@ -78,6 +78,217 @@ func TestEmitProperties(t *testing.T) {
 	}
 }
 
+// TestStringLiteralDecode locks in that a string literal is decoded to its value
+// and re-quoted for Go (literalGo / reiStringValue): raw strings (r"…" / r#"…"#)
+// and the \u{…} code-point escape have no Go spelling, so emitting the rei source
+// verbatim would produce invalid Go. The common escapes round-trip unchanged.
+func TestStringLiteralDecode(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"raw-backslash", `fn main() -> Unit { print_string(r"a\b") }`, `"a\\b"`},
+		{"raw-hash-quote", `fn main() -> Unit { print_string(r#"a"b"#) }`, `"a\"b"`},
+		{"unicode-escape", `fn main() -> Unit { print_string("x\u{41}y") }`, `"xAy"`},
+		{"common-escapes", `fn main() -> Unit { print_string("a\tb\nc") }`, `"a\tb\nc"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := emit(t, "s.rei", tc.src)
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("want emitted Go to contain %q, got:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
+// TestDynamicInterfaceWidening locks in that a `let` whose declared type lowers to
+// a Go interface (here Dynamic → any) binds at that interface type, boxing a
+// concrete initializer (`var d any = 42`) instead of `:=`-inferring its concrete
+// type. Without this the later `as<T>` downcast — a type assertion `d.(int)` —
+// would be applied to a non-interface value and fail to compile (letDecl).
+func TestDynamicInterfaceWidening(t *testing.T) {
+	out := emit(t, "d.rei", `fn main() -> Unit {
+  let d: Dynamic = 42
+  match as<Int>(d) {
+    .Some(n) -> print_int(n)
+    .None -> print_int(0)
+  }
+}`)
+	if !strings.Contains(out, "var d any = 42") {
+		t.Errorf("want emitted Go to contain `var d any = 42` (boxed), got:\n%s", out)
+	}
+}
+
+// TestGenericMethod locks in the generic-method lowering: a method with its own
+// type parameter (`b`) emits (1) a shared free function carrying it as a real Go
+// type parameter, (2) a Go method / interface entry with it erased to `any` (a Go
+// method cannot be generic), and (3) a call lowered to the shared function with
+// explicit type arguments so the result stays fully typed.
+func TestGenericMethod(t *testing.T) {
+	out := emit(t, "gm.rei", `type Box<a> = MkBox(a)
+impl Box<a> {
+  fn map(&self, f: fn(a) -> b) -> Box<b> {
+    match self { .MkBox(v) -> Box.MkBox(f(v)) }
+  }
+}
+fn main() -> Unit {
+  let doubled = Box.MkBox(21).map(|n| n * 2)
+  print_int(match doubled { .MkBox(v) -> v })
+}`)
+	wants := []string{
+		"func reimethod_Box_map[A any, B any](self Box[A], f func(A) B) Box[B]", // shared, real B
+		"func (self BoxMkBox[A]) Map(f func(A) any) Box[any]",                   // Go method, erased
+		"Map(func(A) any) Box[any]",                                             // interface entry, erased
+		"reimethod_Box_map[int, int](",                                          // call, explicit type args
+	}
+	for _, w := range wants {
+		if !strings.Contains(out, w) {
+			t.Errorf("want emitted Go to contain %q, got:\n%s", w, out)
+		}
+	}
+}
+
+// TestResultMapExplicitTypeArgs locks in that result.map emits explicit Go type
+// arguments. Its error type parameter `E` occurs only inside the Result (a Go
+// interface) argument, which Go cannot infer through, so the call must supply
+// `result.Map[A, B, E](...)` or the emitted Go fails to compile.
+func TestResultMapExplicitTypeArgs(t *testing.T) {
+	out := emit(t, "rm.rei", `type E = A | B
+fn cd(x: Int) -> Result<Int, E> { Ok(x) }
+fn main() -> Unit {
+  let r = cd(5) |> result.map(|n| n * 2)
+  print_int(match r { .Ok(v) -> v, .Err(_) -> 0 })
+}`)
+	// Type-argument order follows result.map's scheme variables (a, e, b).
+	if !strings.Contains(out, "result.Map[int, E, int](") {
+		t.Errorf("want result.Map with explicit type args, got:\n%s", out)
+	}
+}
+
+// TestUnsafeBlockTransparent locks in that `unsafe { … }` lowers transparently to
+// its block — no marker survives, and a simple value block stays a plain binding
+// (no IIFE wrapper). The unsafe keyword has no runtime of its own in v1.
+func TestUnsafeBlockTransparent(t *testing.T) {
+	out := emit(t, "u.rei", `fn f() -> Int { unsafe { let a = 4; a * 5 } }
+fn main() -> Unit {
+  let x = unsafe { 7 }
+  print_int(x + f())
+}`)
+	if strings.Contains(out, "unsafe") {
+		t.Errorf("no `unsafe` marker should survive lowering:\n%s", out)
+	}
+	// The block is inlined like any block — its statements appear directly, with no
+	// IIFE wrapper (`func() int { … }()`) around them.
+	if !strings.Contains(out, "a := 4") || !strings.Contains(out, "return a * 5") {
+		t.Errorf("an `unsafe` block should inline transparently to its block:\n%s", out)
+	}
+	if strings.Contains(out, "func() int {") {
+		t.Errorf("an `unsafe` value block should not be wrapped in an IIFE:\n%s", out)
+	}
+}
+
+// TestAssociatedFunction locks in that an `impl` method with no receiver lowers to
+// a namespaced free function, and a `Type.fn(…)` call lowers to a call on it (not
+// a method call on a bare constructor).
+func TestAssociatedFunction(t *testing.T) {
+	out := emit(t, "af.rei", `type P = { x: Int }
+impl P {
+  fn make(v: Int) -> P { P { x: v } }
+}
+fn main() -> Unit {
+  let p = P.make(5)
+  print_int(p.x)
+}`)
+	if !strings.Contains(out, "func reiassoc_P_make(v int) P") {
+		t.Errorf("want a namespaced free function for the associated function, got:\n%s", out)
+	}
+	if !strings.Contains(out, "reiassoc_P_make(5)") {
+		t.Errorf("want the call lowered to the free function, got:\n%s", out)
+	}
+}
+
+// TestMapConstruction locks in the map primitives: a Map<k,v> is a Go map[k]v,
+// and `map.empty()` (which has no argument to infer from) gets explicit type
+// arguments from the binding's annotation.
+func TestMapConstruction(t *testing.T) {
+	out := emit(t, "m.rei", `fn main() -> Unit {
+  let m: Map<String, Int> = map.empty()
+  let m2 = map.set(m, "a", 1)
+  print_int(map.len(m2))
+}`)
+	for _, want := range []string{
+		"reilib_map_empty[string, int]()",    // empty with explicit K,V from the annotation
+		"reilib_map_set[string, int](",       // set, with type arguments supplied
+		"reilib_map_len[string, int](",       // len, with type arguments supplied
+		"func reilib_map_empty[K comparable", // the empty-map runtime, K constrained comparable
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want emitted Go to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
+// TestDeriveOrdComparator locks in that derive(Ord) on an ADT generates a
+// lexicographic comparator (rank by variant, then fields) and lowers `<` through
+// it — Go cannot compare interface/struct values with `<`.
+func TestDeriveOrdComparator(t *testing.T) {
+	out := emit(t, "ord.rei", `type Shape = Circle(Int) | Rect(Int, Int) derive(Ord, Eq)
+fn less(a: Shape, b: Shape) -> Bool { a < b }
+fn main() -> Unit { print_int(0) }`)
+	for _, want := range []string{
+		"func reiRank_Shape(s Shape) int",         // variant rank
+		"func reiCmp_Shape(a Shape, b Shape) int", // comparator
+		"cmp.Compare(",           // field/rank comparison
+		"reiCmp_Shape(a, b) < 0", // `<` lowered through the comparator
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want emitted Go to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
+// TestUFCSStaticMethodCall locks in uniform function call: a method invoked on the
+// type, `Owner.m(recv, args)`, lowers to exactly `recv.m(args)` — the ordinary Go
+// method call (Go auto-addresses the receiver) — so the two spellings are identical.
+func TestUFCSStaticMethodCall(t *testing.T) {
+	out := emit(t, "ufcs.rei", `type P = { x: Int, y: Int }
+impl P { fn sum(&self) -> Int { self.x + self.y } }
+fn main() -> Unit {
+  let p = P { x: 3, y: 4 }
+  print_int(P.sum(p))
+}`)
+	if !strings.Contains(out, "p.Sum()") {
+		t.Errorf("want `P.sum(p)` to lower to the method call `p.Sum()`, got:\n%s", out)
+	}
+}
+
+// TestMethodValue locks in first-class methods (form A): `C.get` with no call is
+// a function value — an η-expanded closure taking the receiver as its first
+// argument, forwarding to the method.
+func TestMethodValue(t *testing.T) {
+	out := emit(t, "mv.rei", `type C = { x: Int }
+impl C { fn get(&self) -> Int { self.x } }
+fn main() -> Unit {
+  let g = C.get
+  print_int(g(C { x: 9 }))
+}`)
+	// A closure `func(__a0 C) int { return __a0.Get() }` (receiver-first).
+	if !strings.Contains(out, "func(__a0 C) int") || !strings.Contains(out, "__a0.Get()") {
+		t.Errorf("want `C.get` to materialize as a receiver-first closure, got:\n%s", out)
+	}
+}
+
+// TestConstructorValue locks in first-class constructors: `C.Mk` with no parens is
+// a function value `fn(Int) -> C`, η-expanded to a closure that builds the variant.
+func TestConstructorValue(t *testing.T) {
+	out := emit(t, "cv.rei", `type Box = Mk(Int)
+fn main() -> Unit {
+  let f = Box.Mk
+  print_int(match f(7) { .Mk(v) -> v })
+}`)
+	if !strings.Contains(out, "func(__a0 int) Box") || !strings.Contains(out, "BoxMk{__a0}") {
+		t.Errorf("want `Box.Mk` to materialize as a constructor closure, got:\n%s", out)
+	}
+}
+
 // TestDeriveShowDelegatesToReiShow locks in codegen-review M1: a `derive(Show)`
 // method must delegate to the shared reiShow renderer (one Show semantics with
 // debug.print), NOT emit `fmt.Sprintf("%v", self)`. It checks both a record (the

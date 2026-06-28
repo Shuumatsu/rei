@@ -166,8 +166,15 @@ separator.
 A single `.` is the only path and projection operator. The meaning of `X.Y` is
 determined by `X`, which enforced capitalization (§3) makes unambiguous:
 
-- `X` is an `UpperIdent` (a type) ⇒ `X.Y` is a constructor (`Shape.Circle`) or an
-  associated function (`Shape.default`), selected by the case of `Y`.
+- `X` is an `UpperIdent` (a type) ⇒ `X.Y` is a constructor (`Shape.Circle`) when `Y`
+  is an `UpperIdent`; when `Y` is a `lowerIdent` it is a **static member** of the type —
+  an associated function (`Shape.default`) or a method with its receiver as the first
+  parameter (`Counter.get : fn(Counter) -> …`). Unapplied, a static member is a
+  first-class **function value** (`list.map(Counter.get)`, `list.map(Shape.Circle)`);
+  applied, `X.Y(ā)` is its call — uniform function call, `Counter.get(c) ≡ c.get()`
+  (`STATICS.md` §7). A constructor names the function only without its parentheses
+  (`Shape.Circle` is `fn(Int) -> Shape`; `Shape.Circle(2)` is the application; a
+  niladic `Color.Red` is the value itself).
 - `X` is a `lowerIdent` bound to a module ⇒ `X.Y` is a module member (`strconv.atoi`).
 - `X` is a `lowerIdent` bound to a value ⇒ `X.Y` is a field or method (`point.x`,
   `point.dist(q)`).
@@ -236,7 +243,9 @@ MethodSig  := "fn" lowerIdent "(" Receiver ("," Param)* ")" "->" Type
 Receiver   := "self" | "&" "self" | "&" "mut" "self"
 
 ImplDecl   := "impl" QualName TypeParams? "{" Method* "}"         // methods on a type: impl Shape {} or impl Box<a> {}; satisfaction is structural (no impl I for T)
-Method     := "pub"? "fn" lowerIdent "(" Receiver ("," Param)* ","? ")" "->" Type Block   // no where-clause: a method adds no type params or bounds (Go rule)
+Method     := "pub"? "fn" lowerIdent "(" MethodParams? ")" "->" Type Block   // no where-clause: a method's own type params (if any) are unbounded
+MethodParams := Receiver ("," Param)* ","?    // a method (receiver first), or…
+            | ParamList                       // …an associated function (no receiver)
 
 FnDecl     := "fn" lowerIdent "(" ParamList? ")" "->" Type WhereClause? Block
 ParamList  := Param ("," Param)* ","?
@@ -267,9 +276,18 @@ alias `type Parser[A any] = …`). The body may reference only the alias's own
 parameters; a free type variable is an error.
 
 An `impl` on a generic type names its parameters positionally (`impl Box<a>`): they are the
-type's own parameters, carrying the same declared bounds, and a method may introduce **no**
-further type variables or bounds (a Go method cannot — write a free function for a generic
-operation). An interface may **embed** other interfaces after `:`
+type's own parameters, carrying the same declared bounds. A method **may** introduce further
+type variables of its own — a **generic method** (e.g. `fn map(&self, f: fn(a) -> b) -> Box<b>`,
+whose `b` is the method's). It still takes no `where` clause, so a method's own type variables are
+**unbounded**; bounds belong to a free function. Because a Go method cannot declare type
+parameters, a generic method lowers to a free function that takes the receiver as its first
+argument, with the method's own parameters erased to `any` on the Go method itself
+(`STATICS.md` §7, `DYNAMICS.md` §3). A method whose first parameter is **not** a receiver
+(`self`/`&self`/`&mut self`) is an **associated function** — it is called on the type,
+`Counter.start(0)` not `c.start(0)` (§7d), and lowers to a namespaced free function (no
+receiver value). An **interface** method, by contrast, may still mention only
+the interface's own parameters (a Go interface method cannot be generic). An interface may
+**embed** other interfaces after `:`
 (`interface ReadWriter: Reader + Writer`); its method set is its own signatures plus those of the
 embedded interfaces (instantiated at the given type arguments), and embedding must be acyclic.
 

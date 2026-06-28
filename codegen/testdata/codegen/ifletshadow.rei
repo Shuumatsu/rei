@@ -4,9 +4,9 @@
 type Opt = Has(Int) | Empty
 
 fn pick(o: Opt, x: Int) -> Int {
-  if let .Has(x) = o { x + x } else { x }
+    if let .Has(x) = o { x + x } else { x }
 }
 
 fn main() -> Unit {
-  print_int(pick(Opt.Has(3), 100) + pick(Opt.Empty, 100))
+    print_int(pick(Opt.Has(3), 100) + pick(Opt.Empty, 100))
 }

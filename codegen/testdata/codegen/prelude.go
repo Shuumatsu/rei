@@ -57,10 +57,10 @@ func describe(o Option[int]) int {
 
 func main() {
 	xs := []int{1, 2, 3, 4}
-	doubled := reilib_list_map(xs, func(n int) int {
+	doubled := reilib_list_map[int, int](xs, func(n int) int {
 		return n * 2
 	})
-	total := reilib_list_len(reilib_list_filter(doubled, func(n int) bool {
+	total := reilib_list_len[int](reilib_list_filter[int](doubled, func(n int) bool {
 		return n > 4
 	}))
 	r := safe_div(20, 4)
@@ -75,7 +75,7 @@ func main() {
 	default:
 		panic("unreachable: non-exhaustive match")
 	}
-	opt := option.Map(OptionSome[int]{100}, func(n int) int {
+	opt := option.Map[int, int](OptionSome[int]{100}, func(n int) int {
 		return n + 1
 	})
 	fmt.Println(total + v + describe(opt))

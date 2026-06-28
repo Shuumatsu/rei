@@ -8,36 +8,36 @@ type Color = Red | Green | Blue
 // pattern condition is nil; only the guard remains. The emitter must NOT wrap it
 // in `if true { … }`.
 fn classify(c: Color, flag: Bool) -> Int {
-  match c {
-    .Red               -> 1
-    .Green if flag     -> 2
-    .Green             -> 3
-    other if flag      -> 4
-    _                  -> 5
-  }
+    match c {
+        .Red               -> 1
+        .Green if flag     -> 2
+        .Green             -> 3
+        other if flag      -> 4
+        _                  -> 5
+    }
 }
 
 // list patterns force the if-chain: an empty-list arm and a head/tail arm. Each
 // arm's length test becomes the `if cond`; the head/tail arm's binders sit inside
 // that `if`'s block, so no outer `if true` or no-op block is emitted.
 fn sum_head(xs: List<Int>) -> Int {
-  match xs {
-    [h, ..t]    -> h
-    _           -> 0
-  }
+    match xs {
+        [h, ..t]    -> h
+        _           -> 0
+    }
 }
 
 // nested refutable sub-pattern (`.Some(true)`) also routes through the if-chain.
 type Flag = On | Off
 
 fn nested(o: Option<Flag>) -> Int {
-  match o {
-    Some(.On)   -> 1
-    Some(_)     -> 2
-    None        -> 0
-  }
+    match o {
+        Some(.On)   -> 1
+        Some(_)     -> 2
+        None        -> 0
+    }
 }
 
 fn main() -> Unit {
-  print_int(classify(Color.Green, true) + sum_head([1, 2, 3]) + nested(Some(Flag.On)))
+    print_int(classify(Color.Green, true) + sum_head([1, 2, 3]) + nested(Some(Flag.On)))
 }

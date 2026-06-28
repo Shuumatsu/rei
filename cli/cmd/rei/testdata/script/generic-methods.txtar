@@ -1,0 +1,65 @@
+# Generic methods: a method in an `impl` block MAY introduce its own type
+# parameter beyond the owner's (a generic method). It lowers to a free function
+# carrying that parameter, with the parameter erased to `any` on the Go method
+# itself; a call stays fully typed. An *interface* method, by contrast, may not —
+# a Go interface method cannot be generic.
+
+# A generic method in an inherent impl is accepted and runs. `map`'s own type
+# parameter `b` is inferred from the closure, and the result stays typed, so the
+# chained `.get()` returns an Int.
+exec rei run generic.rei
+stdout '^42$'
+! stderr .
+
+# An interface method introducing its own type parameter is rejected.
+! exec rei check iface.rei
+stderr 'generic methods are not supported: method "remap" on interface Mapper introduces type parameter u'
+
+# A method using only the owner type's own parameter is allowed.
+exec rei run ok.rei
+stdout '^5$'
+! stderr .
+
+-- generic.rei --
+type Box<a> = MkBox(a)
+
+impl Box<a> {
+  fn get(&self) -> a {
+    match self {
+      .MkBox(v) -> v
+    }
+  }
+
+  fn map(&self, f: fn(a) -> b) -> Box<b> {
+    match self {
+      .MkBox(v) -> Box.MkBox(f(v))
+    }
+  }
+}
+
+fn main() -> Unit {
+  print_int(Box.MkBox(21).map(|n| n * 2).get())
+}
+
+-- iface.rei --
+interface Mapper {
+  fn remap(&self, f: fn(Int) -> u) -> u
+}
+
+fn main() -> Unit { () }
+
+-- ok.rei --
+type Box<t> = Full(t) | Empty
+
+impl Box {
+  fn get_or(&self, fallback: t) -> t {
+    match self {
+      .Full(v) -> v
+      .Empty -> fallback
+    }
+  }
+}
+
+fn main() -> Unit {
+  print_int(Box.Full(5).get_or(0))
+}

@@ -114,14 +114,14 @@ fn main() -> Unit {
 }
 ```
 
-See [`examples/`](examples/) for runnable programs — every single-file program
-there builds and runs (from `cli/`: `go run ./cmd/rei run ../examples/shape.rei`,
-`go run ./cmd/rei run ../examples/tree.rei`), and the directory projects run the
-same way: [`examples/modules/`](examples/modules/) is a multi-module project, and
-[`examples/showcase/`](examples/showcase/) is one project exercising the whole
-module system at once — a sibling module's `pub` type, the rei-sourced prelude
-(`Option`/`option.map`), and an external rei library consumed through its `.d.rei`
-(`go run ./cmd/rei run ../examples/showcase`). The full language is documented in
+See [`examples/`](examples/) for a guided, runnable tour — one file per feature
+area, indexed by [`examples/README.md`](examples/README.md). Every single-file
+program there builds and runs (from `cli/`: `go run ./cmd/rei run
+../examples/adts.rei`, `go run ./cmd/rei run ../examples/tree.rei`), and the
+directory project [`examples/calc/`](examples/calc/) runs the same way — a
+three-module calculator exercising the module system, cross-module matching, and
+`Result`/`use` error handling (`go run ./cmd/rei run ../examples/calc`). The full
+language is documented in
 [`docs/spec/`](docs/spec/); highlights:
 
 - **Records and ADTs** with pattern matching and **exhaustiveness checking**.
@@ -214,7 +214,7 @@ lsp/         rei.dev/lsp       the `reilsp` language server (lsp/cmd/reilsp)
 bootstrap/   rei.bootstrap/*   the AST/parser bootstrap projects written in rei itself
 editors/vscode/                the VSCode extension (Rei Language Support)
 docs/spec/                     the normative language specification (source of truth)
-examples/                      sample .rei programs (+ modules/ and showcase/, directory projects)
+examples/                      one .rei program per feature (+ calc/, a directory project)
 ```
 
 The compile pipeline is a left-to-right dependency chain across the compiler-core

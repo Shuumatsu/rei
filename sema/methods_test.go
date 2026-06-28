@@ -140,11 +140,24 @@ func TestListOfInterfaceCoerces(t *testing.T) {
 	}
 }
 
-func TestGenericMethodRejected(t *testing.T) {
-	src := "type Box<t> = Full(t) | Empty\n" +
-		"impl Box { fn mapped(&self, f: fn(t) -> u) -> u { match self { .Full(v) -> f(v), .Empty -> f(v) } } }"
+// A method may introduce its own type parameter (a generic method): it is checked
+// with that parameter rigid and lowers to a free function carrying it (erased to
+// `any` on the Go method), so a valid generic method type-checks cleanly.
+func TestGenericMethodAccepted(t *testing.T) {
+	src := "type Box<t> = Full(t)\n" +
+		"impl Box<t> { fn mapped(&self, f: fn(t) -> u) -> Box<u> { match self { .Full(v) -> Box.Full(f(v)) } } }"
+	if got := checkSrc(t, src); got != "" {
+		t.Errorf("expected a generic method to be accepted, got: %q", got)
+	}
+}
+
+// An interface method, by contrast, may not introduce its own type parameter: a Go
+// interface method cannot be generic, so the interface's method set must mention
+// only the interface's own parameters.
+func TestGenericInterfaceMethodRejected(t *testing.T) {
+	src := "interface Mapper { fn mapped(&self, f: fn(Int) -> u) -> u }"
 	if got := checkSrc(t, src); !strings.Contains(got, "generic methods are not supported") {
-		t.Errorf("expected a generic-method rejection, got: %q", got)
+		t.Errorf("expected a generic interface-method rejection, got: %q", got)
 	}
 }
 

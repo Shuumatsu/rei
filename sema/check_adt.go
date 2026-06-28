@@ -37,7 +37,7 @@ func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
 		if bc, ok := bareConstructors[e.Con.Name]; ok {
 			adt := c.adts[bc.adt]
 			vd, _ := adt.variant(bc.variant)
-			return c.applyConstructor(e, adt, vd, nil)
+			return c.constructorOrValue(e, adt, vd)
 		}
 		c.bag.Errorf(posOf(e), "unknown constructor %s (bare constructors are reserved for the prelude; write Type.%s)", e.Con.Name, e.Con.Name)
 		return c.fresh()
@@ -51,6 +51,30 @@ func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
 	if !ok {
 		c.bag.Errorf(posOf(e), "type %s has no variant %q", adt.name, e.Con.Name)
 		return c.fresh()
+	}
+	return c.constructorOrValue(e, adt, vd)
+}
+
+// constructorOrValue applies a constructor, or — when a constructor that takes
+// fields is named with no parentheses and no arguments — yields it as a first-class
+// function value `fn(fields…) -> D<…>` (form A). `Shape.Circle` is the function,
+// `Shape.Circle(2)` the application; a niladic constructor (`Color.Red`) is always
+// the value itself, never a function.
+func (c *checker) constructorOrValue(e *ast.Constructor, adt *adtDef, vd *variantDef) types.Type {
+	if !e.HasParens && len(e.Args) == 0 && e.Fields == nil && len(vd.fields) > 0 {
+		args := make([]types.Type, len(adt.params))
+		sub := map[*types.Var]types.Type{}
+		for i, v := range adt.params {
+			m := c.fresh()
+			args[i] = m
+			sub[v] = m
+		}
+		params := make([]types.Type, len(vd.fields))
+		for i, ft := range vd.fields {
+			params[i] = types.Substitute(ft, sub)
+		}
+		c.info.Cons[e] = &ConRef{ADT: adt.name, Variant: vd.name}
+		return c.record(e, &types.Fn{Params: params, Result: &types.Con{Name: adt.name, Args: args}})
 	}
 	return c.applyConstructor(e, adt, vd, nil)
 }

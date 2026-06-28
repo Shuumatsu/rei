@@ -63,6 +63,14 @@ type Info struct {
 	// without re-deriving scope. Best-effort: only identifiers reached during a
 	// successful-enough check appear here.
 	Idents map[*ast.Ident]IdentInfo
+	// CallTypeArgs records, for a generic call that instantiates a scheme (a
+	// function reference, a generic method call, or a prelude combinator call), the
+	// type each scheme variable was instantiated to, in scheme-variable order.
+	// Codegen forces these (post-check) and may emit them as explicit Go type
+	// arguments where Go's own inference would fail — e.g. a type parameter that
+	// appears only inside a generic-interface-typed argument (an ADT, Option, or
+	// Result), which Go cannot infer from the argument value.
+	CallTypeArgs map[ast.Node][]types.Type
 }
 
 // IdentKind classifies how an identifier expression resolved (S-Var, STATICS.md §7).
@@ -141,6 +149,7 @@ func CheckModuleConfig(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadC
 	c.loadImports(m)        // surface Go packages and rei modules (DYNAMICS.md §6)
 	c.collect(m)            // pass 1
 	c.validateConstraints() // every interface is now registered; reject unknown where bounds
+	c.validateDerives(m)    // derive(Ord) needs every field to be Ord (codegen comparator)
 	c.check(m)              // pass 2
 	return c.info, c.exportedIface(m), bag
 }
@@ -156,7 +165,6 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 		reiAliases:     map[string]*aliasDef{},
 		ifaces:         map[string]*ifaceDef{},
 		methods:        map[string]map[string]*methodInfo{},
-		genericMethods: map[string]map[string]bool{},
 		derives:        map[string]map[string]bool{},
 		imports:        map[string]*ffi.Package{},
 		foreignTypes:   map[string]*ffi.ForeignType{},
@@ -176,6 +184,7 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 			ReiTypeModules:  map[string]*ModuleIface{},
 			TypeParamBounds: map[string][][]*types.Con{},
 			Idents:          map[*ast.Ident]IdentInfo{},
+			CallTypeArgs:    map[ast.Node][]types.Type{},
 		},
 	}
 }
@@ -198,7 +207,6 @@ type checker struct {
 	reiAliases     map[string]*aliasDef              // imported alias's Go-qualified name -> its params + target
 	ifaces         map[string]*ifaceDef              // interface definitions, by name
 	methods        map[string]map[string]*methodInfo // ownerType -> method -> info
-	genericMethods map[string]map[string]bool        // ownerType/iface -> method rejected as generic
 	derives        map[string]map[string]bool        // type -> derived capability
 	imports        map[string]*ffi.Package           // imported module name -> Go package
 	foreignTypes   map[string]*ffi.ForeignType       // qualified "pkg.T" -> surfaced Go named type
@@ -714,6 +722,12 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 	case *ast.Closure:
 		c.checkClosure(e, expected)
 		return
+	case *ast.UnsafeExpr:
+		// Transparent to its block, in checking mode too — so an `unsafe { None }`
+		// in a checking position type-checks like the bare block would.
+		c.checkBlock(e.Body, expected)
+		c.record(e, c.info.Types[e.Body])
+		return
 	case *ast.ListLit:
 		if con, ok := types.Force(expected).(*types.Con); ok && con.Name == "List" && len(con.Args) == 1 {
 			c.checkList(e, con.Args[0])
@@ -829,6 +843,11 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		return c.synthList(e)
 	case *ast.Index:
 		return c.synthIndex(e)
+	case *ast.UnsafeExpr:
+		// `unsafe { … }` has no typing rule of its own: it is its block, evaluated
+		// (the marker only relaxes the unsafe-operation restrictions). Type the body
+		// and record the unsafe node at the block's type.
+		return c.record(e, c.synthBlock(e.Body))
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "this expression form is not yet supported")
@@ -838,6 +857,15 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 
 // synthField types `e.f` against a record type (STATICS.md §7, S-Field).
 func (c *checker) synthField(e *ast.FieldAccess) types.Type {
+	// `Type.member` where the receiver is a bare type name is a first-class static
+	// member — a method or associated function as a function value (form A, the
+	// receiver first). The parser builds the bare type as a `constructor`, so detect
+	// it before synthesizing the receiver (which is not a value).
+	if con, ok := e.Recv.(*ast.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
+		len(con.Args) == 0 && len(con.Fields) == 0 &&
+		(c.records[con.Con.Name] != nil || c.adts[con.Con.Name] != nil) {
+		return c.synthStaticMemberValue(con.Con.Name, e)
+	}
 	// `pkg.name` where pkg is an imported Go package and name is a surfaced
 	// constant or var is a foreign value reference, not a record field.
 	if id, ok := e.Recv.(*ast.Ident); ok {
@@ -979,7 +1007,11 @@ func (c *checker) synthIdent(e *ast.Ident) types.Type {
 	start, _ := e.Span()
 	if sch, ok := c.sigma[e.Name]; ok {
 		c.info.Idents[e] = IdentInfo{Kind: IdentFunc}
-		return c.instantiate(sch, start)
+		t, args := c.instantiateArgs(sch, start)
+		if len(args) > 0 {
+			c.info.CallTypeArgs[e] = args
+		}
+		return t
 	}
 	if sch, ok := builtins[e.Name]; ok {
 		c.info.Idents[e] = IdentInfo{Kind: IdentBuiltin}
@@ -993,12 +1025,25 @@ func (c *checker) synthIdent(e *ast.Ident) types.Type {
 // records each variable's bound as an obligation to discharge once the metas are
 // solved (STATICS.md §7, S-Var: Σ;Ξ ⊨ θQ).
 func (c *checker) instantiate(sch *types.Scheme, pos token.Pos) types.Type {
+	t, _ := c.instantiateArgs(sch, pos)
+	return t
+}
+
+// instantiateArgs is instantiate that additionally returns the fresh meta chosen
+// for each scheme variable, in scheme-variable order. The metas resolve as
+// checking proceeds, so a caller can record them (Info.CallTypeArgs) for codegen
+// to force and emit as explicit Go type arguments. The order matches the Go
+// type-parameter order codegen emits from the same scheme (typeParams).
+func (c *checker) instantiateArgs(sch *types.Scheme, pos token.Pos) (types.Type, []types.Type) {
 	if len(sch.Vars) == 0 {
-		return sch.Type
+		return sch.Type, nil
 	}
 	sub := map[*types.Var]types.Type{}
-	for _, v := range sch.Vars {
-		sub[v] = c.fresh()
+	args := make([]types.Type, len(sch.Vars))
+	for i, v := range sch.Vars {
+		m := c.fresh()
+		sub[v] = m
+		args[i] = m
 	}
 	for v, caps := range sch.Bounds {
 		m := sub[v]
@@ -1009,7 +1054,7 @@ func (c *checker) instantiate(sch *types.Scheme, pos token.Pos) types.Type {
 			c.obligs = append(c.obligs, obligation{t: m, cap: cc, pos: pos})
 		}
 	}
-	return types.Substitute(sch.Type, sub)
+	return types.Substitute(sch.Type, sub), args
 }
 
 func (c *checker) synthCall(e *ast.Call) types.Type {

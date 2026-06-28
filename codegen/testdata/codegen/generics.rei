@@ -1,15 +1,15 @@
 fn id(x: a) -> a {
-  x
+    x
 }
 
 fn first(p: a, q: b) -> a {
-  p
+    p
 }
 
 fn max3(a: t, b: t, c: t) -> t where t: Ord {
-  a
+    a
 }
 
 fn main() -> Unit {
-  print_int(id(42))
+    print_int(id(42))
 }
