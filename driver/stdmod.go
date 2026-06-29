@@ -66,7 +66,7 @@ func computeStd() ([]stdFile, error) {
 				stdArtifact.err = fmt.Errorf("internal: stdlib module %q failed to type-check", m.Name)
 				return
 			}
-			goSrc, err := codegen.EmitPackage(m.Name+".rei", m.AST, info, m.Name)
+			goSrc, err := codegen.EmitFile(m.Name+".rei", m.AST, info, m.Name)
 			if err != nil {
 				stdArtifact.err = err
 				return

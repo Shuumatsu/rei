@@ -81,15 +81,6 @@ func (pr *ProjectResult) globalErrf(format string, args ...any) {
 	pr.globalErrs = append(pr.globalErrs, fmt.Sprintf(format, args...))
 }
 
-// anchorErrf records a project-level error at a real position within file. It is
-// rendered against that file so the caret points at the offending code (a
-// duplicate module's definition, an import node) rather than a placeholder.
-func (pr *ProjectResult) anchorErrf(file *source.File, pos token.Pos, format string, args ...any) {
-	bag := &diag.Bag{}
-	bag.Errorf(pos, format, args...)
-	pr.anchoredErrs = append(pr.anchoredErrs, anchoredDiag{file: file, bag: bag})
-}
-
 // ModuleBuild is one module's compile result.
 type ModuleBuild struct {
 	Name   string
@@ -241,7 +232,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 		pr.entryModule = "main"
 	}
 
-	infos, pkgIface, sbag := sema.CheckPackage(ps.files, reiExtern, sema.LoadConfig{Dir: dir, Loader: ctx.loader})
+	infos, pkgIface, extDecls, sbag := sema.CheckPackage(ps.files, reiExtern, sema.LoadConfig{Dir: dir, Loader: ctx.loader})
 	if sbag.HasErrors() {
 		hasErr = true
 	}
@@ -250,7 +241,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 
 	mb := &ModuleBuild{Name: pkgName, GoPath: outPath, File: repFile, Bag: sbag, IsMain: isMain}
 	if !hasErr {
-		goSrc, cerr := codegen.EmitPackage(dir, combinePackage(ps), mergeInfos(ps.order, infos), pkgName)
+		goSrc, cerr := codegen.EmitPackage(dir, ps.files, ps.order, mergeInfos(ps.order, infos), pkgName, extDecls)
 		if cerr != nil {
 			mb.Bag.Errorf(token.Pos{}, "%v", cerr)
 		}

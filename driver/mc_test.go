@@ -93,23 +93,3 @@ func mustWrite(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
-
-// repoPath joins elems onto the repository root, located by walking up from the
-// test's working directory until the directory containing go.work is found.
-func repoPath(t *testing.T, elems ...string) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.work")); err == nil {
-			return filepath.Join(append([]string{dir}, elems...)...)
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("could not find repo root containing go.work")
-		}
-		dir = parent
-	}
-}

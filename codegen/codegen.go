@@ -33,7 +33,9 @@ import (
 type emitter struct {
 	info           *sema.Info
 	imports        map[string]bool
-	fns            map[string]*ast.FnDecl    // for resolving function references
+	external       map[string]bool           // external decls "stem\x00name" (sema-decided): exported in Go
+	curStem        string                    // file (stem) whose decls are currently being emitted
+	topNames       map[string]string         // "stem\x00name" -> Go name for top-level funcs (file-qualified on collision)
 	variants       map[string]*ast.Variant   // "ADT.Variant" -> variant (field names/order)
 	adtVariants    map[string][]*ast.Variant // ADT name -> variants in declaration order
 	eqTypes        map[string]bool           // declared type name -> has derived Eq method
@@ -70,7 +72,34 @@ func (e *emitter) freshTmp() string {
 // the error so the caller can show what was generated. (file is retained for API
 // compatibility; codegen no longer threads source positions into the output.)
 func Emit(file string, m *ast.Module, info *sema.Info) (string, error) {
-	return EmitPackage(file, m, info, packageName(m))
+	return EmitFile(file, m, info, packageName(m))
+}
+
+// EmitFile lowers a single file as a one-file package with the given Go package
+// name. Such a file has no `package.rei`, so its `pub` surface is its external API
+// (the Go-consistent default; the facade-narrowing rule lives only in
+// sema.packageInterface). Stem "" suffices: one file has no sibling references and
+// no cross-file name collisions.
+func EmitFile(file string, m *ast.Module, info *sema.Info, pkgName string) (string, error) {
+	external := map[string]bool{}
+	for _, d := range m.Decls {
+		if name, pub, ok := topLevelName(d); ok && pub {
+			external["\x00"+name] = true
+		}
+	}
+	return EmitPackage(file, map[string]*ast.Module{"": m}, []string{""}, info, pkgName, external)
+}
+
+// topLevelName returns a top-level declaration's name and `pub` flag (ok=false for
+// forms that introduce no package-level Go identifier).
+func topLevelName(d ast.Decl) (name string, pub bool, ok bool) {
+	switch d := d.(type) {
+	case *ast.FnDecl:
+		return d.Name, d.Pub, true
+	case *ast.TypeDecl:
+		return d.Name, d.Pub, true
+	}
+	return "", false, false
 }
 
 // codegenError is a controlled codegen abort: a form codegen cannot lower. The
@@ -97,7 +126,7 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	e := &emitter{
 		info:           info,
 		imports:        map[string]bool{},
-		fns:            map[string]*ast.FnDecl{},
+		topNames:       map[string]string{},
 		variants:       map[string]*ast.Variant{},
 		adtVariants:    map[string][]*ast.Variant{},
 		eqTypes:        map[string]bool{},
@@ -120,8 +149,6 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	e.variants["Result.Err"] = &ast.Variant{Name: "Err", Fields: []*ast.Field{{}}}
 	for _, d := range m.Decls {
 		switch d := d.(type) {
-		case *ast.FnDecl:
-			e.fns[d.Name] = d
 		case *ast.TypeDecl:
 			e.typeParamNames[d.Name] = d.Params
 			if derives(d, "Eq") {
@@ -199,10 +226,13 @@ func derives(td *ast.TypeDecl, cap string) bool {
 	return false
 }
 
-// EmitPackage is Emit with an explicit Go package name. The project builder uses
-// it so each rei module emits its own Go package (named after the module) while
-// the entry module stays `package main`.
-func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (code string, err error) {
+// EmitPackage lowers a whole package — the `.rei` files of one directory, given as
+// `files` keyed by stem in `order` — to one Go package named `pkgName` (the entry
+// package stays `main`). `external` is sema's set of external `(file, name)` decls
+// (keyed "stem\x00name"). Files are concatenated for the emitter's package-global
+// scans, but emitted in `order` with `curStem` tracked so each declaration and its
+// same-file references resolve through the package-wide name table.
+func EmitPackage(file string, files map[string]*ast.Module, order []string, info *sema.Info, pkgName string, external map[string]bool) (code string, err error) {
 	// A codegen path that cannot lower its input panics with codegenError (via
 	// unsupportedErr) instead of emitting a placeholder comment that produces
 	// non-compiling Go; recover it here into a clear error. Any other panic is a
@@ -216,21 +246,37 @@ func EmitPackage(file string, m *ast.Module, info *sema.Info, pkgName string) (c
 			panic(r)
 		}
 	}()
-	e := newEmitter(m, info)
+	combined := &ast.Module{}
+	for _, stem := range order {
+		if f := files[stem]; f != nil {
+			combined.Imports = append(combined.Imports, f.Imports...)
+			combined.Decls = append(combined.Decls, f.Decls...)
+		}
+	}
+	e := newEmitter(combined, info)
+	e.external = external
+	e.buildTopNames(order, files)
 
 	var decls []goast.Decl
-	for _, d := range m.Decls {
-		switch d := d.(type) {
-		case *ast.TypeDecl:
-			decls = append(decls, e.typeDecl(d)...)
-		case *ast.UsingDecl:
-			decls = append(decls, e.usingDecl(d))
-		case *ast.InterfaceDecl:
-			decls = append(decls, e.interfaceDecl(d))
-		case *ast.ImplDecl:
-			decls = append(decls, e.implDecl(d)...)
-		case *ast.FnDecl:
-			decls = append(decls, e.fn(d))
+	for _, stem := range order {
+		f := files[stem]
+		if f == nil {
+			continue
+		}
+		e.curStem = stem
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.TypeDecl:
+				decls = append(decls, e.typeDecl(d)...)
+			case *ast.UsingDecl:
+				decls = append(decls, e.usingDecl(d))
+			case *ast.InterfaceDecl:
+				decls = append(decls, e.interfaceDecl(d))
+			case *ast.ImplDecl:
+				decls = append(decls, e.implDecl(d)...)
+			case *ast.FnDecl:
+				decls = append(decls, e.fn(d))
+			}
 		}
 	}
 
@@ -950,6 +996,11 @@ func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
 		}
 		if mod := e.info.ReiModules[id.Name]; mod != nil {
 			if mod.SamePackage {
+				// `stem::fn` — a sibling file's function (id.Name is its stem); resolve
+				// through the package-wide table so a file-qualified name is used.
+				if g, ok := e.topName(id.Name, x.Name); ok {
+					return call(ident(g), e.exprs(x.Args)...)
+				}
 				return call(ident(exported(x.Name)), e.exprs(x.Args)...) // sibling: same-package call
 			}
 			e.imports[mod.GoImportPath] = true
@@ -1318,7 +1369,7 @@ func (e *emitter) fn(fn *ast.FnDecl) goast.Decl {
 		ft.Results = results(e.goType(result.Result))
 	}
 	return &goast.FuncDecl{
-		Name: ident(goFuncName(fn)),
+		Name: ident(e.fnDeclName(fn)),
 		Type: ft,
 		Body: &goast.BlockStmt{List: e.blockStmts(fn.Body, result.Result)}, // body shares the parameter scope
 	}
@@ -1959,10 +2010,78 @@ func (e *emitter) goIdent(name string) string {
 			return g // a local binding shadows a function of the same name
 		}
 	}
-	if _, ok := e.fns[name]; ok {
-		return goFuncName(e.fns[name])
+	if g, ok := e.topName(e.curStem, name); ok {
+		return g // a top-level function of the current file (file-qualified on collision)
 	}
 	return goSafe(name)
+}
+
+// topKey / topName index the package-wide top-level name table, the single source
+// of truth for a top-level function's Go name: external decls keep a clean exported
+// name; package-internal/file-private ones are unexported and file-qualified only
+// when two files would otherwise collide (MODULES.md §6, plan §D).
+func (e *emitter) topKey(stem, name string) string { return stem + "\x00" + name }
+
+func (e *emitter) topName(stem, name string) (string, bool) {
+	g, ok := e.topNames[e.topKey(stem, name)]
+	return g, ok
+}
+
+// buildTopNames assigns every top-level function its package-unique Go name. An
+// external function keeps a clean exported name; a package-internal or file-private
+// one is unexported and keeps its clean name unless another file would emit the same
+// unexported name, in which case both are file-qualified (`stem_name`) — never a
+// numeric suffix (plan §D). Two files exporting the same external name is an error
+// (the package's public API must be unambiguous). The result is the single source of
+// truth consulted by both declarations and references (DRY: no name is re-derived).
+func (e *emitter) buildTopNames(order []string, files map[string]*ast.Module) {
+	type ent struct {
+		stem, name, base string
+		ext              bool
+	}
+	var ents []ent
+	internal := map[string]int{} // unexported base name -> count, to detect collisions
+	for _, stem := range order {
+		f := files[stem]
+		if f == nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FnDecl)
+			if !ok {
+				continue
+			}
+			if fn.Name == "main" {
+				e.topNames[e.topKey(stem, "main")] = "main" // the Go entry point is never renamed
+				continue
+			}
+			ext := e.external[e.topKey(stem, fn.Name)]
+			base := goSafe(fn.Name)
+			if ext {
+				base = exported(fn.Name)
+			}
+			ents = append(ents, ent{stem, fn.Name, base, ext})
+			if !ext {
+				internal[base]++
+			}
+		}
+	}
+	extSeen := map[string]string{}
+	for _, en := range ents {
+		goName := en.base
+		if !en.ext && internal[en.base] > 1 {
+			// Stems are unique and a file's own names are unique (sema), so the
+			// file-qualified form is itself unique within the package.
+			goName = goSafe(en.stem) + "_" + en.base
+		}
+		if en.ext {
+			if prev, dup := extSeen[en.base]; dup {
+				panic(unsupportedErr("files %q and %q both export %q as the package's external API; rename one", prev, en.stem, en.name))
+			}
+			extSeen[en.base] = en.stem
+		}
+		e.topNames[e.topKey(en.stem, en.name)] = goName
+	}
 }
 
 func (e *emitter) callExpr(c *ast.Call) goast.Expr { return e.callParts(c.Fn, c.Args) }
@@ -2004,6 +2123,17 @@ func (e *emitter) builtinCall(name string, reiArgs []ast.Expr) (goast.Expr, bool
 func isExprStmt(s ast.Stmt) bool {
 	_, ok := s.(*ast.ExprStmt)
 	return ok
+}
+
+// fnDeclName is the Go name for a top-level function *declaration*: the package-wide
+// table entry for the file currently being emitted (e.curStem), which already
+// accounts for export level and file-qualification. It falls back to goFuncName for
+// any function emitted outside the per-file pass.
+func (e *emitter) fnDeclName(fn *ast.FnDecl) string {
+	if g, ok := e.topName(e.curStem, fn.Name); ok {
+		return g
+	}
+	return goFuncName(fn)
 }
 
 // goFuncName maps a rei function to its Go name: `main` stays `main`; a `pub`

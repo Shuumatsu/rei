@@ -13,14 +13,16 @@ import (
 // stay local; the whole directory emits one Go package. `files` maps each file's
 // stem (its base name without `.rei`) to its parsed module; `externalDeps` are
 // cross-package dependency interfaces keyed by import path. It returns each file's
-// checked Info (by stem), the package's external interface, and merged diagnostics.
+// checked Info (by stem), the package's external interface, the set of external
+// `(file, name)` declarations (keyed "stem\x00name", for codegen export levels), and
+// merged diagnostics.
 //
 // Checking is two-pass so sibling files may reference one another freely, including
 // mutual recursion (there is no intra-package import order): pass 1 computes every
 // file's interface (sibling type references resolve leniently to nominal Cons via
 // resolveType/c.siblings), then pass 2 checks each file's bodies with all siblings
 // surfaced under their stems.
-func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleIface, cfg LoadConfig) (map[string]*Info, *ModuleIface, *diag.Bag) {
+func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleIface, cfg LoadConfig) (map[string]*Info, *ModuleIface, map[string]bool, *diag.Bag) {
 	bag := &diag.Bag{}
 	stems := sortedMapKeys(files)
 	siblingSet := make(map[string]bool, len(files))
@@ -63,17 +65,40 @@ func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleI
 		infos[stem] = c.info
 	}
 
-	return infos, packageInterface(stems, ifaces), bag
+	iface, external := packageInterface(stems, ifaces)
+	return infos, iface, external, bag
 }
 
 // packageInterface assembles a package's external interface — what another package
-// importing it sees (MODULES.md §6). When the package contains a `package.rei`, that
-// file is the package root and *its* `pub` surface (its own declarations plus
-// `pub using` re-exports) is the external interface: a `pub` in a regular file is
-// then **package-internal** — visible to its siblings as `stem::item`, but not to
-// other packages. Without a `package.rei`, every file's `pub` is external (the
+// importing it sees (MODULES.md §6) — and the set of `(file, name)` pairs that
+// constitute it (keyed "stem\x00name"). The interface drives cross-package import
+// resolution; the external set is the single source codegen consults to decide each
+// declaration's Go export level (an external name is exported in Go; a
+// package-internal/file-private one is not), so the facade rule lives in exactly one
+// place. When the package contains a `package.rei`, that file is the package root and
+// *its* `pub` surface is the external interface: a `pub` in a regular file is then
+// **package-internal** — visible to its siblings as `stem::item`, but not to other
+// packages. Without a `package.rei`, every file's `pub` is external (the
 // Go-consistent default).
-func packageInterface(stems []string, ifaces map[string]*ModuleIface) *ModuleIface {
+func packageInterface(stems []string, ifaces map[string]*ModuleIface) (*ModuleIface, map[string]bool) {
+	external := map[string]bool{}
+	mark := func(stem string, f *ModuleIface) {
+		for n := range f.Funcs {
+			external[stem+"\x00"+n] = true
+		}
+		for n := range f.ADTs {
+			external[stem+"\x00"+n] = true
+		}
+		for n := range f.Records {
+			external[stem+"\x00"+n] = true
+		}
+		for n := range f.Aliases {
+			external[stem+"\x00"+n] = true
+		}
+		for n := range f.Interfaces {
+			external[stem+"\x00"+n] = true
+		}
+	}
 	if root, ok := ifaces["package"]; ok {
 		out := newModuleIface()
 		maps.Copy(out.Funcs, root.Funcs)
@@ -83,7 +108,8 @@ func packageInterface(stems []string, ifaces map[string]*ModuleIface) *ModuleIfa
 		maps.Copy(out.Aliases, root.Aliases)
 		maps.Copy(out.Methods, root.Methods)
 		out.Deps = append([]string(nil), root.Deps...)
-		return out
+		mark("package", root)
+		return out, external
 	}
 	out := newModuleIface()
 	depSet := map[string]bool{}
@@ -98,7 +124,8 @@ func packageInterface(stems []string, ifaces map[string]*ModuleIface) *ModuleIfa
 		for _, d := range f.Deps {
 			depSet[d] = true // a consumer needs the union so transitive types resolve
 		}
+		mark(stem, f)
 	}
 	out.Deps = sortedMapKeys(depSet)
-	return out
+	return out, external
 }

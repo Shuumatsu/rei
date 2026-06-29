@@ -92,22 +92,6 @@ func packageImportPaths(ps *packageSources) []string {
 	return paths
 }
 
-// combinePackage concatenates the package's files into one ast.Module (decls in
-// stem order) so codegen emits a single Go package. Codegen reads only Decls; the
-// import set is reconstructed from the merged Info.
-func combinePackage(ps *packageSources) *ast.Module {
-	m := &ast.Module{}
-	for _, stem := range ps.order {
-		f := ps.files[stem]
-		if f == nil {
-			continue
-		}
-		m.Imports = append(m.Imports, f.Imports...)
-		m.Decls = append(m.Decls, f.Decls...)
-	}
-	return m
-}
-
 // mergeInfos folds the per-file sema.Info of a package into one. The node-keyed
 // maps never overlap (each file owns its nodes); the string-keyed maps (imported
 // modules, FFI, foreign types) merge idempotently. The first file's Info is reused
