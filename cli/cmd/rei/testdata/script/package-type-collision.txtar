@@ -1,60 +1,54 @@
 # Files are sub-namespaces (MODULES.md §4): two sibling files may each declare a
-# private type of the same name. Codegen file-qualifies the colliding Go types
-# (a_Box / b_Box, a_Shape / b_Shape) so each file's type is distinct. Construction,
-# matching, and field access all resolve to the file's own type.
+# private type of the same name, and codegen file-qualifies the colliding Go types
+# (a_Box / b_Box, a_Shape / b_Shape, …) so each file's type — its variants, methods,
+# derived traits, type parameters, and field layout — stays its own. This holds for
+# the full range, not just plain records: here both files reuse the names `Box` (a
+# generic record) and `Shape` (an enum), `Shape` even shares the variant name `Pair`,
+# and each `Shape` carries a method and a derived trait.
 exec rei run .
-stdout '^116$'
-
-# A collided type with methods/derives/type-params conflates through the emitter's
-# rei-name-keyed info maps, so it fails loud (not a miscompile) with a clear message.
-cp shape-bad.txt b.rei
-! exec rei run .
-stderr 'cross-file type collisions are supported only for plain data types'
+stdout '^222$'
 
 -- go.mod --
 module col
 
 go 1.26
 -- a.rei --
-type Box = { v: Int }
+type Box<a> = { v: a }
 
-type Shape = Circle(Int) | Sq
+type Shape = Circle(Int) | Pair derive(Eq)
 
-fn area(s: Shape) -> Int {
-  match s {
-    .Circle(r) -> r
-    .Sq -> 4
+impl Shape {
+  fn size(self) -> Int {
+    match self {
+      .Circle(n) -> n
+      .Pair -> 2
+    }
   }
 }
 
 pub fn a() -> Int {
   let b = Box { v: 10 }
-  b.v + area(Shape::Circle(1))
+  let s = Shape::Circle(5)
+  b.v + s.size()
 }
 -- b.rei --
-type Box = { w: Int }
+type Box<a> = { w: a }
 
-type Shape = Tri | Quad(Int)
+type Shape = Pair | Tri(Int) derive(Ord)
 
-fn size(s: Shape) -> Int {
-  match s {
-    .Tri -> 3
-    .Quad(n) -> n
+impl Shape {
+  fn rank(self) -> Int {
+    match self {
+      .Pair -> 100
+      .Tri(n) -> n
+    }
   }
 }
 
 pub fn b() -> Int {
-  let x = Box { w: 100 }
-  x.w + size(Shape::Quad(5))
+  let x = Box { w: 200 }
+  let s = Shape::Tri(7)
+  x.w + s.rank()
 }
 -- main.rei --
 fn main() -> Unit { print_int(a::a() + b::b()) }
--- shape-bad.txt --
-type Box = { w: Int }
-
-type Shape = Tri | Quad(Int) derive(Eq)
-
-pub fn b() -> Int {
-  let x = Box { w: 100 }
-  3
-}

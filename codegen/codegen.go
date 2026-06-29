@@ -148,27 +148,14 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 	e.variants["Result.Ok"] = &ast.Variant{Name: "Ok", Fields: []*ast.Field{{}}}
 	e.variants["Result.Err"] = &ast.Variant{Name: "Err", Fields: []*ast.Field{{}}}
 	for _, d := range m.Decls {
-		switch d := d.(type) {
-		case *ast.TypeDecl:
-			e.typeParamNames[d.Name] = d.Params
-			if derives(d, "Eq") {
-				e.eqTypes[d.Name] = true
-			}
-			if derives(d, "Ord") {
-				e.ordTypes[d.Name] = true
-			}
-			if sum, ok := d.Body.(*ast.SumBody); ok {
-				e.adtVariants[d.Name] = sum.Variants
-				for _, v := range sum.Variants {
-					e.variants[d.Name+"."+v.Name] = v
-				}
-			}
-		case *ast.InterfaceDecl:
-			e.interfaces[d.Name] = true
-		case *ast.ImplDecl:
-			e.methodsOf[d.Type.Name] = append(e.methodsOf[d.Type.Name], d.Methods...)
+		if id, ok := d.(*ast.InterfaceDecl); ok {
+			e.interfaces[id.Name] = true
 		}
 	}
+	// Local types (their variants, methods, derives, and type parameters) are indexed
+	// separately by e.indexTypes, AFTER the package-wide name table is built, so the
+	// keys are the resolved Go names — two files' same-named (file-qualified) types do
+	// not conflate.
 	// Imported rei modules: register their exported types under Go-qualified
 	// names (e.g. "geom.Shape") so cross-module construction and matching resolve
 	// variant/field names, and record each module's import path so a qualified
@@ -256,6 +243,7 @@ func EmitPackage(file string, files map[string]*ast.Module, order []string, info
 	e := newEmitter(combined, info)
 	e.external = external
 	e.buildTopNames(order, files)
+	e.indexTypes(order, files) // index local types by resolved Go name (collision-safe)
 
 	var decls []goast.Decl
 	for _, stem := range order {
@@ -601,7 +589,7 @@ func (e *emitter) implDecl(id *ast.ImplDecl) []goast.Decl {
 	if e.isADTName(owner) {
 		return e.implDeclADT(id, owner)
 	}
-	params := e.typeParamNames[owner]
+	params := e.typeParamNames[e.typeKey(owner)]
 	var decls []goast.Decl
 	for _, m := range id.Methods {
 		if m.Recv == ast.RecvNone {
@@ -640,7 +628,7 @@ func (e *emitter) implDecl(id *ast.ImplDecl) []goast.Decl {
 }
 
 func (e *emitter) implDeclADT(id *ast.ImplDecl, owner string) []goast.Decl {
-	params := e.typeParamNames[owner]
+	params := e.typeParamNames[e.typeKey(owner)]
 	var decls []goast.Decl
 	for _, m := range id.Methods {
 		if m.Recv == ast.RecvNone {
@@ -757,7 +745,7 @@ func (e *emitter) delegatingMethod(owner string, m *ast.Method, recv goast.Expr,
 // the owner's parameters (with their declared bounds) followed by the method's own
 // (a generic method), each constrained by `any`.
 func (e *emitter) sharedFnTypeParams(owner string, mtps []string) *goast.FieldList {
-	fl := e.boundedTypeParams(owner, e.typeParamNames[owner])
+	fl := e.boundedTypeParams(owner, e.typeParamNames[e.typeKey(owner)])
 	if len(mtps) == 0 {
 		return fl
 	}
@@ -776,7 +764,7 @@ func (e *emitter) sharedFnTypeParams(owner string, mtps []string) *goast.FieldLi
 // the Go method erases to `any`.
 func (e *emitter) methodTParams(owner string, m *ast.Method) []string {
 	ownerSet := map[string]bool{}
-	for _, p := range e.typeParamNames[owner] {
+	for _, p := range e.typeParamNames[e.typeKey(owner)] {
 		ownerSet[p] = true
 	}
 	var names []string
@@ -856,12 +844,13 @@ func (e *emitter) methodSigField(owner string, m *ast.Method) *goast.Field {
 
 // ownerVariants returns an ADT's variants in declaration order.
 func (e *emitter) ownerVariants(owner string) []*ast.Variant {
-	return e.adtVariants[owner]
+	return e.adtVariants[e.typeKey(owner)]
 }
 
 func (e *emitter) isADTName(name string) bool {
+	key := e.typeKey(name)
 	for k := range e.variants {
-		if strings.HasPrefix(k, name+".") {
+		if strings.HasPrefix(k, key+".") {
 			return true
 		}
 	}
@@ -1180,7 +1169,7 @@ func (e *emitter) methodOwnerName(recv ast.Expr) string {
 
 // lookupMethodDecl finds a method's AST declaration on owner by name.
 func (e *emitter) lookupMethodDecl(owner, name string) *ast.Method {
-	for _, m := range e.methodsOf[owner] {
+	for _, m := range e.methodsOf[e.typeKey(owner)] {
 		if m.Name == name {
 			return m
 		}
@@ -1243,7 +1232,7 @@ func (e *emitter) adtDecl(td *ast.TypeDecl, sum *ast.SumBody) []goast.Decl {
 	methods := &goast.FieldList{List: []*goast.Field{
 		{Names: []*goast.Ident{ident("is" + tn)}, Type: &goast.FuncType{Params: &goast.FieldList{}}},
 	}}
-	for _, m := range e.methodsOf[td.Name] {
+	for _, m := range e.methodsOf[e.typeKey(td.Name)] {
 		if m.Recv == ast.RecvNone {
 			continue // an associated function is not part of the instance method set
 		}
@@ -1966,8 +1955,8 @@ func (e *emitter) binary(x *ast.Binary) goast.Expr {
 	// An ordering comparison on a derive(Ord) type lowers through the generated
 	// comparator (Go cannot `<` two interface/struct values): `reiCmp_T(a, b) <op> 0`.
 	if isOrderingOp(x.Op) {
-		if con, ok := types.Force(e.info.Types[x.Left]).(*types.Con); ok && e.ordTypes[con.Name] {
-			cmp := call(instantiate(ident(ordCmpName(con.Name)), e.goTypeArgs(con.Args)), left, right)
+		if con, ok := types.Force(e.info.Types[x.Left]).(*types.Con); ok && e.ordTypes[e.typeKey(con.Name)] {
+			cmp := call(instantiate(ident(ordCmpName(e.typeKey(con.Name))), e.goTypeArgs(con.Args)), left, right)
 			return binaryExpr(x.Op, cmp, intLit(0))
 		}
 	}
@@ -1984,7 +1973,7 @@ func isOrderingOp(op token.Kind) bool {
 
 func (e *emitter) hasDerivedEq(t types.Type) bool {
 	con, ok := types.Force(t).(*types.Con)
-	return ok && e.eqTypes[con.Name]
+	return ok && e.eqTypes[e.typeKey(con.Name)]
 }
 
 // recordLit emits `D[args]{ Field: v, … }` (DYNAMICS.md §3); type arguments come
@@ -2085,6 +2074,57 @@ func (e *emitter) goTypeName(stem, name string) string {
 	return name
 }
 
+// typeKey maps a type name — possibly module-qualified the way sema records it
+// (`T` local, `sib.T` a sibling file, `pkg.T` an imported module) — to the key under
+// which its structure is indexed: the resolved Go name for a local/sibling type
+// (file-qualified on collision), or the qualified name verbatim for an imported one
+// (matching how imported types are indexed in newEmitter). Mirrors variantType.
+func (e *emitter) typeKey(adt string) string {
+	if i := strings.IndexByte(adt, '.'); i > 0 {
+		if e.samePkg[adt[:i]] {
+			return e.goTypeName(adt[:i], adt[i+1:])
+		}
+		return adt // an imported "pkg.Type"
+	}
+	return e.goTypeName(e.curStem, adt)
+}
+
+// indexTypes records each local type's structure — variants, methods, derived traits,
+// and type parameters — under its resolved Go name, so two files' same-named
+// (file-qualified) types stay distinct. It runs after the name table is built. For a
+// non-colliding type the Go name is its rei name, so every key (and all output) is
+// byte-for-byte unchanged from indexing by the bare name.
+func (e *emitter) indexTypes(order []string, files map[string]*ast.Module) {
+	for _, stem := range order {
+		f := files[stem]
+		if f == nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.TypeDecl:
+				gn := e.goTypeName(stem, d.Name)
+				e.typeParamNames[gn] = d.Params
+				if derives(d, "Eq") {
+					e.eqTypes[gn] = true
+				}
+				if derives(d, "Ord") {
+					e.ordTypes[gn] = true
+				}
+				if sum, ok := d.Body.(*ast.SumBody); ok {
+					e.adtVariants[gn] = sum.Variants
+					for _, v := range sum.Variants {
+						e.variants[gn+"."+v.Name] = v
+					}
+				}
+			case *ast.ImplDecl:
+				gn := e.goTypeName(stem, d.Type.Name)
+				e.methodsOf[gn] = append(e.methodsOf[gn], d.Methods...)
+			}
+		}
+	}
+}
+
 // buildTopNames assigns every top-level function and type its package-unique Go name
 // (Go has one identifier namespace, so functions and types are resolved together).
 // The result is the single source of truth consulted by both declarations and
@@ -2162,51 +2202,6 @@ func (e *emitter) buildTopNames(order []string, files map[string]*ast.Module) {
 			goName = goSafe(en.stem) + "_" + en.base
 		}
 		e.topNames[e.topKey(en.stem, en.name)] = goName
-	}
-	e.checkTypeCollisionsSupported(order, files)
-}
-
-// checkTypeCollisionsSupported fails loud when a file-qualified (cross-file
-// collided) type would conflate with its same-named twin through the emitter's
-// per-type info maps, which are keyed by the rei name (methods, derived traits,
-// type parameters, and variant field info). Plain monomorphic data types — the
-// common case of two files each with a private helper record or enum — are fully
-// supported; richer collided types are rejected with an actionable message rather
-// than miscompiled. (Lifting this needs those maps keyed by the resolved Go name.)
-func (e *emitter) checkTypeCollisionsSupported(order []string, files map[string]*ast.Module) {
-	variantOwner := map[string]string{} // "Type.Variant" -> stem, to catch overlapping variants
-	for _, stem := range order {
-		f := files[stem]
-		if f == nil {
-			continue
-		}
-		for _, d := range f.Decls {
-			td, ok := d.(*ast.TypeDecl)
-			if !ok || e.goTypeName(stem, td.Name) == td.Name {
-				continue // not a file-qualified (collided) type
-			}
-			reason := ""
-			switch {
-			case len(td.Params) > 0:
-				reason = "type parameters"
-			case len(td.Derives) > 0:
-				reason = "derived traits"
-			case len(e.methodsOf[td.Name]) > 0:
-				reason = "methods"
-			}
-			if reason != "" {
-				panic(unsupportedErr("type %q is declared in more than one file of this package and has %s; cross-file type collisions are supported only for plain data types (MODULES.md §4) — rename one", td.Name, reason))
-			}
-			if sum, ok := td.Body.(*ast.SumBody); ok {
-				for _, v := range sum.Variants {
-					key := td.Name + "." + v.Name
-					if prev, dup := variantOwner[key]; dup {
-						panic(unsupportedErr("type %q is declared in files %q and %q sharing a variant %q; cross-file type collisions need distinct variant names — rename one type", td.Name, prev, stem, v.Name))
-					}
-					variantOwner[key] = stem
-				}
-			}
-		}
 	}
 }
 

@@ -514,7 +514,7 @@ func (e *emitter) preludeAlias(pkg, aliases string) string {
 // declaresType reports whether this module declares the named type itself (the
 // stdlib modules declare Option/Result, so they must not alias to themselves).
 func (e *emitter) declaresType(name string) bool {
-	_, ok := e.adtVariants[name]
+	_, ok := e.adtVariants[e.typeKey(name)]
 	return ok
 }
 

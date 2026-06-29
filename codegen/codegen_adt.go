@@ -377,7 +377,7 @@ func (e *emitter) lowerConPattern(p *ast.ConPat, path goast.Expr, typ types.Type
 		}, blank(ident(valueTmp))},
 		cond: ident(okTmp),
 	}
-	v := e.variants[ref.ADT+"."+ref.Variant]
+	v := e.variants[e.typeKey(ref.ADT)+"."+ref.Variant]
 	if v == nil {
 		return out
 	}
@@ -452,8 +452,9 @@ func declaresName(body []goast.Stmt) bool {
 }
 
 func (e *emitter) isADT(con *types.Con) bool {
+	key := e.typeKey(con.Name)
 	for k := range e.variants {
-		if strings.HasPrefix(k, con.Name+".") {
+		if strings.HasPrefix(k, key+".") {
 			return true
 		}
 	}
@@ -570,7 +571,7 @@ func (e *emitter) irrefutableBinds(sub ast.Pattern, path goast.Expr) []goast.Stm
 // The type-switch case has already discriminated the variant, so each sub-pattern
 // is bound via the shared irrefutableBinds rather than a parallel binder.
 func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []goast.Stmt {
-	v := e.variants[ref.ADT+"."+ref.Variant]
+	v := e.variants[e.typeKey(ref.ADT)+"."+ref.Variant]
 	if v == nil {
 		return nil
 	}
