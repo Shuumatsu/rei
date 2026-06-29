@@ -5,6 +5,8 @@ node_modules/
 # (the testscript binary) and `go build` in lsp can drop `lsp/lsp`; building
 # the LSP entrypoint without -o drops `reilsp` in its package dir. These land
 # in module directories, so the anchored /bin/ above does not cover them.
+# `/rei` is the CLI binary when built at the repo root (`go build -o rei …`).
+/rei
 /cli/rei
 /lsp/lsp
 /lsp/cmd/reilsp/reilsp
