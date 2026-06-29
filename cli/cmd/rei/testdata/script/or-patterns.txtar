@@ -36,8 +36,8 @@ fn leafy(t: Tree) -> Int {
 }
 
 fn main() -> Unit {
-  print_int(val(E.L(7)))
-  print_int(val(E.R(9)))
-  print_int(val(E.Z))
-  print_int(leafy(Tree.Leaf))
+  print_int(val(E::L(7)))
+  print_int(val(E::R(9)))
+  print_int(val(E::Z))
+  print_int(leafy(Tree::Leaf))
 }

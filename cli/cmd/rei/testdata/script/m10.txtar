@@ -23,8 +23,8 @@ fn safe_div(a: Int, b: Int) -> Result<Int, String> {
   if b == 0 { Err("div by zero") } else { Ok(a / b) }
 }
 fn compute(a: Int, b: Int, c: Int) -> Result<Int, String> {
-  use x <- result.try(safe_div(a, b))
-  use y <- result.try(safe_div(x, c))
+  use x <- result::try(safe_div(a, b))
+  use y <- result::try(safe_div(x, c))
   Ok(y + 1)
 }
 fn main() -> Unit {
@@ -38,8 +38,8 @@ fn half(n: Int) -> Option<Int> {
   if n % 2 == 0 { Some(n / 2) } else { None }
 }
 fn chain(n: Int) -> Option<Int> {
-  use a <- option.then(half(n))
-  use b <- option.then(half(a))
+  use a <- option::then(half(n))
+  use b <- option::then(half(a))
   Some(b + 1)
 }
 fn with_cb(x: Int, k: fn(Int) -> Int) -> Int { k(x + 10) }

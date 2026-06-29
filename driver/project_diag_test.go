@@ -23,27 +23,20 @@ func TestCleanBuildNoPlaceholderAnchor(t *testing.T) {
 	}
 }
 
-// TestImportCycleAnchored proves REVIEW.md L10: an import cycle is anchored at the
-// import node that closes it (a real file:line:col), not :0:0:.
-func TestImportCycleAnchored(t *testing.T) {
+// TestSiblingMutualReferenceAllowed proves the directory=package model (MODULES.md
+// §4): the files of one package may reference each other's `pub` items via
+// `stem::item`, including mutually — there is no intra-package import cycle to
+// reject, because the directory compiles as a single Go package. This replaces the
+// old file=module import-cycle test, whose premise (sibling files importing one
+// another with `import "sibling"`) no longer exists.
+func TestSiblingMutualReferenceAllowed(t *testing.T) {
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "a.rei"), "import \"b\"\npub fn fa() -> Int { b.fb() }\n")
-	mustWrite(t, filepath.Join(dir, "b.rei"), "import \"a\"\npub fn fb() -> Int { a.fa() }\n")
+	mustWrite(t, filepath.Join(dir, "a.rei"), "pub fn fa() -> Int { 1 }\npub fn ga() -> Int { b::fb() }\n")
+	mustWrite(t, filepath.Join(dir, "b.rei"), "pub fn fb() -> Int { a::fa() }\n")
 
 	pr := BuildProject(dir)
-	if !ProjectHasErrors(pr) {
-		t.Fatal("expected an import cycle error")
-	}
-	out := RenderProjectDiagnostics(pr)
-	if !strings.Contains(out, "import cycle") {
-		t.Fatalf("missing import-cycle message:\n%s", out)
-	}
-	if strings.Contains(out, ":0:0:") {
-		t.Fatalf("import cycle reported at placeholder :0:0: instead of the import node:\n%s", out)
-	}
-	// The anchor names a real source file and a 1-based line for the import.
-	if !strings.Contains(out, "a.rei:1:1") && !strings.Contains(out, "b.rei:1:1") {
-		t.Fatalf("cycle not anchored at an `import` node:\n%s", out)
+	if ProjectHasErrors(pr) {
+		t.Fatalf("sibling mutual reference should build cleanly:\n%s", RenderProjectDiagnostics(pr))
 	}
 }
 
@@ -112,9 +105,9 @@ func TestDepProjectsTopoOrder(t *testing.T) {
 	mustWrite(t, filepath.Join(alibDir, "go.mod"), "module example.com/alib\n\ngo 1.26\n")
 	mustWrite(t, filepath.Join(alibDir, "alib.rei"), "pub fn base() -> Int { 1 }\n")
 	mustWrite(t, filepath.Join(zlibDir, "go.mod"), "module example.com/zlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(zlibDir, "zlib.rei"), "import \"example.com/alib/alib\"\npub fn mid() -> Int { alib.base() }\n")
+	mustWrite(t, filepath.Join(zlibDir, "zlib.rei"), "import \"example.com/alib\"\npub fn mid() -> Int { alib::base() }\n")
 	mustWrite(t, filepath.Join(appDir, "go.mod"), "module example.com/app\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(appDir, "main.rei"), "import \"example.com/zlib/zlib\"\nfn main() -> Unit { print_int(zlib.mid()) }\n")
+	mustWrite(t, filepath.Join(appDir, "main.rei"), "import \"example.com/zlib\"\nfn main() -> Unit { print_int(zlib::mid()) }\n")
 
 	pr := BuildProject(appDir)
 	if ProjectHasErrors(pr) {

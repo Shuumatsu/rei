@@ -1,0 +1,29 @@
+# package.rei is the package's facade (MODULES.md §6): its `pub` surface is the
+# package's external API. A `pub` in a regular file is package-internal — visible to
+# its siblings (so package.rei can build on it) but NOT to other packages.
+
+# The public API (package.rei's `pub answer`, which calls the internal `secret`)
+# type-checks from an importer.
+exec rei check .
+
+# The regular-file `pub secret` is package-internal: importing it is an error.
+cp main-bad.txt main.rei
+! exec rei check .
+stderr 'has no exported function "secret"'
+
+-- go.mod --
+module facade
+
+go 1.26
+-- lib/util.rei --
+pub fn secret() -> Int { 41 }
+-- lib/package.rei --
+pub fn answer() -> Int { util::secret() + 1 }
+-- main.rei --
+import "facade/lib"
+
+fn main() -> Unit { print_int(lib::answer()) }
+-- main-bad.txt --
+import "facade/lib"
+
+fn main() -> Unit { print_int(lib::secret()) }

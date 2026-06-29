@@ -20,8 +20,8 @@ import "time"
 import "regexp"
 
 fn main() -> Unit {
-  print_string(time.second.string())
-  match regexp.mustCompile("[0-9]+") {
+  print_string(time::second.string())
+  match regexp::mustCompile("[0-9]+") {
     Some(re) -> if re.matchString("abc123") { print_string("match") } else { print_string("nomatch") }
     None     -> print_string("nil")
   }

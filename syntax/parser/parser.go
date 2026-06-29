@@ -529,9 +529,9 @@ func (p *parser) looksLikeSum() bool {
 			if depth <= 0 {
 				return false
 			}
-		case token.DOT:
+		case token.COLONCOLON:
 			if depth == 0 {
-				return false // qualified alias like json.Value
+				return false // qualified alias like json::Value
 			}
 		}
 	}
@@ -805,9 +805,9 @@ func (p *parser) parseType() ast.Type {
 	case token.LPAREN:
 		return p.parseParenType(start)
 	case token.IDENT:
-		// A lowerIdent is either a type variable or a module qualifier `mod.Name`.
+		// A lowerIdent is either a type variable or a module qualifier `mod::Name`.
 		id := p.advance()
-		if p.is(token.DOT) {
+		if p.is(token.COLONCOLON) {
 			p.advance()
 			name := p.expect(token.UIDENT)
 			return p.parseNamedTail(start, id.Lit, name.Lit)
@@ -888,7 +888,7 @@ func (p *parser) parseTypeName() ast.TypeName {
 	module := ""
 	if p.is(token.IDENT) {
 		module = p.advance().Lit
-		p.expect(token.DOT)
+		p.expect(token.COLONCOLON)
 	}
 	name := p.expect(token.UIDENT)
 	tn := ast.TypeName{Module: module, Name: name.Lit}
@@ -1114,8 +1114,8 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 	start := p.at().Pos
 	switch p.at().Kind {
 	case token.IDENT:
-		if p.raw(1).Kind == token.DOT && p.raw(2).Kind == token.UIDENT &&
-			p.raw(3).Kind == token.DOT && p.raw(4).Kind == token.UIDENT {
+		if p.raw(1).Kind == token.COLONCOLON && p.raw(2).Kind == token.UIDENT &&
+			p.raw(3).Kind == token.COLONCOLON && p.raw(4).Kind == token.UIDENT {
 			return p.parseConPattern(start)
 		}
 		id := p.advance()
@@ -1236,9 +1236,9 @@ func (p *parser) parseConPath(start token.Pos) ast.ConPath {
 	}
 	if p.is(token.IDENT) {
 		module := p.advance()
-		p.expect(token.DOT)
+		p.expect(token.COLONCOLON)
 		owner := p.expect(token.UIDENT)
-		p.expect(token.DOT)
+		p.expect(token.COLONCOLON)
 		variant := p.expect(token.UIDENT)
 		tn := ast.TypeName{Module: module.Lit, Name: owner.Lit}
 		tn.NewSpanInto(module.Pos, owner.End)
@@ -1248,9 +1248,9 @@ func (p *parser) parseConPath(start token.Pos) ast.ConPath {
 		return cp
 	}
 	first := p.expect(token.UIDENT)
-	if _, ok := p.accept(token.DOT); ok {
-		// Qualified: Type.Variant (Type may itself be module-qualified — but the
-		// grammar's TypeName allows `mod.Type`; here the common case is Type.C).
+	if _, ok := p.accept(token.COLONCOLON); ok {
+		// Qualified: Type::Variant (Type may itself be module-qualified via a
+		// leading `mod::`; here the common case is Type::C).
 		tn := ast.TypeName{Name: first.Lit}
 		tn.NewSpanInto(first.Pos, first.End)
 		cp.Type = &tn

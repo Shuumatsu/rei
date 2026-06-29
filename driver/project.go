@@ -9,13 +9,10 @@ package driver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -104,26 +101,6 @@ type ModuleBuild struct {
 	IsMain bool
 }
 
-// modUnit is a discovered module during a project build.
-type modUnit struct {
-	name       string
-	path       string
-	file       *source.File
-	mod        *ast.Module
-	parseBag   *diag.Bag
-	isMain     bool
-	goPkg      string // Go package name ("main" for the entry, else the module name)
-	goImport   string // Go import path of the compiled package
-	outPath    string // relative .go output path
-	reiImports []reiEdge
-}
-
-// reiEdge is a resolved import of a sibling rei module.
-type reiEdge struct {
-	target string // imported module name
-	path   string // import path as written (unquoted); equals target in the flat layout
-}
-
 // IsDir reports whether path is a directory (a project), as opposed to a file.
 func IsDir(path string) bool {
 	fi, err := os.Stat(path)
@@ -180,345 +157,187 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 	pr := &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*sema.ModuleIface{}}
 	defer ctx.leave(dir, pr)
 
-	units, err := discoverModulesMode(dir, includeTests)
+	ps, err := discoverPackageFiles(dir, includeTests)
 	if err != nil {
 		pr.globalErrf("%v", err)
 		return pr
 	}
-	if len(units) == 0 {
+	if len(ps.order) == 0 {
 		pr.globalErrf("no .rei files found in %s", dir)
 		return pr
 	}
 
-	byName := map[string]*modUnit{}
-	for _, u := range units {
-		if _, dup := byName[u.name]; dup {
-			// Anchor the duplicate at the SECOND definition's file (REVIEW.md L10):
-			// the start of its module is the offending site the user must rename.
-			// The first definition keeps the name; the duplicate is reported.
-			pr.anchorErrf(u.file, modulePos(u.mod), "duplicate module %q", u.name)
-			continue
+	// Cross-package dependencies: imports naming another rei package (a sibling
+	// file in the same directory is implicit, MODULES.md §4, §7).
+	importPaths := packageImportPaths(ps)
+	reiExtern := map[string]*sema.ModuleIface{}
+
+	// In-module packages (a subdirectory of this package's own module) are built
+	// from source through the build context, with cycle detection; everything else
+	// is an external dependency resolved via the project go.mod / workspace.
+	external := importPaths
+	if rootDir, modPath, ok := moduleRoot(dir); ok {
+		external = external[:0]
+		for _, ip := range importPaths {
+			if ip != modPath && !strings.HasPrefix(ip, modPath+"/") {
+				external = append(external, ip)
+				continue
+			}
+			sub := rootDir
+			if ip != modPath {
+				sub = filepath.Join(rootDir, filepath.FromSlash(strings.TrimPrefix(ip, modPath+"/")))
+			}
+			if sub == dir {
+				continue // self-import; siblings are already implicit
+			}
+			if !dirHasRei(sub) {
+				external = append(external, ip) // a Go package within this module → resolve as FFI
+				continue
+			}
+			dep := buildProjectMode(ctx, sub, false)
+			if ProjectHasErrors(dep) {
+				pr.Bag.Errorf(token.Pos{}, "in-module dependency %q failed to build", ip)
+				continue
+			}
+			maps.Copy(reiExtern, dep.ifaces) // direct + transitive interfaces
 		}
-		byName[u.name] = u
 	}
 
-	assignBindings(units, pr, projectModulePath(dir))
-	resolveEdges(units, byName)
-
-	order, cycle := topoOrder(units, byName)
-	if cycle != nil {
-		// Anchor the cycle at the import edge that closes it: the import node in the
-		// last module of the reported path that names the first (REVIEW.md L10).
-		if file, pos, ok := cycleImportSite(byName, cycle); ok {
-			pr.anchorErrf(file, pos, "import cycle: %s", strings.Join(cycle, " → "))
-		} else {
-			pr.globalErrf("import cycle: %s", strings.Join(cycle, " → "))
-		}
-		return pr
-	}
-
-	// External rei dependencies (M-C): imports that are neither siblings nor Go
-	// FFI, resolved to their published `.d.rei` interfaces via the project go.mod.
-	importPaths := allImportPaths(units)
-	reiExtern, depErrs := resolveReiDeps(dir, importPaths)
+	depExtern, depErrs := resolveReiDeps(dir, external)
 	for _, e := range depErrs {
-		pr.reportDepError(units, e)
+		pr.Bag.Errorf(token.Pos{}, "%v", e)
 	}
-	reiSource, sourceErrs := ctx.sourceInterfaces(dir, importPaths)
+	maps.Copy(reiExtern, depExtern)
+	reiSource, sourceErrs := ctx.sourceInterfaces(dir, external)
 	for _, e := range sourceErrs {
-		pr.reportDepError(units, e)
+		pr.Bag.Errorf(token.Pos{}, "%v", e)
 	}
 	maps.Copy(reiExtern, reiSource)
-	// Preserve the complete dependency interface closure on the project result.
-	// A workspace consumer may need a transitive type exposed by one of this
-	// project's public functions without importing that dependency directly.
 	maps.Copy(pr.ifaces, reiExtern)
 
-	// Check and emit each module after its dependencies, carrying interfaces
-	// forward so cross-module `mod.fn(…)` calls resolve.
-	ifaces := map[string]*sema.ModuleIface{}
-	for _, u := range order {
-		mb := &ModuleBuild{Name: u.name, GoPath: u.outPath, File: u.file, Bag: &diag.Bag{}, IsMain: u.isMain}
-		mb.Bag.Merge(u.parseBag)
-		if u.mod == nil || u.parseBag.HasErrors() {
-			pr.Modules = append(pr.Modules, mb)
-			continue
+	// Render each file's parse diagnostics against its own source (a real caret).
+	hasErr := false
+	for _, stem := range ps.order {
+		b := ps.bags[stem]
+		if b.HasErrors() {
+			hasErr = true
 		}
-
-		deps := map[string]*sema.ModuleIface{}
-		for _, e := range u.reiImports {
-			if iface := ifaces[e.target]; iface != nil {
-				deps[e.path] = iface
-			}
+		if b.Count() > 0 {
+			pr.anchoredErrs = append(pr.anchoredErrs, anchoredDiag{file: ps.srcs[stem], bag: b})
 		}
-		// Make the whole external-dependency closure available. The module's
-		// direct imports are surfaced fully (callable as `mod.fn`/`mod.T`); the rest
-		// of the closure is surfaced types-only by sema, so a type a direct import
-		// exposes from a transitive dependency is still inspectable.
-		maps.Copy(deps, reiExtern)
-		// Resolve FFI imports from the project directory (a project-local Go package
-		// is found relative to it), never the process cwd — see REVIEW.md #16. The
-		// shared loader caches packages.Load across modules/dep-projects (M4).
-		info, iface, sbag := sema.CheckModuleConfig(u.mod, deps, sema.LoadConfig{Dir: dir, Loader: ctx.loader})
-		mb.Bag.Merge(sbag)
-		iface.GoImportPath = u.goImport
-		iface.GoPkgName = u.goPkg
-		ifaces[u.name] = iface
-		pr.ifaces[u.goImport] = iface
-
-		if !mb.Bag.HasErrors() {
-			goSrc, err := codegen.EmitPackage(u.path, u.mod, info, u.goPkg)
-			if err != nil {
-				mb.Bag.Errorf(token.Pos{}, "%v", err)
-			}
-			mb.Go = goSrc
-			if drei, derr := sema.EmitDRei(iface); derr != nil { // M-C: the module's publishable interface
-				mb.Bag.Errorf(token.Pos{}, "cannot serialize module interface: %v", derr)
-			} else {
-				mb.DRei = drei
-			}
-		}
-		pr.Modules = append(pr.Modules, mb)
 	}
+
+	// The directory is ONE package: per-file namespaces, each file's `pub` surface
+	// visible to siblings as `stem::item` (MODULES.md §3–§4); the whole directory
+	// emits a single Go package, named `main` when a file defines `fn main`.
+	mainStem := ps.mainStem()
+	isMain := mainStem != ""
+	goImport := packageImportPath(dir)
+	pkgName := goPackageName(lastSeg(goImport)) // the Go selector consumers import this package by
+	outPath := filepath.Join(pkgName, pkgName+".go")
+	repFile := ps.srcs[ps.order[0]]
+	if isMain {
+		pkgName, outPath, repFile = "main", "main.go", ps.srcs[mainStem]
+		pr.entryModule = "main"
+	}
+
+	infos, pkgIface, sbag := sema.CheckPackage(ps.files, reiExtern, sema.LoadConfig{Dir: dir, Loader: ctx.loader})
+	if sbag.HasErrors() {
+		hasErr = true
+	}
+	pkgIface.GoImportPath, pkgIface.GoPkgName, pkgIface.SamePackage = goImport, pkgName, false
+	pr.ifaces[goImport] = pkgIface
+
+	mb := &ModuleBuild{Name: pkgName, GoPath: outPath, File: repFile, Bag: sbag, IsMain: isMain}
+	if !hasErr {
+		goSrc, cerr := codegen.EmitPackage(dir, combinePackage(ps), mergeInfos(ps.order, infos), pkgName)
+		if cerr != nil {
+			mb.Bag.Errorf(token.Pos{}, "%v", cerr)
+		}
+		mb.Go = goSrc
+		if drei, derr := sema.EmitDRei(pkgIface); derr == nil {
+			mb.DRei = drei
+		}
+	}
+	pr.Modules = append(pr.Modules, mb)
 	return pr
 }
 
-// reportDepError records a dependency-resolution error, anchored at the import
-// node that named the failing path when one can be located (REVIEW.md L10),
-// otherwise at the placeholder file. A depError remembers its path; any other
-// error falls back to the placeholder.
-func (pr *ProjectResult) reportDepError(units []*modUnit, e error) {
-	if de, ok := errors.AsType[depError](e); ok {
-		if file, pos, found := importSite(units, de.path); found {
-			pr.anchorErrf(file, pos, "%v", de)
-			return
-		}
-	}
-	pr.Bag.Errorf(token.Pos{}, "%v", e)
-}
-
-// importSite returns the source file and position of the first import naming path
-// across the project's modules, so a dependency error anchors at the offending
-// `import "…"` rather than a placeholder :0:0:.
-func importSite(units []*modUnit, path string) (*source.File, token.Pos, bool) {
-	for _, u := range units {
-		if u.mod == nil {
-			continue
-		}
-		for _, imp := range u.mod.Imports {
-			if p, err := strconv.Unquote(imp.Path); err == nil && p == path {
-				return u.file, posOf(imp), true
-			}
-		}
-	}
-	return nil, token.Pos{}, false
-}
-
-// cycleImportSite returns the import node closing the reported cycle: the edge in
-// the cycle's last module that imports the first (the back-edge topoOrder found).
-func cycleImportSite(byName map[string]*modUnit, cycle []string) (*source.File, token.Pos, bool) {
-	if len(cycle) < 2 {
-		return nil, token.Pos{}, false
-	}
-	// cycle is [first, …, first]; the edge that closes it is from cycle[len-2] to
-	// cycle[len-1] (== cycle[0]).
-	from := byName[cycle[len(cycle)-2]]
-	to := cycle[len(cycle)-1]
-	if from == nil || from.mod == nil {
-		return nil, token.Pos{}, false
-	}
-	for _, imp := range from.mod.Imports {
-		if p, err := strconv.Unquote(imp.Path); err == nil && p == to {
-			return from.file, posOf(imp), true
-		}
-	}
-	return nil, token.Pos{}, false
-}
-
-// modulePos returns the start position of a module's source (its first import or
-// declaration), used to anchor a whole-module diagnostic like a duplicate name.
-func modulePos(m *ast.Module) token.Pos {
-	if m == nil {
-		return token.Pos{}
-	}
-	if len(m.Imports) > 0 {
-		return posOf(m.Imports[0])
-	}
-	if len(m.Decls) > 0 {
-		return posOf(m.Decls[0])
-	}
-	start, _ := m.Span()
-	return start
-}
-
-// posOf returns the start position of an AST node (mirrors sema.posOf).
-func posOf(n ast.Node) token.Pos {
-	p, _ := n.Span()
-	return p
-}
-
-// allImportPaths gathers the unquoted import paths across all modules.
-func allImportPaths(units []*modUnit) []string {
-	seen := map[string]bool{}
-	var paths []string
-	for _, u := range units {
-		if u.mod == nil {
-			continue
-		}
-		for _, imp := range u.mod.Imports {
-			if p, err := strconv.Unquote(imp.Path); err == nil && !seen[p] {
-				seen[p] = true
-				paths = append(paths, p)
-			}
-		}
-	}
-	return paths
-}
-
-// assignBindings sets each module's Go package name, import path, and output
-// path, and records the project's entry module (the unique one defining `fn main`)
-// on pr so the runner need not re-scan at run time (REVIEW.md L12). The entry is
-// Go `package main`.
-func assignBindings(units []*modUnit, pr *ProjectResult, base string) {
-	var entries []*modUnit
-	for _, u := range units {
-		if u.isMain {
-			entries = append(entries, u)
-		}
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
-	switch {
-	case len(entries) == 1:
-		pr.entryModule = entries[0].name
-	case len(entries) > 1:
-		names := make([]string, len(entries))
-		for i, e := range entries {
-			names[i] = e.name
-		}
-		// Anchor at the second entry's module (the first extra `main`) for a real
-		// caret; the message lists every offending module.
-		pr.anchorErrf(entries[1].file, modulePos(entries[1].mod), "multiple modules define `main`: %s", strings.Join(names, ", "))
-	}
-	for _, u := range units {
-		if u.isMain {
-			u.goPkg, u.goImport, u.outPath = "main", base, "main.go"
-		} else {
-			u.goPkg, u.goImport, u.outPath = u.name, base+"/"+u.name, filepath.Join(u.name, u.name+".go")
-		}
-	}
-}
-
-// resolveEdges records, for each module, the imports that name a sibling module
-// (as opposed to a Go FFI package, which sema handles).
-func resolveEdges(units []*modUnit, byName map[string]*modUnit) {
-	for _, u := range units {
-		if u.mod == nil {
-			continue
-		}
-		for _, imp := range u.mod.Imports {
-			path, err := strconv.Unquote(imp.Path)
-			if err != nil {
-				continue // sema reports malformed paths
-			}
-			if _, ok := byName[path]; ok {
-				u.reiImports = append(u.reiImports, reiEdge{target: path, path: path})
-			}
-		}
-	}
-}
-
-// topoOrder returns the modules ordered so each follows its dependencies, or the
-// nodes of an import cycle if one exists.
-func topoOrder(units []*modUnit, byName map[string]*modUnit) (order []*modUnit, cycle []string) {
-	const (
-		unvisited = 0
-		onStack   = 1
-		done      = 2
-	)
-	state := map[string]int{}
-	var stack []string
-	var visit func(u *modUnit) []string
-	visit = func(u *modUnit) []string {
-		state[u.name] = onStack
-		stack = append(stack, u.name)
-		for _, e := range u.reiImports {
-			dep := byName[e.target]
-			if dep == nil {
-				continue
-			}
-			switch state[e.target] {
-			case onStack:
-				return cyclePath(stack, e.target)
-			case unvisited:
-				if c := visit(dep); c != nil {
-					return c
+// packageImportPath is the Go import path of the package at dir: the module path
+// of the nearest enclosing go.mod, joined with dir's path relative to that go.mod's
+// directory (MODULES.md §3). A directory at the module root keeps the bare module
+// path; a subdirectory appends its relative path. With no enclosing go.mod it falls
+// back to the default project module path.
+func packageImportPath(dir string) string {
+	d := dir
+	for {
+		if data, err := os.ReadFile(filepath.Join(d, "go.mod")); err == nil {
+			if mp := modfile.ModulePath(data); mp != "" {
+				rel, err := filepath.Rel(d, dir)
+				if err != nil || rel == "." {
+					return mp
 				}
+				return mp + "/" + filepath.ToSlash(rel)
 			}
 		}
-		stack = stack[:len(stack)-1]
-		state[u.name] = done
-		order = append(order, u)
-		return nil
+		parent := filepath.Dir(d)
+		if parent == d {
+			return projModulePath
+		}
+		d = parent
 	}
-	sorted := append([]*modUnit{}, units...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
-	for _, u := range sorted {
-		if state[u.name] == unvisited {
-			if c := visit(u); c != nil {
-				return nil, c
+}
+
+// moduleRoot walks up from dir to the nearest enclosing go.mod, returning that
+// directory and its module path. ok is false when no go.mod encloses dir.
+func moduleRoot(dir string) (root, modulePath string, ok bool) {
+	d := dir
+	for {
+		if data, err := os.ReadFile(filepath.Join(d, "go.mod")); err == nil {
+			if mp := modfile.ModulePath(data); mp != "" {
+				return d, mp, true
 			}
 		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return "", "", false
+		}
+		d = parent
 	}
-	return order, nil
 }
 
-func cyclePath(stack []string, target string) []string {
-	for i, n := range stack {
-		if n == target {
-			return append(append([]string{}, stack[i:]...), target)
-		}
+// lastSeg returns the final `/`-separated element of an import path (the Go
+// package selector), e.g. "example.com/foo/geom" -> "geom", "reimain" -> "reimain".
+func lastSeg(importPath string) string {
+	if i := strings.LastIndexByte(importPath, '/'); i >= 0 {
+		return importPath[i+1:]
 	}
-	return append(append([]string{}, stack...), target)
+	return importPath
 }
 
-// discoverModules reads and parses every .rei file in dir (one module per file).
-func discoverModules(dir string) ([]*modUnit, error) {
-	return discoverModulesMode(dir, false)
-}
-
-func discoverModulesMode(dir string, includeTests bool) ([]*modUnit, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
+// goPackageName turns an import-path segment into a valid Go package identifier:
+// it keeps letters/digits/underscores, maps anything else to '_', and prefixes a
+// leading digit (or an empty result) so a name like "001" or "my-pkg" yields a
+// legal `package` clause.
+func goPackageName(seg string) string {
+	var b strings.Builder
+	for _, r := range seg {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
 	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".rei") {
-			continue
-		}
-		if !includeTests && strings.HasSuffix(e.Name(), "_test.rei") {
-			continue
-		}
-		names = append(names, e.Name())
+	s := b.String()
+	switch {
+	case s == "":
+		return "pkg"
+	case s[0] >= '0' && s[0] <= '9':
+		return "p" + s
+	default:
+		return s
 	}
-	sort.Strings(names)
-	units := make([]*modUnit, 0, len(names))
-	for _, fname := range names {
-		path := filepath.Join(dir, fname)
-		f, mod, bag := load(path)
-		u := &modUnit{
-			name:     strings.TrimSuffix(fname, ".rei"),
-			path:     path,
-			file:     f,
-			mod:      mod,
-			parseBag: bag,
-		}
-		if mod != nil {
-			u.isMain = hasMain(mod)
-		}
-		units = append(units, u)
-	}
-	return units, nil
 }
 
 func hasMain(m *ast.Module) bool {
@@ -593,13 +412,20 @@ func RunProject(ctx context.Context, dir string) (int, *ProjectResult, error) {
 // wiring AddReplace over any directive the project already has for rei.dev/std,
 // eliminating the duplicate-replace class the toolchain rejects (REVIEW.md #17).
 func scratchModFile(dir string) (*modfile.File, error) {
-	mf, err := baseModFile(projectModulePath(dir))
+	// A package's scratch module is its enclosing Go module (walked up from dir),
+	// not the package directory itself — a subdirectory package has no go.mod of its
+	// own, and its dependents import it by the module path + relative subpath.
+	modRoot, modPath, ok := moduleRoot(dir)
+	if !ok {
+		return baseModFile(projModulePath)
+	}
+	mf, err := baseModFile(modPath)
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	data, err := os.ReadFile(filepath.Join(modRoot, "go.mod"))
 	if err != nil {
-		return mf, nil // no project go.mod: the default module is enough
+		return mf, nil // no module go.mod beyond the path: the default is enough
 	}
 	src, err := modfile.Parse("go.mod", data, nil)
 	if err != nil {
@@ -614,7 +440,7 @@ func scratchModFile(dir string) (*modfile.File, error) {
 		target := r.New.Path
 		if modfile.IsDirectoryPath(target) {
 			if !filepath.IsAbs(target) {
-				target = filepath.Join(dir, target)
+				target = filepath.Join(modRoot, target)
 			}
 			if abs, err := filepath.Abs(target); err == nil {
 				target = abs // Go requires a replace directory to be rooted

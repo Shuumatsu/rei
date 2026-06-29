@@ -31,5 +31,5 @@ fn vswitch(b: Bool) -> Int {
 }
 
 fn main() -> Unit {
-    print_int(shadow(T.A(3), 100) + siblings(T.B(5)) + vswitch(true))
+    print_int(shadow(T::A(3), 100) + siblings(T::B(5)) + vswitch(true))
 }

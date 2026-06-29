@@ -21,9 +21,9 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 	// 1. A library exporting an ADT with an impl method, a function over it, and a
 	//    generic function.
 	libSrc := filepath.Join(root, "libsrc")
-	mustMkdir(t, libSrc)
+	mustMkdir(t, filepath.Join(libSrc, "geomkit"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/geomlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "geomkit.rei"),
+	mustWrite(t, filepath.Join(libSrc, "geomkit", "geomkit.rei"),
 		"pub interface Sized { fn area(self) -> Int }\n\n"+
 			"pub type Shape = Circle(Int) | Square(Int) derive(Show)\n\n"+
 			"impl Shape {\n"+
@@ -38,7 +38,7 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 			"  if a.area() > b.area() { a } else { b }\n"+
 			"}\n\n"+
 			"pub fn echo(x: a) -> a { x }\n")
-	libPR := BuildProject(libSrc)
+	libPR := BuildProject(filepath.Join(libSrc, "geomkit"))
 	if ProjectHasErrors(libPR) {
 		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))
 	}
@@ -68,14 +68,14 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 		"module example.com/app\n\ngo 1.26\n\nrequire example.com/geomlib v0.0.0\n\nreplace example.com/geomlib => ../pub\n")
 	mustWrite(t, filepath.Join(app, "main.rei"),
 		"import \"example.com/geomlib/geomkit\"\n\n"+
-			"fn describe(x: geomkit.Sized) -> Int { x.area() }\n\n"+
+			"fn describe(x: geomkit::Sized) -> Int { x.area() }\n\n"+
 			"fn main() -> Unit {\n"+
-			"  let c: geomkit.Shape = .Circle(5)\n"+
-			"  let s: geomkit.Shape = .Square(3)\n"+
-			"  let b: geomkit.Shape = geomkit.bigger(c, s)\n"+
+			"  let c: geomkit::Shape = .Circle(5)\n"+
+			"  let s: geomkit::Shape = .Square(3)\n"+
+			"  let b: geomkit::Shape = geomkit::bigger(c, s)\n"+
 			"  print_int(b.area())\n"+
 			"  print_int(describe(c))\n"+ // concrete Shape used where the imported Sized interface is expected
-			"  print_int(geomkit.echo(7))\n"+
+			"  print_int(geomkit::echo(7))\n"+
 			"}\n")
 
 	appPR := BuildProject(app)
@@ -144,30 +144,36 @@ func TestProjectConsumesTransitiveType(t *testing.T) {
 	// 1. A two-package library: `shapes` defines a type with a method; `box`
 	//    imports shapes and exposes a `shapes.Thing` through its own type/API.
 	libSrc := filepath.Join(root, "libsrc")
-	mustMkdir(t, libSrc)
+	mustMkdir(t, filepath.Join(libSrc, "shapes"))
+	mustMkdir(t, filepath.Join(libSrc, "box"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "shapes.rei"),
+	mustWrite(t, filepath.Join(libSrc, "shapes", "shapes.rei"),
 		"pub type Thing = { value: Int }\n\n"+
 			"impl Thing {\n  fn doubled(self) -> Int { self.value * 2 }\n}\n\n"+
 			"pub fn origin() -> Thing { Thing { value: 21 } }\n")
-	mustWrite(t, filepath.Join(libSrc, "box.rei"),
-		"import \"shapes\"\n\n"+
-			"pub type W = { inner: shapes.Thing }\n\n"+
-			"pub fn wrap() -> W { W { inner: shapes.origin() } }\n")
-	libPR := BuildProject(libSrc)
-	if ProjectHasErrors(libPR) {
-		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))
+	mustWrite(t, filepath.Join(libSrc, "box", "box.rei"),
+		"import \"example.com/lib/shapes\"\n\n"+
+			"pub type W = { inner: shapes::Thing }\n\n"+
+			"pub fn wrap() -> W { W { inner: shapes::origin() } }\n")
+	shapesPR := BuildProject(filepath.Join(libSrc, "shapes"))
+	boxPR := BuildProject(filepath.Join(libSrc, "box"))
+	for _, lpr := range []*ProjectResult{shapesPR, boxPR} {
+		if ProjectHasErrors(lpr) {
+			t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(lpr))
+		}
 	}
 
 	// 2. Publish both packages (compiled Go + .d.rei) under one Go module.
 	pub := filepath.Join(root, "pub")
 	mustMkdir(t, pub)
 	mustWrite(t, filepath.Join(pub, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
-	for _, m := range libPR.Modules {
-		dir := filepath.Join(pub, m.Name)
-		mustMkdir(t, dir)
-		mustWrite(t, filepath.Join(dir, m.Name+".go"), m.Go)
-		mustWrite(t, filepath.Join(dir, m.Name+".d.rei"), m.DRei)
+	for _, lpr := range []*ProjectResult{shapesPR, boxPR} {
+		for _, m := range lpr.Modules {
+			dir := filepath.Join(pub, m.Name)
+			mustMkdir(t, dir)
+			mustWrite(t, filepath.Join(dir, m.Name+".go"), m.Go)
+			mustWrite(t, filepath.Join(dir, m.Name+".d.rei"), m.DRei)
+		}
 	}
 
 	// 3. A consumer that imports ONLY box, yet inspects the shapes.Thing it returns.
@@ -178,7 +184,7 @@ func TestProjectConsumesTransitiveType(t *testing.T) {
 	mustWrite(t, filepath.Join(app, "main.rei"),
 		"import \"example.com/lib/box\"\n\n"+
 			"fn main() -> Unit {\n"+
-			"  let w = box.wrap()\n"+
+			"  let w = box::wrap()\n"+
 			"  print_int(w.inner.value)\n"+ // field access on a transitively-known type
 			"  print_int(w.inner.doubled())\n"+ // method call on a transitively-known type
 			"}\n")
@@ -207,13 +213,13 @@ func TestProjectConsumesTransitiveType(t *testing.T) {
 func TestGenericAliasCompiles(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
-	mustMkdir(t, src)
+	mustMkdir(t, filepath.Join(src, "boxlib"))
 	mustWrite(t, filepath.Join(src, "go.mod"), "module example.com/g\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(src, "boxlib.rei"),
+	mustWrite(t, filepath.Join(src, "boxlib", "boxlib.rei"),
 		"pub type Box<a> = { item: a }\n\n"+
 			"pub using Maker<a> = fn(a) -> Box<a>\n\n"+
 			"pub fn use_maker(m: Maker<Int>, x: Int) -> Box<Int> { m(x) }\n")
-	pr := BuildProject(src)
+	pr := BuildProject(filepath.Join(src, "boxlib"))
 	if ProjectHasErrors(pr) {
 		t.Fatalf("build failed:\n%s", RenderProjectDiagnostics(pr))
 	}

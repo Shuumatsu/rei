@@ -42,6 +42,7 @@ type emitter struct {
 	interfaces     map[string]bool           // declared interface names (for bound -> Go constraint)
 	methodsOf      map[string][]*ast.Method  // type name -> methods defined on it (its impl blocks)
 	foreignImport  map[string]string         // imported rei module's Go pkg name -> import path
+	samePkg        map[string]bool           // same-package sibling stems: emit bare, no import (MODULES.md §4)
 	tmp            int                       // counter for generated temporaries
 	scopes         []map[string]string       // shadow-renaming scope stack (DYNAMICS.md §5)
 	shadowN        int
@@ -105,6 +106,7 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 		interfaces:     map[string]bool{"Error": true}, // prelude Error -> Go `error`
 		methodsOf:      map[string][]*ast.Method{},
 		foreignImport:  map[string]string{},
+		samePkg:        map[string]bool{},
 		usedTuples:     map[int]bool{},
 		usedFFITuple:   map[int]bool{},
 		usedModuleF:    map[string]bool{},
@@ -150,7 +152,15 @@ func newEmitter(m *ast.Module, info *sema.Info) *emitter {
 		e.foreignImport[ft.PkgName] = ft.ImportPath
 	}
 	for _, mod := range info.ReiTypeModules {
-		e.foreignImport[mod.GoPkgName] = mod.GoImportPath
+		if mod.SamePackage {
+			// A sibling file in the same Go package: its declarations are already in
+			// this package (the combined module), so record NO import. Its variants
+			// are still registered below under the Go-qualified key sema resolved them
+			// to, so cross-file construction/matching look-ups succeed.
+			e.samePkg[mod.GoPkgName] = true
+		} else {
+			e.foreignImport[mod.GoPkgName] = mod.GoImportPath
+		}
 		for _, t := range mod.CodegenTypes() {
 			q := mod.GoPkgName + "." + t.Name
 			if t.Derives["Eq"] {
@@ -939,6 +949,9 @@ func (e *emitter) methodCall(x *ast.MethodCall) goast.Expr {
 			return e.moduleCall(id.Name, x)
 		}
 		if mod := e.info.ReiModules[id.Name]; mod != nil {
+			if mod.SamePackage {
+				return call(ident(exported(x.Name)), e.exprs(x.Args)...) // sibling: same-package call
+			}
 			e.imports[mod.GoImportPath] = true
 			return call(qualified(mod.GoPkgName, exported(x.Name)), e.exprs(x.Args)...)
 		}
@@ -1881,8 +1894,12 @@ func (e *emitter) recordLit(x *ast.RecordLit) goast.Expr {
 	var base goast.Expr = ident(x.Type.Name)
 	if x.Type.Module != "" {
 		if mod := e.info.ReiModules[x.Type.Module]; mod != nil {
-			e.imports[mod.GoImportPath] = true
-			base = qualified(mod.GoPkgName, x.Type.Name)
+			if mod.SamePackage {
+				base = ident(x.Type.Name) // sibling: same-package record
+			} else {
+				e.imports[mod.GoImportPath] = true
+				base = qualified(mod.GoPkgName, x.Type.Name)
+			}
 		} else {
 			base = qualified(x.Type.Module, x.Type.Name)
 		}
@@ -2141,6 +2158,9 @@ func (e *emitter) goType(t types.Type) goast.Expr {
 // applied to its type arguments.
 func (e *emitter) foreignType(name string, args []goast.Expr) goast.Expr {
 	if i := strings.IndexByte(name, '.'); i > 0 {
+		if e.samePkg[name[:i]] {
+			return instantiate(ident(name[i+1:]), args) // same Go package: bare, no import
+		}
 		e.noteForeign(name)
 		return instantiate(qualified(name[:i], name[i+1:]), args)
 	}
@@ -2209,10 +2229,10 @@ func (e *emitter) goTypeAST(t ast.Type) goast.Expr {
 			args[i] = e.goTypeAST(a)
 		}
 		var base goast.Expr
-		if t.Module != "" {
+		if t.Module != "" && !e.samePkg[t.Module] {
 			base = qualified(t.Module, t.Name)
 		} else {
-			base = ident(t.Name)
+			base = ident(t.Name) // local, or a same-package sibling
 		}
 		return instantiate(base, args)
 	case *ast.VarType:

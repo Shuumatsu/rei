@@ -181,6 +181,24 @@ func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 				p.expected("a field name or tuple index after '.'")
 				return e
 			}
+		case token.COLONCOLON:
+			p.advance()
+			if p.is(token.IDENT) {
+				name := p.advance()
+				if p.is(token.LPAREN) {
+					args := p.parseArgs()
+					n := &ast.MethodCall{Recv: e, Name: name.Lit, Args: args, Path: true}
+					n.NewSpanInto(s, p.prevEnd())
+					e = n
+				} else {
+					n := &ast.FieldAccess{Recv: e, Name: name.Lit, Path: true}
+					n.NewSpanInto(s, name.End)
+					e = n
+				}
+			} else {
+				p.expected("a member name after '::'")
+				return e
+			}
 		case token.LPAREN:
 			args := p.parseArgs()
 			n := &ast.Call{Fn: e, Args: args}
@@ -247,7 +265,7 @@ func (p *parser) parseAtom() ast.Expr {
 		n.NewSpanInto(start, t.End)
 		return n
 	case token.IDENT:
-		if p.raw(1).Kind == token.DOT && p.raw(2).Kind == token.UIDENT {
+		if p.raw(1).Kind == token.COLONCOLON && p.raw(2).Kind == token.UIDENT {
 			return p.parseModuleQualifiedUpperAtom(start)
 		}
 		t := p.advance()
@@ -305,13 +323,13 @@ func (p *parser) parseAtom() ast.Expr {
 	}
 }
 
-// parseModuleQualifiedUpperAtom handles `mod.Type { … }` record literals and
-// `mod.Type.Variant(…)` / `mod.Type.Variant { … }` constructors. Uppercase
-// fields do not exist, so `lowerIdent . UpperIdent` is unambiguous in expression
+// parseModuleQualifiedUpperAtom handles `pkg::Type { … }` record literals and
+// `pkg::Type::Variant(…)` / `pkg::Type::Variant { … }` constructors. Uppercase
+// fields do not exist, so `lowerIdent :: UpperIdent` is unambiguous in expression
 // position.
 func (p *parser) parseModuleQualifiedUpperAtom(start token.Pos) ast.Expr {
 	module := p.expect(token.IDENT)
-	p.expect(token.DOT)
+	p.expect(token.COLONCOLON)
 	name := p.expect(token.UIDENT)
 	tn := ast.TypeName{Module: module.Lit, Name: name.Lit}
 	tn.NewSpanInto(start, name.End)
@@ -319,14 +337,14 @@ func (p *parser) parseModuleQualifiedUpperAtom(start token.Pos) ast.Expr {
 	if p.is(token.LBRACE) && !p.noStruct {
 		return p.parseRecordLit(start, tn)
 	}
-	if _, ok := p.accept(token.DOT); ok {
+	if _, ok := p.accept(token.COLONCOLON); ok {
 		variant := p.expect(token.UIDENT)
 		con := ast.ConPath{Type: &tn, Name: variant.Lit}
 		con.NewSpanInto(start, variant.End)
 		return p.finishConstructor(start, con)
 	}
 
-	p.errorf(name.Pos, "module-qualified type %s.%s is not a value; construct a record or variant", module.Lit, name.Lit)
+	p.errorf(name.Pos, "module-qualified type %s::%s is not a value; construct a record or variant", module.Lit, name.Lit)
 	n := &ast.Ident{Name: "?"}
 	n.NewSpanInto(start, name.End)
 	return n
@@ -341,9 +359,9 @@ func (p *parser) parseUpperAtom(start token.Pos) ast.Expr {
 	if p.raw(0).Kind == token.LBRACE && !p.noStruct {
 		return p.parseRecordLit(start, ast.TypeName{Name: name.Lit})
 	}
-	// Qualified constructor T.C — only when `.UIDENT` follows immediately.
-	if p.raw(0).Kind == token.DOT && p.raw(1).Kind == token.UIDENT {
-		p.advance() // .
+	// Qualified constructor T::C — only when `::UIDENT` follows immediately.
+	if p.raw(0).Kind == token.COLONCOLON && p.raw(1).Kind == token.UIDENT {
+		p.advance() // ::
 		variant := p.advance()
 		tn := ast.TypeName{Name: name.Lit}
 		tn.NewSpanInto(name.Pos, name.End)

@@ -8,5 +8,5 @@ fn pick(o: Opt, x: Int) -> Int {
 }
 
 fn main() -> Unit {
-    print_int(pick(Opt.Has(3), 100) + pick(Opt.Empty, 100))
+    print_int(pick(Opt::Has(3), 100) + pick(Opt::Empty, 100))
 }

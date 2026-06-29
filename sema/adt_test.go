@@ -140,10 +140,10 @@ func TestListPatternShapeUsefulness(t *testing.T) {
 
 func TestConstructorTyping(t *testing.T) {
 	// Qualified constructor application checks its argument types.
-	if got := checkSrc(t, shapeDecl+"fn f() -> Shape { Shape.Circle(1.0) }"); got != "" {
+	if got := checkSrc(t, shapeDecl+"fn f() -> Shape { Shape::Circle(1.0) }"); got != "" {
 		t.Errorf("valid constructor errored: %s", got)
 	}
-	if got := checkSrc(t, shapeDecl+"fn f() -> Shape { Shape.Circle(true) }"); !strings.Contains(got, "mismatch") {
+	if got := checkSrc(t, shapeDecl+"fn f() -> Shape { Shape::Circle(true) }"); !strings.Contains(got, "mismatch") {
 		t.Errorf("expected a constructor argument mismatch, got: %q", got)
 	}
 	// Contextual .C resolves its owner from the expected type (C-DotCon).

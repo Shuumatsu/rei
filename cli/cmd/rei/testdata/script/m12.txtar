@@ -12,5 +12,5 @@ stdout '^25$'
 type Shape=Circle(Int)|Rect(Int, Int)
 pub   fn area(s: Shape)->Int{match s{.Circle(r)->r*r
 .Rect(w,h)->w*h}}
-fn main()->Unit{ let sq = Shape.Rect(5, 5)
+fn main()->Unit{ let sq = Shape::Rect(5, 5)
 print_int(area(sq)) }

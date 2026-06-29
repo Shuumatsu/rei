@@ -117,6 +117,9 @@ const (
 	CARETEQ   // ^=
 	SHLEQ     // <<=
 	SHREQ     // >>=
+
+	// The path operator (GRAMMAR.md §7d), distinct from single COLON.
+	COLONCOLON // ::
 )
 
 var kindName = map[Kind]string{
@@ -145,6 +148,7 @@ var kindName = map[Kind]string{
 	SHL: "<<", SHR: ">>", PLUSEQ: "+=", MINUSEQ: "-=", STAREQ: "*=",
 	SLASHEQ: "/=", PERCENTEQ: "%=", AMPEQ: "&=", PIPEEQ: "|=", CARETEQ: "^=",
 	SHLEQ: "<<=", SHREQ: ">>=",
+	COLONCOLON: "::",
 }
 
 func (k Kind) String() string {

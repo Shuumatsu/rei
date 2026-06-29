@@ -15,8 +15,8 @@ stdout '^127$'
 import "math"
 
 fn main() -> Unit {
-  print_int(math.maxInt32)
-  print_int(math.maxInt8)
-  let p: Float = math.pi
+  print_int(math::maxInt32)
+  print_int(math::maxInt8)
+  let p: Float = math::pi
   print_int(0)
 }

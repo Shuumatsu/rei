@@ -42,8 +42,8 @@ type Light = Off | On
 impl Light {
     fn toggled(self) -> Light {
         match self {
-            .Off -> Light.On
-            .On -> Light.Off
+            .Off -> Light::On
+            .On -> Light::Off
         }
     }
 
@@ -58,19 +58,19 @@ impl Light {
 fn main() -> Unit {
     // Build with the associated function, then call methods on the value. A `mut`
     // binding lets us call `&mut self` methods; rei inserts the `&mut`.
-    let mut c = Counter.start(5)
+    let mut c = Counter::start(5)
     c.advance()        // value 5
     c.advance_by(3)    // value 20
-    debug.printf("counter={}\n", c.get())
+    debug::printf("counter={}\n", c.get())
 
     // Method on a sum type; `toggled` returns a fresh value.
-    let start = Light.Off
+    let start = Light::Off
     let flipped = start.toggled()
-    debug.printf("start on={} flipped on={}\n", start.is_on(), flipped.is_on())
+    debug::printf("start on={} flipped on={}\n", start.is_on(), flipped.is_on())
 
     // Uniform function call: a method can also be called *on the type*, passing the
     // receiver as the first argument. `Counter.get(c)` is exactly `c.get()`; this
     // unifies methods with associated functions (`Counter.start(5)`), differing only
     // in whether the member takes a receiver.
-    debug.printf("c.get()={} == Counter.get(c)={}\n", c.get(), Counter.get(c))
+    debug::printf("c.get()={} == Counter.get(c)={}\n", c.get(), Counter::get(c))
 }

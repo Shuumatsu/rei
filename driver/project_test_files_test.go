@@ -2,29 +2,40 @@ package driver
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
+// TestProjectTestFilesAreExcludedFromNormalBuild proves `*_test.rei` files are part
+// of their package (MODULES.md §7) but excluded from a normal build: a directory is
+// ONE package, so the `_test.rei` file is a sibling whose declarations appear only
+// when the package is built in test mode (BuildProjectTests), not in a normal build.
 func TestProjectTestFilesAreExcludedFromNormalBuild(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
 	mustWrite(t, filepath.Join(dir, "lib.rei"), "pub fn value() -> Int { 1 }\n")
-	mustWrite(t, filepath.Join(dir, "lib_test.rei"), "import \"lib\"\npub fn run_all() -> String { if lib.value() == 1 { \"\" } else { \"bad\" } }\n")
+	mustWrite(t, filepath.Join(dir, "lib_test.rei"), "pub fn run_all() -> String { if lib::value() == 1 { \"\" } else { \"bad\" } }\n")
 
 	prod := BuildProject(dir)
 	if ProjectHasErrors(prod) {
 		t.Fatalf("normal build failed:\n%s", RenderProjectDiagnostics(prod))
 	}
 	if len(prod.Modules) != 1 || prod.Modules[0].Name != "lib" {
-		t.Fatalf("normal build modules = %v, want only lib", moduleNames(prod))
+		t.Fatalf("normal build modules = %v, want only [lib]", moduleNames(prod))
+	}
+	if strings.Contains(prod.Modules[0].Go, "RunAll") {
+		t.Fatalf("normal build included the _test.rei declarations:\n%s", prod.Modules[0].Go)
 	}
 
 	tests := BuildProjectTests(dir)
 	if ProjectHasErrors(tests) {
 		t.Fatalf("test build failed:\n%s", RenderProjectDiagnostics(tests))
 	}
-	if got := moduleNames(tests); len(got) != 2 || got[0] != "lib" || got[1] != "lib_test" {
-		t.Fatalf("test build modules = %v, want [lib lib_test]", got)
+	if len(tests.Modules) != 1 || tests.Modules[0].Name != "lib" {
+		t.Fatalf("test build modules = %v, want only [lib]", moduleNames(tests))
+	}
+	if !strings.Contains(tests.Modules[0].Go, "RunAll") {
+		t.Fatalf("test build excluded the _test.rei declarations:\n%s", tests.Modules[0].Go)
 	}
 }
 

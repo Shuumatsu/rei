@@ -58,7 +58,7 @@ fn padded_area(x: t) -> Int where t: Area {
 // Dynamic dispatch: a value *of* interface type is boxed and resolved at runtime,
 // so a heterogeneous collection of different concrete types works.
 fn count_big(xs: List<Area>, threshold: Int) -> Int {
-    xs |> list.filter(|x| x.area() > threshold) |> list.len
+    xs |> list::filter(|x| x.area() > threshold) |> list::len
 }
 
 // An embedded interface as a value type: every `Solid` is also an `Area`, so both
@@ -80,17 +80,17 @@ fn unwrap_dyn(c: Container<Int>) -> Int {
 
 fn main() -> Unit {
     // Static dispatch over two different concrete types satisfying `Area`.
-    print_int(padded_area(Square.MkSquare(4))) // 17
-    print_int(padded_area(Disk.MkDisk(2)))     // 13
+    print_int(padded_area(Square::MkSquare(4))) // 17
+    print_int(padded_area(Disk::MkDisk(2)))     // 13
 
     // Dynamic dispatch over a heterogeneous List<Area> (Square and Disk together).
-    let shapes: List<Area> = [Square.MkSquare(2), Disk.MkDisk(3), Square.MkSquare(5)]
+    let shapes: List<Area> = [Square::MkSquare(2), Disk::MkDisk(3), Square::MkSquare(5)]
     print_int(count_big(shapes, 10)) // 2  (Disk=27 and Square(5)=25 exceed 10)
 
     // Embedding: a Cube is a Solid (own `volume` + embedded `area`).
-    print_int(density(Cube.MkCube(6))) // volume 216 / area 216 = 1
+    print_int(density(Cube::MkCube(6))) // volume 216 / area 216 = 1
 
     // Generic interface, both roles.
-    print_int(unwrap(Wrapped.MkWrapped(99)))    // 99 (static bound)
-    print_int(unwrap_dyn(Wrapped.MkWrapped(7))) // 7  (dynamic, boxed)
+    print_int(unwrap(Wrapped::MkWrapped(99)))    // 99 (static bound)
+    print_int(unwrap_dyn(Wrapped::MkWrapped(7))) // 7  (dynamic, boxed)
 }

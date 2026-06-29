@@ -31,7 +31,7 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 	if ft, ok := types.Force(e.info.Types[x]).(*types.Fn); ok {
 		return e.constructorValue(ref, ft)
 	}
-	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), e.typeArgsOf(x))}
+	lit := &goast.CompositeLit{Type: instantiate(e.variantType(ref.ADT, ref.Variant), e.typeArgsOf(x))}
 	if x.Fields != nil {
 		// Record-form `C { f: e, … }`: a keyed composite literal (a record variant
 		// has named Go fields).
@@ -60,7 +60,7 @@ func (e *emitter) constructorValue(ref *sema.ConRef, ft *types.Fn) goast.Expr {
 		params.List = append(params.List, field(name, e.goType(pt)))
 		args[i] = ident(name)
 	}
-	lit := &goast.CompositeLit{Type: instantiate(variantType(ref.ADT, ref.Variant), targs), Elts: args}
+	lit := &goast.CompositeLit{Type: instantiate(e.variantType(ref.ADT, ref.Variant), targs), Elts: args}
 	fnType := &goast.FuncType{Params: params, Results: results(e.goType(ft.Result))}
 	return &goast.FuncLit{Type: fnType, Body: &goast.BlockStmt{List: []goast.Stmt{ret(lit)}}}
 }
@@ -80,8 +80,11 @@ func (e *emitter) noteADT(adt string) {
 
 // variantType builds the Go type for an ADT variant struct, handling a possibly
 // module-qualified ADT name (e.g. "geom.Shape" + "Circle" -> geom.ShapeCircle).
-func variantType(adt, variant string) goast.Expr {
+func (e *emitter) variantType(adt, variant string) goast.Expr {
 	if i := strings.IndexByte(adt, '.'); i > 0 {
+		if e.samePkg[adt[:i]] {
+			return ident(adt[i+1:] + variant) // same Go package: bare struct name
+		}
 		return qualified(adt[:i], adt[i+1:]+variant)
 	}
 	return ident(adt + variant)
@@ -367,7 +370,7 @@ func (e *emitter) lowerConPattern(p *ast.ConPat, path goast.Expr, typ types.Type
 			Tok: gotoken.DEFINE,
 			Rhs: []goast.Expr{&goast.TypeAssertExpr{
 				X:    path,
-				Type: instantiate(variantType(ref.ADT, ref.Variant), targs),
+				Type: instantiate(e.variantType(ref.ADT, ref.Variant), targs),
 			}},
 		}, blank(ident(valueTmp))},
 		cond: ident(okTmp),
@@ -503,7 +506,7 @@ func (e *emitter) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern
 			func() []goast.Stmt { return e.armBody(arm, rt) },
 		)
 		return &goast.CaseClause{
-			List: []goast.Expr{instantiate(variantType(ref.ADT, ref.Variant), targs)},
+			List: []goast.Expr{instantiate(e.variantType(ref.ADT, ref.Variant), targs)},
 			Body: stmts,
 		}, false
 	case *ast.WildcardPat:
@@ -730,7 +733,7 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 			func() []goast.Stmt { return e.block(x.Then, rt) },
 		)
 		body := &goast.BlockStmt{List: []goast.Stmt{
-			&goast.CaseClause{List: []goast.Expr{instantiate(variantType(ref.ADT, ref.Variant), targs)}, Body: caseStmts},
+			&goast.CaseClause{List: []goast.Expr{instantiate(e.variantType(ref.ADT, ref.Variant), targs)}, Body: caseStmts},
 			&goast.CaseClause{Body: e.emitElse(x.Else, rt)}, // default
 		}}
 		return []goast.Stmt{&goast.TypeSwitchStmt{Assign: assign, Body: body}}

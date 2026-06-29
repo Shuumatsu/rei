@@ -142,21 +142,40 @@ func TestClosureVsBitwise(t *testing.T) {
 
 func TestModuleQualifiedConstructionAndPattern(t *testing.T) {
 	got := parseOK(t, `
-fn f(s: geom.Shape) -> geom.Point {
-  let p = geom.Point { x: 1, y: 2 }
-  let r = geom.Shape.Rect { width: 3, height: 4 }
+fn f(s: geom::Shape) -> geom::Point {
+  let p = geom::Point { x: 1, y: 2 }
+  let r = geom::Shape::Rect { width: 3, height: 4 }
   match s {
-    geom.Shape.Rect { width, height } -> p
+    geom::Shape::Rect { width, height } -> p
     _ -> p
   }
 }`)
 	for _, want := range []string{
-		"(record-lit geom.Point",
-		"(con-record geom.Shape.Rect",
-		"(pcon-record geom.Shape.Rect",
+		"(record-lit geom::Point",
+		"(con-record geom::Shape::Rect",
+		"(pcon-record geom::Shape::Rect",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("qualified syntax missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+// TestPathVsProjection checks that `::` (a compile-time path member) and `.` (a
+// runtime value projection) parse to distinct nodes, so a package/file and a value
+// of the same name never collide (MODULES.md §5).
+func TestPathVsProjection(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"fn f()->Int{ strconv::atoi(s) }", "(path-call strconv atoi s)"},
+		{"fn f()->Int{ strconv::max }", "(path strconv max)"},
+		{"fn f()->Int{ p.dist(q) }", "(method p dist q)"},
+		{"fn f()->Int{ p.x }", "(field p x)"},
+		{"fn f()->Int{ Counter::start(0) }", "(path-call"},
+	}
+	for _, c := range cases {
+		got := parseOK(t, c.src)
+		if !strings.Contains(got, c.want) {
+			t.Errorf("parse(%q)\n got: %s\nwant substring: %s", c.src, got, c.want)
 		}
 	}
 }

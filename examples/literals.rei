@@ -20,19 +20,19 @@ fn main() -> Unit {
     let hex = 0xFF        // 255
     let oct = 0o17        // 15
     let bin = 0b1010      // 10
-    debug.printf("ints: {} {} {} {}\n", dec, hex, oct, bin)
+    debug::printf("ints: {} {} {} {}\n", dec, hex, oct, bin)
 
     // Float literals: a fractional part, a scientific exponent, or both.
     let pi = 3.14159
     let big = 6.022e23
     let small = 1.6e-19
-    debug.printf("floats: {} {} {}\n", pi, big, small)
+    debug::printf("floats: {} {} {}\n", pi, big, small)
 
     // Byte literals are single-quoted; a Byte is one 8-bit value, distinct from a
     // 1-character String. Escapes (\n, \t, \\, \') are allowed inside.
     let letter: Byte = 'A'      // 65
     let newline: Byte = '\n'    // 10
-    debug.printf("bytes: {} {}\n", letter, newline)
+    debug::printf("bytes: {} {}\n", letter, newline)
 
     // String literals carry C-style escapes: \n (newline), \t (tab), \\ and \".
     let escaped = "tab\there,\nnewline, and a quote=\""
@@ -49,7 +49,7 @@ fn main() -> Unit {
     // only for effect, and the return type of `main`.
     let yes: Bool = true
     let nothing: Unit = ()
-    debug.printf("bool={} unit={}\n", yes, nothing)
+    debug::printf("bool={} unit={}\n", yes, nothing)
 
     print_int(answer())
 }

@@ -23,6 +23,6 @@ impl Shape {
 
 fn main() -> Unit {
     let p = Point { x: 3, y: 4 }
-    let sq = Shape.Square(5)
+    let sq = Shape::Square(5)
     print_int(p.manhattan() + sq.area())
 }

@@ -31,5 +31,5 @@ fn name(c: Color) -> Int {
 }
 
 fn main() -> Unit {
-  print_int(name(Color.Green))
+  print_int(name(Color::Green))
 }

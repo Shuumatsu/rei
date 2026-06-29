@@ -30,6 +30,6 @@ pub fn area(s: Shape) -> Int {
 }
 
 fn main() -> Unit {
-  let sq = Shape.Rect(5, 5) // a 5x5 rectangle
+  let sq = Shape::Rect(5, 5) // a 5x5 rectangle
   print_int(area(sq))
 }

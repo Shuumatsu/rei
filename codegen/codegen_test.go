@@ -126,11 +126,11 @@ func TestGenericMethod(t *testing.T) {
 	out := emit(t, "gm.rei", `type Box<a> = MkBox(a)
 impl Box<a> {
   fn map(&self, f: fn(a) -> b) -> Box<b> {
-    match self { .MkBox(v) -> Box.MkBox(f(v)) }
+    match self { .MkBox(v) -> Box::MkBox(f(v)) }
   }
 }
 fn main() -> Unit {
-  let doubled = Box.MkBox(21).map(|n| n * 2)
+  let doubled = Box::MkBox(21).map(|n| n * 2)
   print_int(match doubled { .MkBox(v) -> v })
 }`)
 	wants := []string{
@@ -281,7 +281,7 @@ fn main() -> Unit {
 func TestConstructorValue(t *testing.T) {
 	out := emit(t, "cv.rei", `type Box = Mk(Int)
 fn main() -> Unit {
-  let f = Box.Mk
+  let f = Box::Mk
   print_int(match f(7) { .Mk(v) -> v })
 }`)
 	if !strings.Contains(out, "func(__a0 int) Box") || !strings.Contains(out, "BoxMk{__a0}") {
@@ -301,7 +301,7 @@ type Shape = Circle(Int) | Rect(Int, Int) derive(Show)
 
 fn main() -> Unit {
   let _ = Point { x: 1, y: 2 }
-  let _ = Shape.Circle(5)
+  let _ = Shape::Circle(5)
   print_int(0)
 }
 `)
@@ -326,7 +326,7 @@ func TestDerivedEqADTConstructorComparisonUsesEqMethod(t *testing.T) {
 	out := emit(t, "eq.rei", `type Color = Red | Blue derive(Eq)
 
 fn different() -> Bool {
-  Color.Red != Color.Blue
+  Color::Red != Color::Blue
 }
 `)
 	if !strings.Contains(out, "return !(ColorRed{}).Eq(ColorBlue{})") {
@@ -438,7 +438,7 @@ fn f(t: T) -> Int {
     .B   -> 0
   }
 }
-fn main() -> Unit { print_int(f(T.B)) }
+fn main() -> Unit { print_int(f(T::B)) }
 `)
 	if strings.Contains(tail, "func() int {") {
 		t.Errorf("tail-position match must not be wrapped in an IIFE:\n%s", tail)
@@ -456,7 +456,7 @@ fn f(t: T) -> Int {
   }
   r + 1
 }
-fn main() -> Unit { print_int(f(T.B)) }
+fn main() -> Unit { print_int(f(T::B)) }
 `)
 	if strings.Contains(letbind, "func() int {") {
 		t.Errorf("let = match must not be wrapped in an IIFE:\n%s", letbind)
@@ -477,7 +477,7 @@ fn f(t: T) -> Int {
     .B   -> 0
   })
 }
-fn main() -> Unit { print_int(f(T.B)) }
+fn main() -> Unit { print_int(f(T::B)) }
 `)
 	if !strings.Contains(nested, "func() int {") {
 		t.Errorf("a match in nested expression position must keep the IIFE:\n%s", nested)
@@ -496,7 +496,7 @@ fn classify(c: C, flag: Bool) -> Int {
     _            -> 3
   }
 }
-fn main() -> Unit { print_int(classify(C.Y, true)) }
+fn main() -> Unit { print_int(classify(C::Y, true)) }
 `)
 	if strings.Contains(out, "if true {") {
 		t.Errorf("if-chain match must not emit `if true {`:\n%s", out)

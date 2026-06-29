@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -82,21 +83,48 @@ func loadWorkspace(dir string) (*workspaceIndex, error) {
 		if err != nil {
 			return nil, err
 		}
-		modulePath := projectModulePath(root)
-		units, err := discoverModules(root)
-		if err != nil {
-			return nil, fmt.Errorf("workspace module %s: %w", root, err)
-		}
-		dummy := &ProjectResult{Dir: root}
-		assignBindings(units, dummy, modulePath)
-		for _, u := range units {
-			if prev, exists := ws.targets[u.goImport]; exists && prev.projectDir != root {
-				return nil, fmt.Errorf("workspace package %q is provided by both %s and %s", u.goImport, prev.projectDir, root)
+		// Every directory under the use root that contains `.rei` files is one
+		// package (MODULES.md §3), keyed by its import path (the enclosing module
+		// path joined with the directory's relative subpath).
+		walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			ws.targets[u.goImport] = workspaceTarget{projectDir: root}
+			if !d.IsDir() {
+				return nil
+			}
+			if name := d.Name(); p != root && (name == "vendor" || name == "testdata" || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			if !dirHasRei(p) {
+				return nil
+			}
+			ip := packageImportPath(p)
+			if prev, exists := ws.targets[ip]; exists && prev.projectDir != p {
+				return fmt.Errorf("workspace package %q is provided by both %s and %s", ip, prev.projectDir, p)
+			}
+			ws.targets[ip] = workspaceTarget{projectDir: p}
+			return nil
+		})
+		if walkErr != nil {
+			return nil, fmt.Errorf("workspace module %s: %w", root, walkErr)
 		}
 	}
 	return ws, nil
+}
+
+// dirHasRei reports whether dir directly contains any `.rei` source file.
+func dirHasRei(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".rei") {
+			return true
+		}
+	}
+	return false
 }
 
 func findUp(dir, name string) string {

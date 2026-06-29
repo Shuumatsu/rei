@@ -51,9 +51,9 @@ fn unwrap(c: Container<Int>) -> Int {
 }
 
 fn main() -> Unit {
-  print_int(unwrap(Box.Hold(7)))
-  print_int(unwrap(Box.Empty(3)))
-  print_int(unwrap(IntBox.MkIntBox(42)))
+  print_int(unwrap(Box::Hold(7)))
+  print_int(unwrap(Box::Empty(3)))
+  print_int(unwrap(IntBox::MkIntBox(42)))
 }
 
 -- wrongarg.rei --
@@ -76,5 +76,5 @@ fn want_str(c: Container<String>) -> String {
 }
 
 fn main() -> Unit {
-  print_string(want_str(Box.Hold(5)))
+  print_string(want_str(Box::Hold(5)))
 }

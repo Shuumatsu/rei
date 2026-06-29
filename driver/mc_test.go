@@ -18,10 +18,10 @@ func TestProjectConsumesReiLibrary(t *testing.T) {
 
 	// 1. Build the library from source to obtain its compiled Go and .d.rei.
 	libSrc := filepath.Join(root, "libsrc")
-	mustMkdir(t, libSrc)
+	mustMkdir(t, filepath.Join(libSrc, "mathx"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/mathlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "mathx.rei"), "pub fn doubled(n: Int) -> Int {\n  n * 2\n}\n")
-	libPR := BuildProject(libSrc)
+	mustWrite(t, filepath.Join(libSrc, "mathx", "mathx.rei"), "pub fn doubled(n: Int) -> Int {\n  n * 2\n}\n")
+	libPR := BuildProject(filepath.Join(libSrc, "mathx"))
 	if ProjectHasErrors(libPR) {
 		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))
 	}
@@ -48,7 +48,7 @@ func TestProjectConsumesReiLibrary(t *testing.T) {
 	mustWrite(t, filepath.Join(app, "go.mod"),
 		"module example.com/app\n\ngo 1.26\n\nrequire example.com/mathlib v0.0.0\n\nreplace example.com/mathlib => ../pub\n")
 	mustWrite(t, filepath.Join(app, "main.rei"),
-		"import \"example.com/mathlib/mathx\"\n\nfn main() -> Unit {\n  print_int(mathx.doubled(21))\n}\n")
+		"import \"example.com/mathlib/mathx\"\n\nfn main() -> Unit {\n  print_int(mathx::doubled(21))\n}\n")
 
 	// 4. Build the consumer: it resolves mathx via go.mod and type-checks against
 	// the .d.rei only (the library's rei source is not present here).

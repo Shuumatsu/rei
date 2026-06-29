@@ -9,7 +9,7 @@ import (
 // a Go-package-qualified named type (`time.Duration`) resolves — i.e. resolveType
 // keeps the package qualifier so the foreign type's method set is found.
 func TestFFINamedTypeMethod(t *testing.T) {
-	src := "import \"time\"\nfn f(d: time.Duration) -> Float { d.hours() }"
+	src := "import \"time\"\nfn f(d: time::Duration) -> Float { d.hours() }"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("method on an FFI named-type parameter should resolve, got: %s", got)
 	}
@@ -68,7 +68,7 @@ func TestStructuralSatisfaction(t *testing.T) {
 	// A type satisfies an interface — with no declaration — by covering its methods.
 	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(Int)\n" +
 		"impl S { fn area(&self) -> Int { match self { .Sq(x) -> x * x } } }\n" +
-		"fn need(a: Area) -> Int { a.area() }\nfn f() -> Int { need(S.Sq(3)) }"
+		"fn need(a: Area) -> Int { a.area() }\nfn f() -> Int { need(S::Sq(3)) }"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("S structurally satisfies Area, but: %s", got)
 	}
@@ -77,7 +77,7 @@ func TestStructuralSatisfaction(t *testing.T) {
 func TestStructuralSatisfactionMissingMethod(t *testing.T) {
 	// Lacking the method, S does not satisfy Area where the interface is expected.
 	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(Int)\n" +
-		"fn need(a: Area) -> Int { 0 }\nfn f() -> Int { need(S.Sq(1)) }"
+		"fn need(a: Area) -> Int { 0 }\nfn f() -> Int { need(S::Sq(1)) }"
 	if got := checkSrc(t, src); !strings.Contains(got, "Area") {
 		t.Errorf("expected S not to satisfy Area, got: %q", got)
 	}
@@ -87,7 +87,7 @@ func TestStructuralSatisfactionWrongSignature(t *testing.T) {
 	// area->Bool does not match Area's area->Int, so S does not satisfy Area.
 	src := "interface Area { fn area(&self) -> Int }\ntype S = Sq(Int)\n" +
 		"impl S { fn area(&self) -> Bool { true } }\n" +
-		"fn need(a: Area) -> Int { 0 }\nfn f() -> Int { need(S.Sq(1)) }"
+		"fn need(a: Area) -> Int { 0 }\nfn f() -> Int { need(S::Sq(1)) }"
 	if got := checkSrc(t, src); !strings.Contains(got, "Area") {
 		t.Errorf("expected a signature-driven satisfaction failure, got: %q", got)
 	}
@@ -134,7 +134,7 @@ func TestListOfInterfaceCoerces(t *testing.T) {
 		"impl Sq { fn area(&self) -> Int { match self { .MkSq(s) -> s * s } } }\n" +
 		"impl Disk { fn area(&self) -> Int { match self { .MkDisk(r) -> r } } }\n" +
 		"fn count(xs: List<Area>) -> Int { 0 }\n" +
-		"fn g() -> Int { count([Sq.MkSq(1), Disk.MkDisk(2)]) }"
+		"fn g() -> Int { count([Sq::MkSq(1), Disk::MkDisk(2)]) }"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("heterogeneous List<Area> should type-check: %s", got)
 	}
@@ -145,7 +145,7 @@ func TestListOfInterfaceCoerces(t *testing.T) {
 // `any` on the Go method), so a valid generic method type-checks cleanly.
 func TestGenericMethodAccepted(t *testing.T) {
 	src := "type Box<t> = Full(t)\n" +
-		"impl Box<t> { fn mapped(&self, f: fn(t) -> u) -> Box<u> { match self { .Full(v) -> Box.Full(f(v)) } } }"
+		"impl Box<t> { fn mapped(&self, f: fn(t) -> u) -> Box<u> { match self { .Full(v) -> Box::Full(f(v)) } } }"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("expected a generic method to be accepted, got: %q", got)
 	}

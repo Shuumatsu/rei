@@ -28,7 +28,7 @@ func TestSatisfiesPureNoLeak(t *testing.T) {
 		"impl S { fn fst(&self) -> Int { match self { .MkS(x) -> x } }\n" +
 		" fn snd(&self) -> Bool { true } }\n" +
 		"fn want(p: Pair<b>) -> Int { 0 }\n" +
-		"fn f() -> Int { want(S.MkS(1)) }"
+		"fn f() -> Int { want(S::MkS(1)) }"
 	got := checkSrc(t, src)
 	if got == "" {
 		t.Fatalf("S should NOT satisfy Pair<b> (snd is Bool, not b)")
@@ -49,7 +49,7 @@ func TestSatisfiesStillAccepts(t *testing.T) {
 		"impl T { fn fst(&self) -> Int { match self { .MkT(x) -> x } }\n" +
 		" fn snd(&self) -> Int { 2 } }\n" +
 		"fn want(p: Pair<b>) -> Int { 0 }\n" +
-		"fn f() -> Int { want(T.MkT(1)) }"
+		"fn f() -> Int { want(T::MkT(1)) }"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("T satisfies Pair at Int and should type-check, got: %q", got)
 	}
@@ -76,7 +76,7 @@ pub fn ident(x: a) -> a { x }
 		"fn g() -> Result<Int, Error> { Ok(1) }"
 	importer := "import \"rei.test/lib\"\n" +
 		"fn h() -> Int { lib.ident(7) }\n" +
-		"fn k(c: lib.Color) -> Int { match c { .Red -> 0, .Green -> 1, .Blue -> 2 } }"
+		"fn k(c: lib::Color) -> Int { match c { .Red -> 0, .Green -> 1, .Blue -> 2 } }"
 
 	var wg sync.WaitGroup
 	for range 32 {

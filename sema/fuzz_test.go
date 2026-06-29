@@ -15,7 +15,7 @@ func FuzzCheck(f *testing.F) {
 		"fn id(x: a) -> a { x }\nfn f() -> Int { id(5) }",
 		"fn f(o: Option<Int>) -> Int { match o { Some(x) -> x, None -> 0 } }",
 		"fn f() -> Int { let mut x = 0\n x += 1\n x }",
-		"fn f() -> Int { [1,2,3] |> list.len }",
+		"fn f() -> Int { [1,2,3] |> list::len }",
 	}
 	for _, s := range seeds {
 		f.Add(s)

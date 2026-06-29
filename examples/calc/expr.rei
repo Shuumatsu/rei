@@ -11,17 +11,17 @@ pub type Expr =
     | Div(Expr, Expr)
 
 pub fn num(n: Int) -> Expr {
-    Expr.Num(n)
+    Expr::Num(n)
 }
 
 pub fn add(l: Expr, r: Expr) -> Expr {
-    Expr.Add(l, r)
+    Expr::Add(l, r)
 }
 
 pub fn mul(l: Expr, r: Expr) -> Expr {
-    Expr.Mul(l, r)
+    Expr::Mul(l, r)
 }
 
 pub fn div(l: Expr, r: Expr) -> Expr {
-    Expr.Div(l, r)
+    Expr::Div(l, r)
 }

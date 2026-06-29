@@ -18,6 +18,6 @@ fn name(c: Color) -> Int {
 }
 
 fn main() -> Unit {
-    let s = Shape.Circle(2.0)
-    print_int(name(Color.Green))
+    let s = Shape::Circle(2.0)
+    print_int(name(Color::Green))
 }

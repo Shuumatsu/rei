@@ -20,9 +20,9 @@ import "math/bits"
 import "unicode/utf8"
 import "math"
 
-fn count_bits(n: Uint64) -> Int { bits.onesCount64(n) }
-fn rune_len(r: Int32) -> Int { utf8.runeLen(r) }
-fn f32_bits(x: Float32) -> Uint32 { math.float32bits(x) }
+fn count_bits(n: Uint64) -> Int { bits::onesCount64(n) }
+fn rune_len(r: Int32) -> Int { utf8::runeLen(r) }
+fn f32_bits(x: Float32) -> Uint32 { math::float32bits(x) }
 
 fn main() -> Unit {
   let n: Uint64 = 255

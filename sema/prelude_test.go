@@ -26,25 +26,25 @@ func TestOptionResultConstructors(t *testing.T) {
 
 func TestDebugIntrinsics(t *testing.T) {
 	// print takes any single value; printf takes heterogeneous args (reiShow is total).
-	if got := checkSrc(t, "fn f() -> Unit { debug.print(42) }"); got != "" {
-		t.Errorf("debug.print errored: %s", got)
+	if got := checkSrc(t, "fn f() -> Unit { debug::print(42) }"); got != "" {
+		t.Errorf("debug::print errored: %s", got)
 	}
-	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{} and {}\", 1, true) }"); got != "" {
-		t.Errorf("debug.printf errored: %s", got)
+	if got := checkSrc(t, "fn f() -> Unit { debug::printf(\"{} and {}\", 1, true) }"); got != "" {
+		t.Errorf("debug::printf errored: %s", got)
 	}
 	// The `{}` count must match the argument count, checked at compile time.
-	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{}\", 1, 2) }"); !strings.Contains(got, "placeholder") {
+	if got := checkSrc(t, "fn f() -> Unit { debug::printf(\"{}\", 1, 2) }"); !strings.Contains(got, "placeholder") {
 		t.Errorf("expected a placeholder/arg mismatch, got: %q", got)
 	}
-	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{} {}\", 1) }"); !strings.Contains(got, "placeholder") {
+	if got := checkSrc(t, "fn f() -> Unit { debug::printf(\"{} {}\", 1) }"); !strings.Contains(got, "placeholder") {
 		t.Errorf("expected a placeholder/arg mismatch, got: %q", got)
 	}
 	// Escaped braces are literal text, not holes.
-	if got := checkSrc(t, "fn f() -> Unit { debug.printf(\"{{not a hole}}\") }"); got != "" {
+	if got := checkSrc(t, "fn f() -> Unit { debug::printf(\"{{not a hole}}\") }"); got != "" {
 		t.Errorf("escaped braces errored: %s", got)
 	}
 	// A non-literal format is rejected.
-	if got := checkSrc(t, "fn f(s: String) -> Unit { debug.printf(s, 1) }"); !strings.Contains(got, "string literal") {
+	if got := checkSrc(t, "fn f(s: String) -> Unit { debug::printf(s, 1) }"); !strings.Contains(got, "string literal") {
 		t.Errorf("expected a string-literal requirement, got: %q", got)
 	}
 }
@@ -74,15 +74,15 @@ func TestListsAndCombinators(t *testing.T) {
 	if got := checkSrc(t, "fn f() -> List<Int> { [1, 2, 3] }"); got != "" {
 		t.Errorf("list literal errored: %s", got)
 	}
-	prog := "fn f(xs: List<Int>) -> Int { xs |> list.map(|n| n * 2) |> list.len }"
+	prog := "fn f(xs: List<Int>) -> Int { xs |> list::map(|n| n * 2) |> list::len }"
 	if got := checkSrc(t, prog); got != "" {
 		t.Errorf("list pipeline errored: %s", got)
 	}
-	if got := checkSrc(t, "fn f(o: Option<Int>) -> Option<Int> { option.map(o, |n| n + 1) }"); got != "" {
-		t.Errorf("option.map errored: %s", got)
+	if got := checkSrc(t, "fn f(o: Option<Int>) -> Option<Int> { option::map(o, |n| n + 1) }"); got != "" {
+		t.Errorf("option::map errored: %s", got)
 	}
 	// Type errors propagate through combinators.
-	if got := checkSrc(t, "fn f(xs: List<Int>) -> List<Bool> { xs |> list.map(|n| n * 2) }"); !strings.Contains(got, "mismatch") {
-		t.Errorf("expected a result mismatch from list.map, got: %q", got)
+	if got := checkSrc(t, "fn f(xs: List<Int>) -> List<Bool> { xs |> list::map(|n| n * 2) }"); !strings.Contains(got, "mismatch") {
+		t.Errorf("expected a result mismatch from list::map, got: %q", got)
 	}
 }

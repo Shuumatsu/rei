@@ -24,9 +24,6 @@ pub fn bump(o: Option<Int>) -> Int {
   }
 }
 -- interop/main.rei --
-import "boxa"
-import "boxb"
-
 fn main() -> Unit {
-  print_int(boxb.bump(boxa.make(5)))
+  print_int(boxb::bump(boxa::make(5)))
 }

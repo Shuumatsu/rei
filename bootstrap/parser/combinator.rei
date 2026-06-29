@@ -1,14 +1,14 @@
-import "rei.bootstrap/astlib/ast"
+import "rei.bootstrap/astlib" as ast
 
 pub type ParseError = {
-    span: ast.Span,
+    span: ast::Span,
     expected: String
 }
 
 pub type ParseState = {
-    tokens: List<ast.Token>,
+    tokens: List<ast::Token>,
     index: Int,
-    pending: Option<ast.Token>,
+    pending: Option<ast::Token>,
     step: Int
 }
 
@@ -19,16 +19,16 @@ pub type Parsed<a> = {
 
 pub using Parser<a> = fn(ParseState) -> Result<Parsed<a>, ParseError>
 
-fn zero_pos() -> ast.Pos {
-    ast.Pos { offset: 0, line: 1, col: 1 }
+fn zero_pos() -> ast::Pos {
+    ast::Pos { offset: 0, line: 1, col: 1 }
 }
 
-fn zero_span() -> ast.Span {
+fn zero_span() -> ast::Span {
     let p = zero_pos()
-    ast.Span { start: p, end: p }
+    ast::Span { start: p, end: p }
 }
 
-pub fn initial(tokens: List<ast.Token>) -> ParseState {
+pub fn initial(tokens: List<ast::Token>) -> ParseState {
     ParseState { tokens, index: 0, pending: None, step: 0 }
 }
 
@@ -49,7 +49,7 @@ pub fn fail(expected: String) -> Parser<a> {
 
 pub fn bind(p: Parser<a>, next: fn(a) -> Parser<b>) -> Parser<b> {
     |state| -> Result<Parsed<b>, ParseError> {
-        use parsed <- result.try(run(p, state))
+        use parsed <- result::try(run(p, state))
         run(next(parsed.value), parsed.state)
     }
 }
@@ -88,7 +88,7 @@ fn many_from(p: Parser<a>, state: ParseState) -> Result<Parsed<List<a>>, ParseEr
                 expected: "repeating parser must consume a token"
             })
         } else {
-            use rest <- result.try(many_from(p, parsed.state))
+            use rest <- result::try(many_from(p, parsed.state))
             Ok(Parsed {
                 value: [parsed.value, ..rest.value],
                 state: rest.state
@@ -137,10 +137,10 @@ pub fn separated(item: Parser<a>, separator: Parser<b>) -> Parser<List<a>> {
     )
 }
 
-fn peek_state(state: ParseState) -> Result<ast.Token, ParseError> {
+fn peek_state(state: ParseState) -> Result<ast::Token, ParseError> {
     match state.pending {
         .Some(token) -> Ok(token)
-        .None -> if state.index < list.len(state.tokens) {
+        .None -> if state.index < list::len(state.tokens) {
             Ok(state.tokens[state.index])
         } else {
             Err(ParseError { span: zero_span(), expected: "token" })
@@ -148,16 +148,16 @@ fn peek_state(state: ParseState) -> Result<ast.Token, ParseError> {
     }
 }
 
-pub fn peek() -> Parser<ast.Token> {
-    |state| -> Result<Parsed<ast.Token>, ParseError> {
-        use token <- result.try(peek_state(state))
+pub fn peek() -> Parser<ast::Token> {
+    |state| -> Result<Parsed<ast::Token>, ParseError> {
+        use token <- result::try(peek_state(state))
         Ok(Parsed { value: token, state })
     }
 }
 
-pub fn take() -> Parser<ast.Token> {
-    |state| -> Result<Parsed<ast.Token>, ParseError> {
-        use token <- result.try(peek_state(state))
+pub fn take() -> Parser<ast::Token> {
+    |state| -> Result<Parsed<ast::Token>, ParseError> {
+        use token <- result::try(peek_state(state))
         let next = match state.pending {
             .Some(_) -> ParseState {
                 tokens: state.tokens,
@@ -176,9 +176,9 @@ pub fn take() -> Parser<ast.Token> {
     }
 }
 
-pub fn satisfy(predicate: fn(ast.Token) -> Bool, expected: String) -> Parser<ast.Token> {
-    |state| -> Result<Parsed<ast.Token>, ParseError> {
-        use token <- result.try(peek_state(state))
+pub fn satisfy(predicate: fn(ast::Token) -> Bool, expected: String) -> Parser<ast::Token> {
+    |state| -> Result<Parsed<ast::Token>, ParseError> {
+        use token <- result::try(peek_state(state))
         if predicate(token) {
             run(take(), state)
         } else {
@@ -187,12 +187,12 @@ pub fn satisfy(predicate: fn(ast.Token) -> Bool, expected: String) -> Parser<ast
     }
 }
 
-pub fn token(kind: ast.TokenKind) -> Parser<ast.Token> {
+pub fn token(kind: ast::TokenKind) -> Parser<ast::Token> {
     satisfy(|candidate| candidate.kind == kind, "token")
 }
 
-pub fn parse_all(p: Parser<a>, tokens: List<ast.Token>) -> Result<a, ParseError> {
-    use parsed <- result.try(run(p, initial(tokens)))
-    use _ <- result.try(run(token(ast.TokenKind.Eof), parsed.state))
+pub fn parse_all(p: Parser<a>, tokens: List<ast::Token>) -> Result<a, ParseError> {
+    use parsed <- result::try(run(p, initial(tokens)))
+    use _ <- result::try(run(token(ast::TokenKind::Eof), parsed.state))
     Ok(parsed.value)
 }

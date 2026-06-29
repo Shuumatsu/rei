@@ -296,9 +296,9 @@ func TestCrossModuleAlias(t *testing.T) {
 	// the underlying record's field is read, and the GENERIC lib.BoxAlias<Int>
 	// (which expands to lib.Box<Int>, whose `item` field is then read).
 	src := "import \"lib\"\n" +
-		"fn use_id(x: lib.Id) -> Int { x + 1 }\n" +
-		"fn use_alias(p: lib.PAlias) -> Int { p.x }\n" +
-		"fn use_box(b: lib.BoxAlias<Int>) -> Int { b.item }\n"
+		"fn use_id(x: lib::Id) -> Int { x + 1 }\n" +
+		"fn use_alias(p: lib::PAlias) -> Int { p.x }\n" +
+		"fn use_box(b: lib::BoxAlias<Int>) -> Int { b.item }\n"
 	mod, pbag := parser.Parse(src)
 	if pbag.HasErrors() {
 		t.Fatalf("parse: %v", pbag.All())

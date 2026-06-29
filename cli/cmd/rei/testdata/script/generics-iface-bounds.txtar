@@ -40,8 +40,8 @@ impl Holder {
 }
 
 fn main() -> Unit {
-  print_int(total(Sq.MkSq(2), Sq.MkSq(3)))
-  print_int(Holder.Hold(Sq.MkSq(4)).total())
+  print_int(total(Sq::MkSq(2), Sq::MkSq(3)))
+  print_int(Holder::Hold(Sq::MkSq(4)).total())
 }
 
 -- unbound.rei --

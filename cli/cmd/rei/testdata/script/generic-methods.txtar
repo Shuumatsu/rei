@@ -32,13 +32,13 @@ impl Box<a> {
 
   fn map(&self, f: fn(a) -> b) -> Box<b> {
     match self {
-      .MkBox(v) -> Box.MkBox(f(v))
+      .MkBox(v) -> Box::MkBox(f(v))
     }
   }
 }
 
 fn main() -> Unit {
-  print_int(Box.MkBox(21).map(|n| n * 2).get())
+  print_int(Box::MkBox(21).map(|n| n * 2).get())
 }
 
 -- iface.rei --
@@ -61,5 +61,5 @@ impl Box {
 }
 
 fn main() -> Unit {
-  print_int(Box.Full(5).get_or(0))
+  print_int(Box::Full(5).get_or(0))
 }

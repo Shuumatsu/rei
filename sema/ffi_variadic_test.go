@@ -15,11 +15,11 @@ import (
 func TestFFIVariadicTypeChecks(t *testing.T) {
 	src := "import \"fmt\"\n" +
 		"fn f() -> Unit {\n" +
-		"  let _ = fmt.println(\"hello\")\n" +
-		"  let _ = fmt.println(\"a\", \"b\")\n" +
-		"  let _ = fmt.println(1, \"two\", true)\n" +
-		"  let _ = fmt.println()\n" +
-		"  let _ = fmt.printf(\"n=%d\\n\", 7)\n" +
+		"  let _ = fmt::println(\"hello\")\n" +
+		"  let _ = fmt::println(\"a\", \"b\")\n" +
+		"  let _ = fmt::println(1, \"two\", true)\n" +
+		"  let _ = fmt::println()\n" +
+		"  let _ = fmt::printf(\"n=%d\\n\", 7)\n" +
 		"}"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("variadic fmt calls with ordinary args should type-check, got: %s", got)
@@ -32,7 +32,7 @@ func TestFFIVariadicTypeChecks(t *testing.T) {
 // arity error naming the minimum.
 func TestFFIVariadicArity(t *testing.T) {
 	src := "import \"fmt\"\n" +
-		"fn f() -> Unit { let _ = fmt.printf() }"
+		"fn f() -> Unit { let _ = fmt::printf() }"
 	if got := checkSrc(t, src); !strings.Contains(got, "expects at least 1 argument") {
 		t.Errorf("expected an at-least-1 arity error for variadic printf, got: %q", got)
 	}

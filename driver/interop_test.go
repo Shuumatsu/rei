@@ -32,7 +32,7 @@ func TestPreludeTypeSharedAcrossIndependentLibraries(t *testing.T) {
 			"replace example.com/a => "+libA+"\nreplace example.com/b => "+libB+"\nreplace rei.dev/std => ./.reistd\n")
 	mustWrite(t, filepath.Join(app, "main.rei"),
 		"import \"example.com/a/boxa\"\nimport \"example.com/b/boxb\"\n\n"+
-			"fn main() -> Unit {\n  print_int(boxb.read(boxa.make(7)))\n}\n")
+			"fn main() -> Unit {\n  print_int(boxb::read(boxa::make(7)))\n}\n")
 
 	appPR := BuildProject(app)
 	if ProjectHasErrors(appPR) {
@@ -65,11 +65,11 @@ func TestPreludeTypeSharedAcrossIndependentLibraries(t *testing.T) {
 func buildLib(t *testing.T, root, mod, pkg, src string) string {
 	t.Helper()
 	srcDir := filepath.Join(root, mod+"src")
-	mustMkdir(t, srcDir)
+	mustMkdir(t, filepath.Join(srcDir, pkg))
 	mustWrite(t, filepath.Join(srcDir, "go.mod"), "module example.com/"+mod+"\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(srcDir, pkg+".rei"), src)
+	mustWrite(t, filepath.Join(srcDir, pkg, pkg+".rei"), src)
 
-	pr := BuildProject(srcDir)
+	pr := BuildProject(filepath.Join(srcDir, pkg))
 	if ProjectHasErrors(pr) {
 		t.Fatalf("library %q failed to build:\n%s", mod, RenderProjectDiagnostics(pr))
 	}

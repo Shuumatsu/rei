@@ -11,20 +11,20 @@ func TestWorkspaceConsumerMatchesResultFromSourceDependency(t *testing.T) {
 	errorsDir := filepath.Join(root, "errors")
 	lib := filepath.Join(root, "lib")
 	app := filepath.Join(root, "app")
-	mustMkdir(t, errorsDir)
-	mustMkdir(t, lib)
+	mustMkdir(t, filepath.Join(errorsDir, "errors"))
+	mustMkdir(t, filepath.Join(lib, "lib"))
 	mustMkdir(t, app)
 
 	mustWrite(t, filepath.Join(root, "go.work"), "go 1.26\n\nuse (\n\t./errors\n\t./lib\n\t./app\n)\n")
 	mustWrite(t, filepath.Join(errorsDir, "go.mod"), "module example.com/result-errors\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(errorsDir, "errors.rei"), `
+	mustWrite(t, filepath.Join(errorsDir, "errors", "errors.rei"), `
 pub type Failure = { message: String }
 `)
 	mustWrite(t, filepath.Join(lib, "go.mod"), "module example.com/result-lib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(lib, "lib.rei"), `
+	mustWrite(t, filepath.Join(lib, "lib", "lib.rei"), `
 import "example.com/result-errors/errors"
 
-pub fn answer() -> Result<Int, errors.Failure> {
+pub fn answer() -> Result<Int, errors::Failure> {
   Ok(42)
 }
 `)
@@ -33,7 +33,7 @@ pub fn answer() -> Result<Int, errors.Failure> {
 import "example.com/result-lib/lib"
 
 fn main() -> Unit {
-  match lib.answer() {
+  match lib::answer() {
     .Ok(value) -> print_int(value)
     .Err(_) -> print_int(0)
   }

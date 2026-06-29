@@ -20,46 +20,46 @@ fn safe_div(a: Int, b: Int) -> Option<Int> {
 type MathError = DivByZero | Overflow derive(Show)
 
 fn checked_div(a: Int, b: Int) -> Result<Int, MathError> {
-    if b == 0 { Err(MathError.DivByZero) } else { Ok(a / b) }
+    if b == 0 { Err(MathError::DivByZero) } else { Ok(a / b) }
 }
 
 // `use` chains Result-returning steps. Each `use x <- result.try(step)` either
 // binds `x` (on Ok) or returns early with the Err — no explicit match needed. A
 // `use` must have a continuation, so it can never be a block's last statement.
 fn sum_of_quotients(a: Int, b: Int, c: Int) -> Result<Int, MathError> {
-    use x <- result.try(checked_div(a, b))
-    use y <- result.try(checked_div(a, c))
+    use x <- result::try(checked_div(a, b))
+    use y <- result::try(checked_div(a, c))
     Ok(x + y)
 }
 
 fn main() -> Unit {
     // Option combinators: `map` transforms a present value; `or` supplies a default.
-    let doubled = safe_div(84, 2) |> option.map(|n| n * 2)
-    debug.printf("doubled={}\n", option.or(doubled, -1)) // 84
-    debug.printf("div-by-zero or default={}\n", option.or(safe_div(1, 0), -1)) // -1
+    let doubled = safe_div(84, 2) |> option::map(|n| n * 2)
+    debug::printf("doubled={}\n", option::or(doubled, -1)) // 84
+    debug::printf("div-by-zero or default={}\n", option::or(safe_div(1, 0), -1)) // -1
 
     // Match to inspect an Option directly.
     match safe_div(10, 3) {
-        .Some(q) -> debug.printf("10/3 = {}\n", q)
-        .None -> debug.printf("undefined\n")
+        .Some(q) -> debug::printf("10/3 = {}\n", q)
+        .None -> debug::printf("undefined\n")
     }
 
     // `use`-based propagation: the happy path returns Ok; any failing step returns
     // its Err early.
     match sum_of_quotients(12, 3, 4) {
-        .Ok(total) -> debug.printf("sum_of_quotients ok={}\n", total) // 4 + 3 = 7
-        .Err(_) -> debug.printf("sum_of_quotients failed\n")
+        .Ok(total) -> debug::printf("sum_of_quotients ok={}\n", total) // 4 + 3 = 7
+        .Err(_) -> debug::printf("sum_of_quotients failed\n")
     }
     match sum_of_quotients(12, 0, 4) {
-        .Ok(total) -> debug.printf("ok={}\n", total)
-        .Err(e) -> debug.printf("failed with {}\n", e) // short-circuited on the first step
+        .Ok(total) -> debug::printf("ok={}\n", total)
+        .Err(e) -> debug::printf("failed with {}\n", e) // short-circuited on the first step
     }
 
     // `result.map` transforms the Ok value (leaving an Err untouched); `map_err`
     // transforms the Err value. Both keep the other side intact.
-    let scaled = checked_div(20, 5) |> result.map(|n| n * 10)
+    let scaled = checked_div(20, 5) |> result::map(|n| n * 10)
     match scaled {
-        .Ok(v) -> debug.printf("scaled={}\n", v) // 40
-        .Err(_) -> debug.printf("err\n")
+        .Ok(v) -> debug::printf("scaled={}\n", v) // 40
+        .Err(_) -> debug::printf("err\n")
     }
 }

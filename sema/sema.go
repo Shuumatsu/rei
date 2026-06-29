@@ -212,6 +212,7 @@ type checker struct {
 	foreignTypes   map[string]*ffi.ForeignType       // qualified "pkg.T" -> surfaced Go named type
 	reiDeps        map[string]*ModuleIface           // import path -> dependency interface (project build)
 	reiModules     map[string]*ModuleIface           // local import name -> rei module interface
+	siblings       map[string]bool                   // in-package sibling file stems: lenient type resolution in the interface pass (MODULES.md §4)
 	info           *Info
 	shadowed       map[ast.Node]bool // decls reported as redeclarations; the first wins, the rest are not checked
 	metaID         int

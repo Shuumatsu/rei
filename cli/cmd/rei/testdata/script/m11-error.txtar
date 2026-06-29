@@ -26,7 +26,7 @@ impl MyErr {
 }
 
 fn describe(s: String) -> String {
-  match result.from_go(strconv.atoi(s)) {
+  match result::from_go(strconv::atoi(s)) {
     Ok(_)  -> "parsed ok"
     Err(e) -> e.error()
   }

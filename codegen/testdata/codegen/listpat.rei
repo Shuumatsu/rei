@@ -6,7 +6,7 @@ fn classify(xs: List<Int>) -> Int {
     match xs {
         [] -> 0
         [x] -> x
-        [x, y, ..rest] -> x + y + list.len(rest)
+        [x, y, ..rest] -> x + y + list::len(rest)
         _ -> 99
     }
 }

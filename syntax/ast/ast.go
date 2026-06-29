@@ -559,11 +559,15 @@ type Index struct {
 
 func (*Index) isExpr() {}
 
-// FieldAccess is `recv.name` (field access or module member).
+// FieldAccess is member access: value projection `recv.name` (Path false) or a
+// `::` path member `recv::name` (Path true — a package/file/type member). The flag
+// keeps the two namespaces apart, so a value and a package of the same name never
+// collide (MODULES.md §5).
 type FieldAccess struct {
 	span
 	Recv Expr
 	Name string
+	Path bool // true when written with `::`
 }
 
 func (*FieldAccess) isExpr() {}
@@ -577,12 +581,14 @@ type TupleField struct {
 
 func (*TupleField) isExpr() {}
 
-// MethodCall is `recv.name(args)`.
+// MethodCall is a member call: a value method `recv.name(args)` (Path false) or a
+// `::` path call `recv::name(args)` (Path true). See FieldAccess for the flag.
 type MethodCall struct {
 	span
 	Recv Expr
 	Name string
 	Args []Expr
+	Path bool // true when written with `::`
 }
 
 func (*MethodCall) isExpr() {}

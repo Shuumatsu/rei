@@ -8,7 +8,7 @@ stdout '^7$'
 type Opt = Has(Int) | Empty
 
 fn main() -> Unit {
-  let o = Opt.Has(7)
+  let o = Opt::Has(7)
   match o {
     .Has(v) -> print_int(v)
     .Empty  -> print_int(0)

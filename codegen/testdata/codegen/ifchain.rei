@@ -39,5 +39,5 @@ fn nested(o: Option<Flag>) -> Int {
 }
 
 fn main() -> Unit {
-    print_int(classify(Color.Green, true) + sum_head([1, 2, 3]) + nested(Some(Flag.On)))
+    print_int(classify(Color::Green, true) + sum_head([1, 2, 3]) + nested(Some(Flag::On)))
 }

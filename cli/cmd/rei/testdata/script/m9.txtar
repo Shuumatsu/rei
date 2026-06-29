@@ -24,9 +24,9 @@ fn describe(o: Option<Int>) -> Int {
 
 fn main() -> Unit {
   let xs = [1, 2, 3, 4]
-  let total = xs |> list.map(|n| n * 2) |> list.filter(|n| n > 4) |> list.len
+  let total = xs |> list::map(|n| n * 2) |> list::filter(|n| n > 4) |> list::len
   let v = match safe_div(20, 4) { Ok(n) -> n, Err(_) -> 0 }
-  let opt = Some(100) |> option.map(|n| n + 1)
+  let opt = Some(100) |> option::map(|n| n + 1)
   print_int(total + v + describe(opt))
 }
 

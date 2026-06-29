@@ -50,7 +50,7 @@ Each feature pays for the next. That coherence is the design.
 **Non-goals (v1)**
 - Borrow checking / ownership / lifetimes (GC handles memory).
 - Exceptions (errors are values: `Result`).
-- The OCaml module/functor system (replaced by `file = module` + `pub`).
+- The OCaml module/functor system (replaced by directory-as-package + file-as-namespace + `pub`; specified in `docs/spec/MODULES.md`).
 - Typeclasses / ad-hoc polymorphism (parametric generics only for v1).
 - A macro system.
 
@@ -82,7 +82,9 @@ The target usage of the REI language is akin to TypeScript in the JavaScript eco
 | Float vs int ops (`+.`, `*.`) | **dropped** — unified `+ - * /`, resolved by types |
 
 Visibility uses Gleam's `pub` (simpler than ML signatures) and maps to Go export:
-`pub fn find_user` → Go `FindUser`; private `find_user` → Go `findUser`.
+`pub fn find_user` → Go `FindUser`; private `find_user` → Go `findUser`. The full model —
+file-private / package-internal / external tiers and the `package.rei` facade — is in
+`docs/spec/MODULES.md` §6.
 
 ### A taste
 
@@ -101,7 +103,7 @@ pub fn area(s: Shape) -> Float {
 }
 
 pub fn parse(s: String) -> Result<Int, String> {
-  match strconv.atoi(s) {       // Go's (int, error) arrives as Result<Int, Error>
+  match strconv::atoi(s) {       // Go's (int, error) arrives as Result<Int, Error>
     Ok(n)  -> Ok(n)
     Err(_) -> Err("not a number")
   }
@@ -114,8 +116,8 @@ pub fn map(xs: List<a>, f: fn(a) -> b) -> List<b> {
 
 pub fn areas(shapes: List<Shape>) -> List<Float> {
   shapes
-  |> list.map(|s| area(s))       // Rust-style closure
-  |> list.filter(|x| x > 0.0)
+  |> list::map(|s| area(s))       // Rust-style closure
+  |> list::filter(|x| x > 0.0)
 }
 ```
 
@@ -142,7 +144,7 @@ The rule, exactly:
 - **Inferred**: every local `let`, every lambda parameter and result, every
   intermediate expression. Inference is Hindley–Milner unification *within* each
   top-level body, with expected types **pushed down** into lambdas (bidirectional),
-  so a lambda handed to `list.map` gets its parameter types for free.
+  so a lambda handed to `list::map` gets its parameter types for free.
 - **Local bindings are monomorphic** — only top-level definitions generalize. This
   maps cleanly to Go (no generic closures) and keeps inference fast and errors local.
 
@@ -160,8 +162,8 @@ let inc = |x| x + 1                     // one param
 let add = |a, b| a + b                  // multiple params
 let job = || spawn(work)                // zero params
 let f   = |x| { let y = x + 1; y * y }  // block body when statements are needed
-list.map(xs, |x| x * x)                 // the common case: a closure argument
-list.map(xs, |x: Int| x * x)            // annotate a param only when you want to
+list::map(xs, |x| x * x)                 // the common case: a closure argument
+list::map(xs, |x: Int| x * x)            // annotate a param only when you want to
 ```
 
 A closure begins only in expression position, so `|x| …` is never confused with the
@@ -215,7 +217,7 @@ pub fn largest(xs: List<a>) -> Option<a> where a: Ord { ... }
 Satisfaction, method sets, instantiation, dispatch, and receiver rules are Go's; rei just doesn't
 write Go's syntax (no `[T]` parameter lists, no `func (r R) M()`). One consequence already shows up
 here: a Go method cannot declare type parameters of its own, so a **generic operation is a free
-function**, not a method — `map`/`filter`/`fold` are free functions (`list.map(xs, f)`), and a
+function**, not a method — `map`/`filter`/`fold` are free functions (`list::map(xs, f)`), and a
 method uses only its receiver type's parameters (§7).
 
 When inference genuinely needs a hand (e.g. a bare `None` with no context), use
@@ -253,7 +255,7 @@ A scoped sub-computation inline is just a block expression — still no `in`:
 ```rei
 let label = {
   let n = count(xs)
-  int.to_string(n)
+  int::to_string(n)
 }
 ```
 
@@ -471,7 +473,7 @@ Exactly as in Go, a single `interface` declaration serves both:
 
 ```rei
 // dynamic dispatch — heterogeneous list, resolved at runtime
-fn show_all(xs: List<Show>) -> List<String> { list.map(xs, |x| x.show()) }
+fn show_all(xs: List<Show>) -> List<String> { list::map(xs, |x| x.show()) }
 
 // static bound — declared in `where` (calling x.show() without it is an error)
 fn announce(x: a) -> String  where a: Show { "got " + x.show() }
@@ -565,8 +567,8 @@ It generalizes over any "takes a continuation" function: `Result` chaining,
 
 ```rei
 pub fn get_email(id: Int) -> Result<String, Error> {
-  use user  <- result.try(find_user(id))
-  use email <- result.try(primary_email(user))
+  use user  <- result::try(find_user(id))
+  use email <- result::try(primary_email(user))
   Ok(email)
 }
 ```
@@ -598,7 +600,7 @@ Correct and general, for *any* `use`.
 
 **(b) Optimized form (recognized combinators): idiomatic early return.**
 
-When the RHS is a known stdlib combinator (`result.try`, `option.then`, …), codegen
+When the RHS is a known stdlib combinator (`result::try`, `option::then`, …), codegen
 flattens the closures into Go's native straight-line error handling:
 
 ```go
@@ -696,12 +698,12 @@ catch-all wrapping the rest:
 type DbError = NotFound | Conflict | Other(Error)
 
 fn classify(e: Error) -> DbError {
-  if errors.is(e, sql.err_no_rows) { DbError.NotFound }   // sentinel → errors.Is
+  if errors::is(e, sql::err_no_rows) { DbError.NotFound }   // sentinel → errors.Is
   else { DbError.Other(e) }
 }
 ```
 
-`errors.is` (sentinels) and `errors.as` (by type) are stdlib, wrapping Go's `errors.Is`
+`errors::is` (sentinels) and `errors::as` (by type) are stdlib, wrapping Go's `errors.Is`
 and `errors.As`.
 
 **rei → Go.** `Result<T, E>` is **unconstrained in `E`** (Rust-like) — `Error` is only
@@ -751,8 +753,10 @@ non-nil and wants to skip the wrap. Explicit, greppable, rare.
   discards lower to Go's `_` (or an unused-safe throwaway).
 - **Tuples → `TupleN[…]` structs** (first-class, storable); Go multi-returns convert
   to/from them at the FFI seam (§9).
-- **One rei module = one Go package.** A rei project emits a Go module (`go.mod`)
-  and `rei build` shells out to `go build`.
+- **One rei package (a directory) = one Go package.** A rei *module* is a Go module
+  (`go.mod`); `rei build` shells out to `go build`. The module system — packages, files as
+  namespaces, the `::` path operator, visibility tiers, and imports — is specified
+  normatively in `docs/spec/MODULES.md`.
 
 ---
 
@@ -772,7 +776,7 @@ pub type LookupError =
   | Invalid(String)
 
 fn parse_id(s: String) -> Result<Int, LookupError> {
-  match strconv.atoi(s) {
+  match strconv::atoi(s) {
     Ok(n)  -> Ok(n)
     Err(_) -> Err(Invalid("not a number"))
   }
@@ -786,8 +790,8 @@ fn find(id: Int) -> Result<User, LookupError> {
 }
 
 pub fn lookup(s: String) -> Result<String, LookupError> {
-  use id   <- result.try(parse_id(s))
-  use user <- result.try(find(id))
+  use id   <- result::try(parse_id(s))
+  use user <- result::try(find(id))
   match user {
     Member(_, nm) -> Ok(nm)
     Guest         -> Ok("guest")

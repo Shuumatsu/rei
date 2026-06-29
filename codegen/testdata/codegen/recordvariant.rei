@@ -11,5 +11,5 @@ fn area(s: Shape) -> Int {
 }
 
 fn main() -> Unit {
-    print_int(area(Shape.Circle(5)) + area(Shape.Rect { width: 3, height: 4 }))
+    print_int(area(Shape::Circle(5)) + area(Shape::Rect { width: 3, height: 4 }))
 }

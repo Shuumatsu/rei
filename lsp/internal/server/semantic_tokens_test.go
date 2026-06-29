@@ -104,7 +104,7 @@ fn pick(c: Color) -> Int {
 }
 
 fn main() -> Unit {
-  let chosen = pick(Color.Red)
+  let chosen = pick(Color::Red)
   print_int(chosen)
 }
 `

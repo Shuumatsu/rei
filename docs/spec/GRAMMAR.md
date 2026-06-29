@@ -2,8 +2,9 @@
 
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **lexical structure and concrete syntax** of the language. It specifies
-> **rei v1**. Together with `STATICS.md` (static semantics) and `DYNAMICS.md` (dynamic
-> semantics, by translation to Go) it is the authoritative definition of the language.
+> **rei v1**. Together with `STATICS.md` (static semantics), `DYNAMICS.md` (dynamic
+> semantics, by translation to Go), and `MODULES.md` (the module system) it is the
+> authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this
@@ -106,13 +107,14 @@ Single-character tokens: `+ - * / % ! & ^ | < > = . , : ; ( ) [ ] { } @`
 Multi-character tokens (lexed greedily as a single token):
 
 ```
-->  <-  |>  ..  ..=
+->  <-  |>  ..  ..=  ::
 ==  !=  <=  >=  &&  ||  <<  >>
 +=  -=  *=  /=  %=  &=  |=  ^=  <<=  >>=
 ```
 
 `->` occurs only in function types, closure return types, and match arms. `<-` occurs
-only in `use`. Neither is a general operator.
+only in `use`. `::` is the **path operator** (§7d) — distinct from the single `:` of
+annotations and bounds, and lexed greedily as one token. None is a general operator.
 
 ## 7. Disambiguation rules
 
@@ -157,32 +159,42 @@ separator.
 > **Note.** Clause (2) is what lets a leading-`|>` pipeline continue across lines:
 > ```rei
 > shapes
-> |> list.filter(|s| visible(s))
-> |> list.map(|s| area(s))
+> |> list::filter(|s| visible(s))
+> |> list::map(|s| area(s))
 > ```
 
-### 7d. Path resolution (`.`)
+### 7d. Paths (`::`) and projection (`.`)
 
-A single `.` is the only path and projection operator. The meaning of `X.Y` is
-determined by `X`, which enforced capitalization (§3) makes unambiguous:
+rei has two member operators, kept apart by `::` vs `.` and by case (§3); `MODULES.md` §5
+gives full resolution.
 
-- `X` is an `UpperIdent` (a type) ⇒ `X.Y` is a constructor (`Shape.Circle`) when `Y`
-  is an `UpperIdent`; when `Y` is a `lowerIdent` it is a **static member** of the type —
-  an associated function (`Shape.default`) or a method with its receiver as the first
-  parameter (`Counter.get : fn(Counter) -> …`). Unapplied, a static member is a
-  first-class **function value** (`list.map(Counter.get)`, `list.map(Shape.Circle)`);
-  applied, `X.Y(ā)` is its call — uniform function call, `Counter.get(c) ≡ c.get()`
-  (`STATICS.md` §7). A constructor names the function only without its parentheses
-  (`Shape.Circle` is `fn(Int) -> Shape`; `Shape.Circle(2)` is the application; a
-  niladic `Color.Red` is the value itself).
-- `X` is a `lowerIdent` bound to a module ⇒ `X.Y` is a module member (`strconv.atoi`).
-- `X` is a `lowerIdent` bound to a value ⇒ `X.Y` is a field or method (`point.x`,
-  `point.dist(q)`).
+**`::` is the path operator** — it joins names resolved at compile time. In `X::Y`:
 
-A leading `.Y` with no left side is a constructor whose owning type is supplied by the
-expected type (`let c: Color = .Red`; the match arm `.Circle(r) ->`). Bare `Y`
-constructors are reserved for the prelude (`Ok`, `Err`, `Some`, `None`); a user-defined
-constructor is always written `Type.Variant` or `.Variant`.
+- `X` an `UpperIdent` (a type) ⇒ `X::Y` is a **constructor/variant** when `Y` is an
+  `UpperIdent` (`Shape::Circle`), or a **static member** — an associated function, or a
+  method with its receiver as the first parameter (`Counter::get : fn(Counter) -> …`) —
+  when `Y` is a `lowerIdent`. Unapplied, both are first-class **function values**
+  (`list::map(Counter::get)`, `list::map(Shape::Circle)`); applied, `X::Y(ā)` is the call —
+  uniform function call, `Counter::get(c) ≡ c.get()` (`STATICS.md` §7). A constructor names
+  the function only without its parentheses (`Shape::Circle` is `fn(Int) -> Shape`; a
+  niladic `Color::Red` is the value itself).
+- `X` a `lowerIdent` ⇒ `X` is a **package** (bound by an `import`, §9.1) or a **sibling
+  file** (by its stem, `MODULES.md` §4); `X::Y` is that namespace's member
+  (`strconv::atoi`, `shape::pi`, the type `geom::Shape`). A `lowerIdent` **value** is never
+  the head of a `::` path — values are reached with `.` — so a value and a package/file of
+  the same name never collide (`MODULES.md` §5.1).
+
+Paths chain (`geom::Shape::Circle`); a path may resolve to a value or function, after which
+`.` projects it (`Counter::make().count`).
+
+**`.` is value projection** — `e.Y` reaches into the runtime value `e`: `e.f` is a field
+and `e.m(ā)` is a method call (`point.x`, `point.dist(q)`); the receiver is auto-`&`/`*`'d
+(§9.3, `STATICS.md` §10).
+
+A leading **`.Y` with no left side** is a **contextual constructor** whose owning type is
+supplied by the expected type (`let c: Color = .Red`; the match arm `.Circle(r) ->`). Bare
+`Y` constructors are reserved for the prelude (`Ok`, `Err`, `Some`, `None`); a user-defined
+constructor is written `Type::Variant` or `.Variant`.
 
 ## 8. Operator precedence and associativity
 
@@ -190,7 +202,7 @@ From highest (binds tightest) to lowest.
 
 | # | Operators | Assoc | Notes |
 |---|---|---|---|
-| 1 | paths, literals, `(…)`, `[…]`, `{…}` | — | atoms |
+| 1 | `::` paths, literals, `(…)`, `[…]`, `{…}` | — | atoms; `::` binds tightest |
 | 2 | `f(…)` call, `a[i]` index, `.field`, `.method(…)` | left | postfix |
 | 3 | unary `-` `!` `*` (deref) `&` `&mut` | — | prefix |
 | 4 | `*` `/` `%` | left | |
@@ -219,14 +231,15 @@ From highest (binds tightest) to lowest.
 ### 9.1 Modules and declarations
 
 ```
-Module     := Import* Decl*
+Module     := Import* Decl*                          // one source FILE; a package is all files in a directory (MODULES.md §3)
 
-Import     := "import" StringLit ("as" lowerIdent)?
+Import     := "import" StringLit ("as" lowerIdent)?     // a cross-package dependency; sibling files need no import (MODULES.md §7)
 
 Decl       := "pub"? (TypeDecl | UsingDecl | InterfaceDecl | ImplDecl | FnDecl)
 
 TypeDecl   := "type" UpperIdent TypeParams? WhereClause? "=" (SumBody | RecordBody | Type) DeriveClause?
-UsingDecl  := "using" UpperIdent TypeParams? "=" Type   // transparent alias: Name<ā> is interchangeable with Type
+UsingDecl  := "using" UpperIdent TypeParams? "=" Type   // transparent type alias; in package.rei `pub using` re-exports it (MODULES.md §6.2)
+            | "using" lowerIdent "=" Path                // value re-export in package.rei: `pub using area = area::area`
 TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
 DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
 
@@ -304,7 +317,7 @@ FnType     := "fn" "(" (Type ("," Type)*)? ")" "->" Type
 TupleType  := "(" Type "," ")" | "(" Type ("," Type)+ ","? ")"   // (T,) 1-tuple; (T1, T2, …) n-tuple
 AppType    := QualName ("<" Type ("," Type)* ">")?
 TypeVar    := lowerIdent
-QualName   := (lowerIdent ".")? UpperIdent      // List, Option, http.Client
+QualName   := (lowerIdent "::")? UpperIdent     // List, Option, http::Client, geom::Shape
 ```
 
 A `TypeVar` may not be applied (`a<…>` is illegal): there are no higher-kinded types in
@@ -333,7 +346,7 @@ Atom       := Literal | Path | Grouped | TupleLit | Block | ListLit | RecordLit 
             | Closure | MatchExpr | IfExpr | UnsafeExpr | Downcast | Constructor
 
 Literal    := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | UnitLit
-Path       := (lowerIdent ".")* lowerIdent          // x, pkg.func; value.field-or-method via postfix
+Path       := lowerIdent ("::" lowerIdent)*         // x, pkg::func, shape::pi; Type::member is a ConPath/static member (§7d); fields/methods are postfix . (below)
 Grouped    := "(" Expr (":" Type)? ")"              // grouping, or type ascription
 TupleLit   := "(" Expr "," ")" | "(" Expr ("," Expr)+ ","? ")"   // (a,) 1-tuple; (a, b), (a, b, c, …)
 ListLit    := "[" (Expr ("," Expr)*)? ("," ".." Expr)? "]"   // optional spread tail [x, ..rest]
@@ -353,10 +366,10 @@ Downcast   := "as" "<" Type ">" "(" Expr ")"        // checked downcast of a Dyn
 
 Constructor:= ConPath (("(" ArgList? ")") | RecordArgs)?   // positional Shape.Rect(3, 4) / .Circle(1.0), or record-form .Rect { width: 3, height: 4 }
 RecordArgs := "{" (FieldInit ("," FieldInit)*)? ","? "}"   // record-form payload (a record variant)
-ConPath    := TypeName "." UpperIdent               // qualified:  Shape.Circle
+ConPath    := TypeName "::" UpperIdent              // qualified:  Shape::Circle, geom::Shape::Circle
             | "." UpperIdent                        // contextual: .Circle   (type known from context)
             | UpperIdent                            // bare: prelude constructors only (Ok Err Some None)
-TypeName   := (lowerIdent ".")? UpperIdent          // Shape, json.Value
+TypeName   := (lowerIdent "::")? UpperIdent         // Shape, json::Value, geom::Shape
 ArgList    := Expr ("," Expr)* ","?
 
 RecordLit  := TypeName "{" (FieldInit ("," FieldInit)*)? ","? "}"   // Point { x: 1, y: 2 }
@@ -378,8 +391,8 @@ The postfix forms are applied by the precedence parser at level 2:
 ```
 Call       := Expr "(" ArgList? ")"
 Index      := Expr "[" Expr "]"
-Field      := Expr "." lowerIdent                   // field access or module member
-Method     := Expr "." lowerIdent "(" ArgList? ")"  // method call
+Field      := Expr "." lowerIdent                   // field access on a value
+Method     := Expr "." lowerIdent "(" ArgList? ")"  // method call on a value
 ```
 
 ### 9.5 Patterns
@@ -453,8 +466,11 @@ a < b                    // expression: < is comparison (never type args)
 p.x = 5                  // place assignment (p must be a mut place)
 (None : Option<Int>)     // ascription supplies the type argument (no turbofish)
 [head, ..tail]           // list literal with spread tail
-Shape.Circle(1)          // namespaced constructor (qualified)
-let c: Color = .Green    // leading-dot constructor (type from context)
+strconv::atoi(s)         // package member via `::` (a path)
+shape::pi()              // sibling-file member (same package, no import)
+point.x                  // value projection (field) — stays `.`
+Shape::Circle(1)         // namespaced constructor (qualified)
+let c: Color = .Green    // leading-dot contextual constructor (type from context)
 Ok(5)                    // bare ⇒ prelude constructor only
 match s { .Circle(r) -> r, .Rect(w, h) -> w * h }   // leading-dot constructor patterns
 ```

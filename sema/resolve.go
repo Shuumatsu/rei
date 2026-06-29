@@ -103,10 +103,21 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 				}
 				return &types.Con{Name: pkg.Name + "." + t.Name, Args: args}
 			}
+			// A sibling file in the same package that is not yet surfaced (the
+			// interface pass, MODULES.md §4): resolve to a nominal Con under its file
+			// stem. Its well-formedness is validated in the body-check pass, once every
+			// sibling's interface is surfaced.
+			if c.siblings[t.Module] {
+				args := make([]types.Type, len(t.Args))
+				for i, a := range t.Args {
+					args[i] = c.resolveType(a)
+				}
+				return &types.Con{Name: t.Module + "." + t.Name, Args: args}
+			}
 			// The qualifier names a module that is not imported here. The type may be
 			// reachable transitively (its value is usable), but naming it requires its
 			// own import — mirroring Go's "undefined: <pkg>".
-			c.bag.Errorf(posOf(t), "module %q is not imported; add `import` to name %s.%s", t.Module, t.Module, t.Name)
+			c.bag.Errorf(posOf(t), "module %q is not imported; add `import` to name %s::%s", t.Module, t.Module, t.Name)
 			return c.fresh()
 		}
 		if t.Module == "" {

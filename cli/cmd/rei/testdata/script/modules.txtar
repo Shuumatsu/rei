@@ -1,43 +1,41 @@
-# Module system (M-A): each .rei file in a project directory is a module that
-# compiles to its own Go package; the module defining `main` becomes package
-# main, and a rei `import "mod"` of a sibling surfaces its `pub` functions and
-# `pub` types (usable across modules as `mod.T`).
+# Module system (MODULES.md §3–§4): a directory of .rei files is ONE package that
+# compiles to a single Go package. Sibling files share the package namespace and
+# are referenced as `stem::item` (no intra-package import); the file defining
+# `main` makes the package `main`. A non-`pub` declaration is file-private.
 
-# build emits one Go package per module, with cross-module calls qualified and
-# imported.
+# build emits ONE Go package; a sibling call `mathx::double` lowers to a plain
+# same-package call (no per-file package, no cross-package import).
 exec rei build proj
-stdout 'package mathx'
+stdout 'package main'
 stdout 'func Double\(n int\) int'
-stdout '"reimain/mathx"'
-stdout 'mathx\.Double\(21\)'
+! stdout 'reimain/mathx'
 ! stderr .
 
-# run executes the entry module against the compiled sibling package.
+# run executes the package; sibling functions are in scope as `stem::fn`.
 exec rei run proj
 stdout '^42$'
 stdout '^41$'
 ! stderr .
 
-# A private (non-pub) function is not visible across modules.
+# A file-private (non-pub) function is not part of its file's surface, so a
+# sibling cannot reach it.
 ! exec rei run vis
 stderr 'has no exported function "secret"'
 
-# Cross-module calls are type-checked against the imported signature.
+# Cross-file calls are type-checked against the sibling file's signature.
 ! exec rei run badtype
 stderr 'expected Int, found String'
 
-# Import cycles are reported.
-! exec rei check cycle
-stderr 'import cycle'
+# (Intra-package import cycles no longer exist: sibling files are one compilation
+# unit, so mutual references are legal — MODULES.md §4. The old cycle case is gone.)
 
-# Cross-module types: a `pub type` is usable from another module — named in a
-# signature (geom.Shape), constructed contextually (.Circle), and matched.
+# Cross-file types: a `pub type` in one file is usable from a sibling — named in a
+# signature (shapes::Shape), constructed contextually (.Circle), and matched. It
+# stays in the one Go package (bare names, no cross-package import).
 exec rei build types
-stdout 'package shapes'
+stdout 'package main'
 stdout 'type Shape interface'
-stdout '"reimain/shapes"'
-stdout 'shapes\.ShapeCircle\{5\}'
-stdout 'case shapes\.ShapeCircle'
+! stdout 'reimain/shapes'
 ! stderr .
 
 exec rei run types
@@ -55,38 +53,24 @@ pub fn inc(n: Int) -> Int {
   n + 1
 }
 -- proj/main.rei --
-import "mathx"
-
 fn main() -> Unit {
-  print_int(mathx.double(21))
-  print_int(mathx.inc(mathx.double(20)))
+  print_int(mathx::double(21))
+  print_int(mathx::inc(mathx::double(20)))
 }
 -- vis/lib.rei --
 fn secret(n: Int) -> Int { n }
 
 pub fn ok(n: Int) -> Int { secret(n) }
 -- vis/main.rei --
-import "lib"
-
 fn main() -> Unit {
-  print_int(lib.secret(1))
+  print_int(lib::secret(1))
 }
 -- badtype/mathx.rei --
 pub fn double(n: Int) -> Int { n * 2 }
 -- badtype/main.rei --
-import "mathx"
-
 fn main() -> Unit {
-  print_int(mathx.double("hi"))
+  print_int(mathx::double("hi"))
 }
--- cycle/a.rei --
-import "b"
-
-pub fn fa(n: Int) -> Int { b.fb(n) }
--- cycle/b.rei --
-import "a"
-
-pub fn fb(n: Int) -> Int { a.fa(n) }
 -- types/shapes.rei --
 pub type Shape = Circle(Int) | Rect(Int, Int)
 
@@ -97,9 +81,7 @@ pub fn area(s: Shape) -> Int {
   }
 }
 -- types/main.rei --
-import "shapes"
-
-fn describe(s: shapes.Shape) -> Int {
+fn describe(s: shapes::Shape) -> Int {
   match s {
     .Circle(r)  -> r
     .Rect(w, h) -> w * h
@@ -107,9 +89,9 @@ fn describe(s: shapes.Shape) -> Int {
 }
 
 fn main() -> Unit {
-  let c: shapes.Shape = .Circle(5)
-  let r: shapes.Shape = .Rect(3, 4)
-  print_int(shapes.area(c))
-  print_int(shapes.area(r))
+  let c: shapes::Shape = .Circle(5)
+  let r: shapes::Shape = .Rect(3, 4)
+  print_int(shapes::area(c))
+  print_int(shapes::area(r))
   print_int(describe(c))
 }

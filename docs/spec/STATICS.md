@@ -3,8 +3,9 @@
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **static semantics** (well-formedness and typing) of the language. It is
 > the source of truth for the type checker and specifies **rei v1**. Together with
-> `GRAMMAR.md` (lexical and syntactic structure) and `DYNAMICS.md` (dynamic semantics, by
-> translation to Go) it is the authoritative definition of the language.
+> `GRAMMAR.md` (lexical and syntactic structure), `DYNAMICS.md` (dynamic semantics, by
+> translation to Go), and `MODULES.md` (the module system) it is the authoritative
+> definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this
@@ -58,8 +59,8 @@ e ::= ℓ                          literal (Int/Float/String/Bool/Byte/Unit)
     | [e,…]  | [e,…, ..e]        list literal (optional spread tail)
     | D { f: e, … }              record literal
     | { ..e, f: e, … }           record update
-    | D.C(e,…) | .C(e,…) | D.C { f: e, … }   constructor (positional | contextual | record-form)
-    | e.f                        field / module member
+    | D::C(e,…) | .C(e,…) | D::C { f: e, … }   constructor (positional | contextual | record-form)
+    | e.f                        field projection (a `::` path member is a qualified `x`, S-Var)
     | e.m(e,…)                   method call
     | &e | &mut e | *e           reference / dereference
     | match e { p -> e, … }      match
@@ -68,7 +69,7 @@ e ::= ℓ                          literal (Int/Float/String/Bool/Byte/Unit)
 
 s ::= let p = e | let mut x = e | lv = e | lv op= e | use … | e   (statements)
 lv ::= x | lv.f | lv[e] | *lv                                     (l-values)
-p ::= _ | ℓ | x | D.C(p,…) | .C(p,…) | (p,…) | [p,…,..x?] | p|p | x@p
+p ::= _ | ℓ | x | D::C(p,…) | .C(p,…) | (p,…) | [p,…,..x?] | p|p | x@p
 ```
 
 `use`, `|>`, and `if let` are **surface sugar**: they are eliminated by elaboration
@@ -200,9 +201,9 @@ heterogeneous `List<I>` is built by coercing each element, as a Go `[]I{…}` li
 ──────────────────────────── S-Tup   ──────────────────────────────── S-Field
 Σ;Ξ;Γ ⊢ (e₁,…,eₙ) ⇒ (τ₁,…,τₙ)        Σ;Ξ;Γ ⊢ e.f ⇒ τ_f
 
-D.C : fn(τ̄)->D<σ̄> ∈ Σ    (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)        Σ;Ξ;Γ ⊢ e ⇐ τ
+D::C : fn(τ̄)->D<σ̄> ∈ Σ    (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)        Σ;Ξ;Γ ⊢ e ⇐ τ
 ─────────────────────────────────────────── S-Con   ──────────────────── S-Asc
-Σ;Ξ;Γ ⊢ D.C(ē) ⇒ D<σ̄>                              Σ;Ξ;Γ ⊢ (e:τ) ⇒ τ
+Σ;Ξ;Γ ⊢ D::C(ē) ⇒ D<σ̄>                              Σ;Ξ;Γ ⊢ (e:τ) ⇒ τ
 
 Σ;Ξ;Γ ⊢ e ⇒ τ                        Σ;Ξ;Γ ⊢ e ⇒ τ    e ▷ place (§10)
 ──────────────── S-Ref               ──────────────────────────────── S-RefMut
@@ -230,10 +231,10 @@ instantiates them like any scheme (`S-Var`). It lowers to a free function carryi
 only the interface's own parameters (a Go interface method cannot be generic).
 
 A method may also be called **on the type**, with its receiver as the first argument — uniform
-function call: `D.m(e, ē)` is typed exactly as `e.m(ē)` (the receiver `e` is checked against `D`,
-a `&mut self` method requires it to be a mutable place), and an associated function `D.f(ē)` is the
+function call: `D::m(e, ē)` is typed exactly as `e.m(ē)` (the receiver `e` is checked against `D`,
+a `&mut self` method requires it to be a mutable place), and an associated function `D::f(ē)` is the
 no-receiver case of the same form. Both lower through the receiver-as-zeroth-argument shape
-(`DYNAMICS.md` §3): `D.m(e, ē) ⇒ ⟦e.m(ē)⟧`.
+(`DYNAMICS.md` §3): `D::m(e, ē) ⇒ ⟦e.m(ē)⟧`.
 
 A block synthesizes from its result expression after threading its statements (§8):
 
@@ -246,7 +247,7 @@ A block synthesizes from its result expression after threading its statements (�
 ### Checking (the forms synthesis cannot do alone)
 
 ```
-Σ;Ξ; Γ, x̄:(τ̄,imm) ⊢ e ⇐ τ_r                       D is the ADT of `.C`   D.C:fn(τ̄)->D<σ̄>   (⊢eᵢ⇐τᵢ)
+Σ;Ξ; Γ, x̄:(τ̄,imm) ⊢ e ⇐ τ_r                       D is the ADT of `.C`   D::C:fn(τ̄)->D<σ̄>   (⊢eᵢ⇐τᵢ)
 ────────────────────────────────── C-Lam          ──────────────────────────────────────────────── C-DotCon
 Σ;Ξ;Γ ⊢ |x̄| e ⇐ fn(τ̄)->τ_r                        Σ;Ξ;Γ ⊢ .C(ē) ⇐ D<σ̄>
 
@@ -260,9 +261,9 @@ A block synthesizes from its result expression after threading its statements (�
 ```
 
 Record literal and record update check field-wise against `D`'s declared field types
-(congruence; omitted). A **record-form** constructor `D.C { f: e, … }` checks the same way
+(congruence; omitted). A **record-form** constructor `D::C { f: e, … }` checks the same way
 against the variant's labelled fields — every declared field present exactly once — while a
-**positional** variant uses `D.C(ē)`, checked by arity (S-Con). Using the wrong form (a
+**positional** variant uses `D::C(ē)`, checked by arity (S-Con). Using the wrong form (a
 `{…}` payload on a positional variant, or `(…)` on a record variant) is a static error.
 **Ambiguity is a static error, not a default:** if a checking-only form appears where no
 expected type is available (for example a bare `.C`, or `None` with no expected type), the
@@ -297,9 +298,9 @@ name is allowed, possibly at a different type). Bindings introduced by `let` are
 Σ;Ξ ⊢ _ ⇐ τ ⊣ ∅                   Σ;Ξ ⊢ x ⇐ τ ⊣ {x:(τ,imm)}      ───────────────── P-Lit
                                                                   Σ;Ξ ⊢ ℓ ⇐ τ ⊣ ∅
 
-D.C : fn(τ̄)->D<σ̄>    (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)          (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)
+D::C : fn(τ̄)->D<σ̄>    (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)          (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)
 ──────────────────────────────────────── P-Con      ──────────────────────────── P-Tup
-Σ;Ξ ⊢ D.C(p̄) ⇐ D<σ̄> ⊣ ⋃Γᵢ                          Σ;Ξ ⊢ (p̄) ⇐ (τ̄) ⊣ ⋃Γᵢ
+Σ;Ξ ⊢ D::C(p̄) ⇐ D<σ̄> ⊣ ⋃Γᵢ                          Σ;Ξ ⊢ (p̄) ⇐ (τ̄) ⊣ ⋃Γᵢ
 
 Σ;Ξ ⊢ p ⇐ τ ⊣ Γ_p                                  Σ;Ξ ⊢ p₁ ⇐ τ ⊣ Γ   Σ;Ξ ⊢ p₂ ⇐ τ ⊣ Γ
 ──────────────────────────── P-As                  ──────────────────────────────────── P-Or
@@ -307,7 +308,7 @@ D.C : fn(τ̄)->D<σ̄>    (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)          (Σ;Ξ 
 ```
 
 A contextual `.C(p̄)` resolves `D` from the scrutinee type `τ`. A **record-form** constructor
-pattern `D.C { f̄ }` and a plain **record pattern** `{ f̄ }` match field-wise by label (the
+pattern `D::C { f̄ }` and a plain **record pattern** `{ f̄ }` match field-wise by label (the
 record analogue of P-Con); field-punning `{ f }` binds `f` to that field. `P-Or` requires
 **identical** binding sets and types on both sides. `_` binds nothing and may repeat; the
 `x` binders within one pattern must be distinct.
@@ -351,7 +352,11 @@ method with a `&mut self` receiver requires the receiver to be a `mut` place (au
 ## 11. Declarations and programs
 
 Σ is built in **pass 1** (collect all type/ADT/interface/`impl`/`derive` declarations and
-run `derive` to populate the method table); typing is **pass 2**.
+run `derive` to populate the method table); typing is **pass 2**. Σ collects the
+declarations of the **package** being checked — all `.rei` files of its directory share one
+Σ — together with the surfaced interfaces of imported packages; module/package structure,
+the three visibility tiers, and qualified-name (`::`) resolution are specified in
+`MODULES.md`.
 
 ```
 Ξ = bounds(where)    (Σ;Ξ ⊢ τᵢ ok)    Σ;Ξ ⊢ τ_r ok    Σ;Ξ; {xᵢ:(τᵢ,imm)} ⊢ body ⇐ τ_r

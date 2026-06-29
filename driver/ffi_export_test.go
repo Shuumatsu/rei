@@ -16,7 +16,7 @@ import (
 func TestFFIExportToGo(t *testing.T) {
 	root := t.TempDir()
 	lib := buildLib(t, root, "parselib", "parse",
-		"import \"strconv\"\n\npub fn parse(s: String) -> Result<Int, Error> {\n  result.from_go(strconv.atoi(s))\n}\n")
+		"import \"strconv\"\n\npub fn parse(s: String) -> Result<Int, Error> {\n  result::from_go(strconv::atoi(s))\n}\n")
 
 	app := filepath.Join(root, "app")
 	mustMkdir(t, app)

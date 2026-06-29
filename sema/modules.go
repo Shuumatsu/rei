@@ -25,7 +25,8 @@ import (
 // references and emit the right Go import.
 type ModuleIface struct {
 	GoImportPath string                            // e.g. "reimain/mathx"
-	GoPkgName    string                            // e.g. "mathx" (the Go selector)
+	GoPkgName    string                            // e.g. "mathx" (the Go selector); a sibling file's stem when SamePackage
+	SamePackage  bool                              // an in-package sibling file: codegen emits a same-package ref (no import) — MODULES.md §4
 	Funcs        map[string]*types.Scheme          // exported function name -> scheme (with bounds)
 	ADTs         map[string]*adtDef                // exported sum type -> definition (by bare name)
 	Records      map[string]*recordDef             // exported record type -> definition (by bare name)

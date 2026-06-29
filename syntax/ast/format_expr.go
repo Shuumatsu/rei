@@ -153,11 +153,19 @@ func (f *formatter) fmtExprPrec(e Expr) (string, int) {
 	case *Index:
 		return f.fmtExpr(e.Recv, PrecPostfix) + "[" + f.fmtExpr(e.Index, 0) + "]", PrecPostfix
 	case *FieldAccess:
-		return f.fmtExpr(e.Recv, PrecPostfix) + "." + e.Name, PrecPostfix
+		op := "."
+		if e.Path {
+			op = "::"
+		}
+		return f.fmtExpr(e.Recv, PrecPostfix) + op + e.Name, PrecPostfix
 	case *TupleField:
 		return fmt.Sprintf("%s.%d", f.fmtExpr(e.Recv, PrecPostfix), e.Index), PrecPostfix
 	case *MethodCall:
-		return f.fmtExpr(e.Recv, PrecPostfix) + "." + e.Name + f.argList(e, e.Args), PrecPostfix
+		op := "."
+		if e.Path {
+			op = "::"
+		}
+		return f.fmtExpr(e.Recv, PrecPostfix) + op + e.Name + f.argList(e, e.Args), PrecPostfix
 	case *Closure:
 		return f.fmtClosure(e), PrecAtom
 	case *Constructor:
@@ -479,7 +487,7 @@ func conPathSrc(c ConPath) string {
 	case c.Leading:
 		return "." + c.Name
 	case c.Type != nil:
-		return fmtTypeName(*c.Type) + "." + c.Name
+		return fmtTypeName(*c.Type) + "::" + c.Name
 	default:
 		return c.Name
 	}

@@ -351,6 +351,8 @@ func (l *Lexer) scanOperator(start token.Pos) token.Token {
 		return l.op(token.PIPEGT, 2, start)
 	case "..":
 		return l.op(token.DOTDOT, 2, start)
+	case "::":
+		return l.op(token.COLONCOLON, 2, start)
 	case "==":
 		return l.op(token.EQ, 2, start)
 	case "!=":

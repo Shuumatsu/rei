@@ -50,6 +50,6 @@ fn nested(t: T, p: Pair) -> Int {
 }
 
 fn main() -> Unit {
-    print_int(unused(T.A(1)) + used(T.A(2)) + mixed(Pair.Two(3, 4)))
-    print_int(record_unused(Box.Cell { value: 7, tag: 9 }) + nested(T.A(1), Pair.Two(5, 6)))
+    print_int(unused(T::A(1)) + used(T::A(2)) + mixed(Pair::Two(3, 4)))
+    print_int(record_unused(Box::Cell { value: 7, tag: 9 }) + nested(T::A(1), Pair::Two(5, 6)))
 }

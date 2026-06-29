@@ -28,5 +28,5 @@ fn unwrap(c: t) -> a where t: Container<a> {
 }
 
 fn main() -> Unit {
-  print_int(unwrap(Boxed.MkBoxed(99)))
+  print_int(unwrap(Boxed::MkBoxed(99)))
 }

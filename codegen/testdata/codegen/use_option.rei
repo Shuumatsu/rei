@@ -3,8 +3,8 @@ fn half(n: Int) -> Option<Int> {
 }
 
 fn chain(n: Int) -> Option<Int> {
-    use a <- option.then(half(n))
-    use b <- option.then(half(a))
+    use a <- option::then(half(n))
+    use b <- option::then(half(a))
     Some(b + 1)
 }
 

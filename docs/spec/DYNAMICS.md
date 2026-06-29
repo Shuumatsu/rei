@@ -3,7 +3,8 @@
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **dynamic semantics** of the language, given by translation to Go. It
 > specifies **rei v1**. Together with `GRAMMAR.md` (lexical and syntactic structure) and
-> `STATICS.md` (static semantics) it is the authoritative definition of the language.
+> `STATICS.md` (static semantics) and `MODULES.md` (the module system) it is the
+> authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this
@@ -43,7 +44,7 @@ surface forms so that code generation never sees them.
 **Pipes.** `x |> f(a, …) ⇝ f(x, a, …)` and `x |> f ⇝ f(x)`. Left-associative, so
 `x |> f |> g ⇝ g(f(x))`.
 
-**Contextual constructors.** With expected/known owning type `D`: `.C(ē) ⇝ D.C(ē)`
+**Contextual constructors.** With expected/known owning type `D`: `.C(ē) ⇝ D::C(ē)`
 (`C-DotCon` resolved the `D`).
 
 **`if let`.** `if let p = e { a } else { b } ⇝ match e { p -> a, _ -> b }`.
@@ -62,7 +63,7 @@ k                 ⇝     f(ā, |p̄| { k })
 ```
 
 This is the general meaning. When `f` is a **recognized** Result/Option combinator
-(`result.try`, `option.then`, …), code generation specializes it to the early-return form
+(`result::try`, `option::then`, …), code generation specializes it to the early-return form
 (§5) instead of emitting the closure — the same meaning, idiomatic Go.
 
 A `use` may not be a block's final statement (it has no continuation); this is a static
@@ -70,7 +71,7 @@ error (`GRAMMAR.md` §10), so elaboration always has a continuation `k`.
 
 > **Note.** rei has no implicit error-type widening. On the error path of a recognized
 > `use` the error type must already match the enclosing `Result`'s error type; convert
-> with `result.map_err` where it differs.
+> with `result::map_err` where it differs.
 
 ---
 
@@ -117,8 +118,8 @@ func (DC1[Ā]) isD() {}
 func (DC2[Ā]) isD() {}
 func (DC3[Ā]) isD() {}
 ```
-A positional application `D.C₁(ē)` translates to `DC1[…]{ ⟦ē⟧ }` (a positional composite
-literal); the record form `D.C₃ { f: e, … }` to `DC3[…]{ F: ⟦e⟧, … }` (keyed). The sealed
+A positional application `D::C₁(ē)` translates to `DC1[…]{ ⟦ē⟧ }` (a positional composite
+literal); the record form `D::C₃ { f: e, … }` to `DC3[…]{ F: ⟦e⟧, … }` (keyed). The sealed
 marker `isD()` makes the variant set closed, which is what the totality theorem (§8)
 relies on. The ADT's Go
 interface additionally **lists the signatures of every method defined on `D`** (via
@@ -129,7 +130,10 @@ they structurally satisfy — are expected.
 ```go
 func F[constraints(Q)](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { ⟦body⟧ }
 ```
-`pub` ⇒ an exported (capitalized) Go name; private ⇒ a lowercase name.
+`pub` ⇒ an exported (capitalized) Go name; private ⇒ a lowercase name. The full
+tier→Go-name mapping (external vs package-internal vs file-private, with file-qualification
+on collision) and the package→Go-package layout (one Go package per directory, `internal/`)
+are specified in `MODULES.md` §9.
 
 **Methods** `impl D<ā> { fn m(self, x̄:τ̄)->τ_r … }` lower to a **shared free function** that takes
 the receiver as its first argument and carries the type parameters — the owner's `Ā` followed by
@@ -174,7 +178,7 @@ form: `mD[Ā]` and `M`, neither erased. A method call on a constrained type para
 ⟦e.m(ē)⟧         = ⟦e⟧.M(⟦ē⟧)                     (auto-&/&mut/* already inserted)
 ⟦&e⟧ / ⟦&mut e⟧  = &⟦e⟧                           ;   ⟦*e⟧ = *⟦e⟧
 ⟦(e:τ)⟧          = ⟦e⟧
-⟦D.C(ē)⟧         = DC[…]{ ⟦ē⟧ }
+⟦D::C(ē)⟧         = DC[…]{ ⟦ē⟧ }
 ⟦{ s̄; e }⟧       = a Go block: ⟦s̄⟧ … ; result via the enclosing return/assign
 ⟦unsafe { s̄ }⟧   = ⟦{ s̄ }⟧                        (transparent: the marker has no runtime)
 ```
@@ -209,7 +213,7 @@ closure rule of §4 — correct for every combinator.
 
 **Recognized form** (Result/Option propagation) is specialized to an early return:
 ```
-use p <- result.try(e)      ⟦·⟧      r := ⟦e⟧
+use p <- result::try(e)      ⟦·⟧      r := ⟦e⟧
 k                                     if !r.IsOk() { return Err[…](r.Err()) }
                                       p̂ := r.Value()
                                       ⟦k⟧
@@ -248,7 +252,7 @@ FFI boundary is to keep `nil` out of rei: every nilable Go value is wrapped in `
 Go API may return a meaningful value *and* an error (`io.Reader.Read` returns
 `(n>0, io.EOF)`), and folding to `Result` would discard one. Folding a nil-safe shape into
 the idiomatic `Result`/`Option` is the **standard library's** job, done explicitly
-(`result.from_go`, `option.from_ok`), so a library that deviates from convention is never
+(`result::from_go`, `option::from_ok`), so a library that deviates from convention is never
 silently mis-marshaled.
 
 **Type mapping (Go → rei).**
@@ -261,18 +265,18 @@ silently mis-marshaled.
 | `map[K]V` | `Map<K, V>` | `nil → empty` |
 | `*T` | `Option<&T>` | `nil → None`; else a reference, no copy |
 | `error` | `Option<Error>` | `nil → None`; `Error` is the prelude open interface (= Go `error`) |
-| `(T, error)` | `(T, Option<Error>)` | a tuple — fold with `result.from_go` if value-XOR-error |
+| `(T, error)` | `(T, Option<Error>)` | a tuple — fold with `result::from_go` if value-XOR-error |
 | `(*T, error)` | `(Option<&T>, Option<Error>)` | a tuple — nothing discarded |
-| `(T, bool)` (comma-ok) | `(T, Bool)` | a tuple — fold with `option.from_ok` |
+| `(T, bool)` (comma-ok) | `(T, Bool)` | a tuple — fold with `option::from_ok` |
 | `(A, B, …)` | `(A, B, …)` | tuple |
 | `interface { M() … }` | `interface { m() … }` | rei interface (open); a nil interface → `None` |
 | `any` / `interface{}` | `Dynamic` | the top of the boundary: EVERY rei type coerces *into* it (Go auto-boxes any value to `any`); recover a concrete type out of it only via the checked downcast `as<T>` |
 | `chan T` (`<-chan` / `chan<-`) | `Chan<T>` (recv / send variants) | |
 | `func(A) B` | `fn(A) -> B` | a func returning `(B, error)` is surfaced raw; the caller folds |
 | `func(T, ...U)` (variadic) | variadic call `f(t, u₁, u₂, …)` | a **call-site** feature: the leading fixed params are checked positionally, then ZERO or more trailing args are each checked against the element type `U` (with coercion — so anything coerces into a `...any`'s `Dynamic`). Code generation emits the trailing args DIRECTLY into the native Go call — `pkg.F(t, u₁, u₂)` — letting Go handle the variadic (no list, no `xs...`). So `fmt.Println("a", "b")`, `fmt.Printf("n=%d\n", 7)`, and `fmt.Println()` (zero args) surface and run |
-| `struct { X int }` (exported fields) | record `pkg.S { x: Int }` | literal-constructible |
-| `struct` with unexported fields | opaque `pkg.S` | constructed via the package's functions |
-| `type Celsius float64` (defined) | nominal `pkg.Celsius` | distinct from `Float`; methods surface |
+| `struct { X int }` (exported fields) | record `pkg::S { x: Int }` | literal-constructible |
+| `struct` with unexported fields | opaque `pkg::S` | constructed via the package's functions |
+| `type Celsius float64` (defined) | nominal `pkg::Celsius` | distinct from `Float`; methods surface |
 | `const ( A = iota; … )` | values of a nominal type | open ⇒ a `match` requires a wildcard |
 | `func F[T any](…)` (Go generic) | generic `fn f(…)` | Go constraints → rei `where` bounds |
 | method `func (r T)` / `func (r *T)` | `fn m(self)` / `fn m(&mut self)` | value vs. pointer receiver |
@@ -293,12 +297,12 @@ Go (A, B)  ↦   (⟦A⟧, ⟦B⟧)        each element wrapped as above
 into the idiomatic `Result`/`Option` when the API truly follows the convention:
 
 ```
-result.from_go  : (a, Option<Error>) -> Result<a, Error>     // value XOR error
-result.from_err : Option<Error>      -> Result<Unit, Error>  // a bare error
-option.from_ok  : (a, Bool)          -> Option<a>            // comma-ok
+result::from_go  : (a, Option<Error>) -> Result<a, Error>     // value XOR error
+result::from_err : Option<Error>      -> Result<Unit, Error>  // a bare error
+option::from_ok  : (a, Bool)          -> Option<a>            // comma-ok
 ```
 
-e.g. `use n <- result.try(result.from_go(strconv.atoi(s)))`. A library that deviates —
+e.g. `use n <- result::try(result::from_go(strconv::atoi(s)))`. A library that deviates —
 returning a value *alongside* an error, or a bool that is not comma-ok — is served by
 destructuring the raw tuple directly, with no convention assumed.
 
@@ -318,9 +322,9 @@ the fixed leading params positionally, then each of zero or more trailing args a
 (with the coercion above — so a `...any` element `Dynamic` accepts any value). Code
 generation emits the trailing args directly into the native Go variadic call,
 `pkg.F(t, u₁, u₂)` — no intermediate list and no `xs...` spread. Together with the
-`Dynamic` coercion this makes the everyday `fmt` calls work: `fmt.println("hello")`,
-`fmt.println("a", "b")`, `fmt.println(1, "two", true)` (mixed types coerce to `Dynamic`),
-`fmt.println()` (zero variadic args), and `fmt.printf("n=%d\n", 7)` (fixed format + a
+`Dynamic` coercion this makes the everyday `fmt` calls work: `fmt::println("hello")`,
+`fmt::println("a", "b")`, `fmt::println(1, "two", true)` (mixed types coerce to `Dynamic`),
+`fmt::println()` (zero variadic args), and `fmt::printf("n=%d\n", 7)` (fixed format + a
 variadic arg).
 
 **Exporting rei to Go** inverts the mapping. An exported `pub fn … -> Result<T, E>`:

@@ -24,7 +24,7 @@ fn warmer(a: Celsius, b: Celsius) -> Celsius {
 
 // Scores is just List<Int>, so the list combinators work on it unchanged.
 fn how_many(s: Scores) -> Int {
-    s |> list.len
+    s |> list::len
 }
 
 // Pair<Int> is literally (Int, Int): a tuple flows in, tuple patterns destructure.

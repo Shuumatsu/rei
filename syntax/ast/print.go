@@ -194,7 +194,7 @@ func variantStr(v *Variant) string {
 
 func typeNameStr(tn TypeName) string {
 	if tn.Module != "" {
-		return tn.Module + "." + tn.Name
+		return tn.Module + "::" + tn.Name
 	}
 	return tn.Name
 }
@@ -204,7 +204,7 @@ func typeStr(t Type) string {
 	case *NamedType:
 		name := t.Name
 		if t.Module != "" {
-			name = t.Module + "." + t.Name
+			name = t.Module + "::" + t.Name
 		}
 		if len(t.Args) == 0 {
 			return name
@@ -281,7 +281,7 @@ func conPathStr(c ConPath) string {
 	case c.Leading:
 		return "." + c.Name
 	case c.Type != nil:
-		return typeNameStr(*c.Type) + "." + c.Name
+		return typeNameStr(*c.Type) + "::" + c.Name
 	default:
 		return c.Name
 	}
@@ -322,10 +322,16 @@ func exprStr(e Expr) string {
 	case *Index:
 		return "(index " + exprStr(e.Recv) + " " + exprStr(e.Index) + ")"
 	case *FieldAccess:
+		if e.Path {
+			return "(path " + exprStr(e.Recv) + " " + e.Name + ")"
+		}
 		return "(field " + exprStr(e.Recv) + " " + e.Name + ")"
 	case *TupleField:
 		return fmt.Sprintf("(tfield %s %d)", exprStr(e.Recv), e.Index)
 	case *MethodCall:
+		if e.Path {
+			return form("path-call", exprStr(e.Recv), e.Name, exprsStr(e.Args))
+		}
 		return form("method", exprStr(e.Recv), e.Name, exprsStr(e.Args))
 	case *Closure:
 		var b strings.Builder

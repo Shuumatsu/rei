@@ -12,13 +12,13 @@ func TestPublishedModuleQualifiedConstruction(t *testing.T) {
 	root := t.TempDir()
 
 	libSrc := filepath.Join(root, "libsrc")
-	mustMkdir(t, libSrc)
+	mustMkdir(t, filepath.Join(libSrc, "syntax"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/syntax\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "syntax.rei"), `
+	mustWrite(t, filepath.Join(libSrc, "syntax", "syntax.rei"), `
 pub type Point = { x: Int, y: Int }
 pub type Shape = Rect { width: Int, height: Int } | Empty
 `)
-	libPR := BuildProject(libSrc)
+	libPR := BuildProject(filepath.Join(libSrc, "syntax"))
 	if ProjectHasErrors(libPR) {
 		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))
 	}
@@ -38,16 +38,16 @@ pub type Shape = Rect { width: Int, height: Int } | Empty
 	mustWrite(t, filepath.Join(app, "main.rei"), `
 import "example.com/syntax/syntax"
 
-fn area(s: syntax.Shape) -> Int {
+fn area(s: syntax::Shape) -> Int {
   match s {
-    syntax.Shape.Rect { width, height } -> width * height
-    syntax.Shape.Empty -> 0
+    syntax::Shape::Rect { width, height } -> width * height
+    syntax::Shape::Empty -> 0
   }
 }
 
 fn main() -> Unit {
-  let p = syntax.Point { x: 2, y: 3 }
-  let s = syntax.Shape.Rect { width: p.x, height: p.y }
+  let p = syntax::Point { x: 2, y: 3 }
+  let s = syntax::Shape::Rect { width: p.x, height: p.y }
   print_int(area(s))
 }
 `)

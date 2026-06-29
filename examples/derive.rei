@@ -29,22 +29,22 @@ fn count_equal(a: t, b: t) -> Int where t: Comparable {
 
 fn main() -> Unit {
     // `==` and `!=` come from derive(Eq), on both the enum and the record.
-    debug.printf("Hearts==Hearts: {}\n", Suit.Hearts == Suit.Hearts)
-    debug.printf("Hearts==Spades: {}\n", Suit.Hearts == Suit.Spades)
+    debug::printf("Hearts==Hearts: {}\n", Suit::Hearts == Suit::Hearts)
+    debug::printf("Hearts==Spades: {}\n", Suit::Hearts == Suit::Spades)
 
-    let c1 = Card { rank: 10, suit: Suit.Clubs }
-    let c2 = Card { rank: 10, suit: Suit.Clubs }
-    let c3 = Card { rank: 9, suit: Suit.Clubs }
-    debug.printf("c1==c2: {}  c1==c3: {}\n", c1 == c2, c1 == c3)
+    let c1 = Card { rank: 10, suit: Suit::Clubs }
+    let c2 = Card { rank: 10, suit: Suit::Clubs }
+    let c3 = Card { rank: 9, suit: Suit::Clubs }
+    debug::printf("c1==c2: {}  c1==c3: {}\n", c1 == c2, c1 == c3)
 
     // derive(Ord): `<` / `>` order by variant declaration order.
-    debug.printf("Low < High: {}  High <= Medium: {}\n",
-        Priority.Low < Priority.High, Priority.High <= Priority.Medium)
+    debug::printf("Low < High: {}  High <= Medium: {}\n",
+        Priority::Low < Priority::High, Priority::High <= Priority::Medium)
 
     // derive(Show) lets debug.print render the value's structure.
-    debug.print(Suit.Diamonds)
-    debug.print(c1)
+    debug::print(Suit::Diamonds)
+    debug::print(c1)
 
     // The derived Eq satisfies the `Comparable` bound demanded by `count_equal`.
-    debug.printf("count_equal(Spades, Spades)={}\n", count_equal(Suit.Spades, Suit.Spades))
+    debug::printf("count_equal(Spades, Spades)={}\n", count_equal(Suit::Spades, Suit::Spades))
 }

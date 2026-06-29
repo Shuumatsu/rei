@@ -370,7 +370,7 @@ func fmtEmbeds(es []Type) string {
 
 func fmtTypeName(tn TypeName) string {
 	if tn.Module != "" {
-		return tn.Module + "." + tn.Name
+		return tn.Module + "::" + tn.Name
 	}
 	return tn.Name
 }
@@ -380,7 +380,7 @@ func fmtType(t Type) string {
 	case *NamedType:
 		name := t.Name
 		if t.Module != "" {
-			name = t.Module + "." + t.Name
+			name = t.Module + "::" + t.Name
 		}
 		if len(t.Args) == 0 {
 			return name

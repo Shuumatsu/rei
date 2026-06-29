@@ -27,7 +27,7 @@ fn main() -> Unit {
     // Take a shared reference and dereference it explicitly with `*`.
     let n = 21
     let view = &n
-    debug.printf("*view={} doubled={}\n", *view, read_doubled(&n))
+    debug::printf("*view={} doubled={}\n", *view, read_doubled(&n))
 
     // `&mut` requires a `mut` place. Pass it to a function that writes through it;
     // the write reaches the original `count`.
@@ -35,19 +35,19 @@ fn main() -> Unit {
     set(&mut count, 10)
     increment(&mut count)
     increment(&mut count)
-    debug.printf("count={}\n", count) // 12
+    debug::printf("count={}\n", count) // 12
 
     // No exclusivity: two `&mut` to the same cell coexist; both reach `shared`.
     let mut shared = 0
     set(&mut shared, 1)
     set(&mut shared, 2)
-    debug.printf("shared={}\n", shared) // 2
+    debug::printf("shared={}\n", shared) // 2
 
     // `unsafe { … }` is a block that signals intent to perform low-level or
     // unchecked operations. In v1 it grants no extra power — it simply evaluates to
     // its block's value — but it documents intent and reserves the syntax.
     let viewed = unsafe { read_doubled(&shared) }
-    debug.printf("unsafe view={}\n", viewed) // 4
+    debug::printf("unsafe view={}\n", viewed) // 4
 
     // (Note: `*r = e` as a statement is written inside a function body, as above. At
     // the start of a block line a leading `*` would continue the previous line as a
