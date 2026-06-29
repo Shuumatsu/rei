@@ -1,0 +1,60 @@
+# Files are sub-namespaces (MODULES.md §4): two sibling files may each declare a
+# private type of the same name. Codegen file-qualifies the colliding Go types
+# (a_Box / b_Box, a_Shape / b_Shape) so each file's type is distinct. Construction,
+# matching, and field access all resolve to the file's own type.
+exec rei run .
+stdout '^116$'
+
+# A collided type with methods/derives/type-params conflates through the emitter's
+# rei-name-keyed info maps, so it fails loud (not a miscompile) with a clear message.
+cp shape-bad.txt b.rei
+! exec rei run .
+stderr 'cross-file type collisions are supported only for plain data types'
+
+-- go.mod --
+module col
+
+go 1.26
+-- a.rei --
+type Box = { v: Int }
+
+type Shape = Circle(Int) | Sq
+
+fn area(s: Shape) -> Int {
+  match s {
+    .Circle(r) -> r
+    .Sq -> 4
+  }
+}
+
+pub fn a() -> Int {
+  let b = Box { v: 10 }
+  b.v + area(Shape::Circle(1))
+}
+-- b.rei --
+type Box = { w: Int }
+
+type Shape = Tri | Quad(Int)
+
+fn size(s: Shape) -> Int {
+  match s {
+    .Tri -> 3
+    .Quad(n) -> n
+  }
+}
+
+pub fn b() -> Int {
+  let x = Box { w: 100 }
+  x.w + size(Shape::Quad(5))
+}
+-- main.rei --
+fn main() -> Unit { print_int(a::a() + b::b()) }
+-- shape-bad.txt --
+type Box = { w: Int }
+
+type Shape = Tri | Quad(Int) derive(Eq)
+
+pub fn b() -> Int {
+  let x = Box { w: 100 }
+  3
+}

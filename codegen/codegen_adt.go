@@ -83,11 +83,13 @@ func (e *emitter) noteADT(adt string) {
 func (e *emitter) variantType(adt, variant string) goast.Expr {
 	if i := strings.IndexByte(adt, '.'); i > 0 {
 		if e.samePkg[adt[:i]] {
-			return ident(adt[i+1:] + variant) // same Go package: bare struct name
+			// Same Go package (sibling file): bare struct name, but route the type
+			// through the package-wide table so a file-qualified type stays consistent.
+			return ident(e.goTypeName(adt[:i], adt[i+1:]) + variant)
 		}
 		return qualified(adt[:i], adt[i+1:]+variant)
 	}
-	return ident(adt + variant)
+	return ident(e.goTypeName(e.curStem, adt) + variant)
 }
 
 // matchExpr lowers a match to an IIFE wrapping a Go switch. A scope wraps the
