@@ -111,7 +111,8 @@ type UsingDecl struct {
 	Pub    bool
 	Name   string
 	Params []string // type parameter names (lowerIdent); nil for a monomorphic alias
-	Type   Type
+	Type   Type     // RHS of a type alias `using Name<ā> = T` (Name is UpperIdent); nil for a value re-export
+	Value  Expr     // RHS of a value re-export `using name = path::item` (Name is lowerIdent); nil for a type alias
 }
 
 func (*UsingDecl) isDecl() {}

@@ -5,6 +5,7 @@ import (
 
 	"rei.dev/shared/diag"
 	"rei.dev/syntax/ast"
+	"rei.dev/typesys"
 )
 
 // CheckPackage checks a package — all the `.rei` files of one directory — as a
@@ -45,6 +46,12 @@ func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleI
 		iface.SamePackage = true
 		ifaces[stem] = iface
 	}
+
+	// A value re-export (`pub using f = sib::item`) targets a sibling file, so it can
+	// only resolve once every file's interface exists — pass 1 builds each in isolation
+	// (no siblings surfaced). Fold the re-exported schemes in now, before the package
+	// interface is assembled from these per-file interfaces.
+	resolveValueReexports(stems, files, ifaces)
 
 	// Pass 2 — check each file's bodies with all siblings surfaced under their stems.
 	infos := make(map[string]*Info, len(files))
@@ -128,4 +135,46 @@ func packageInterface(stems []string, ifaces map[string]*ModuleIface) (*ModuleIf
 	}
 	out.Deps = sortedMapKeys(depSet)
 	return out, external
+}
+
+// resolveValueReexports folds each file's value re-exports (`pub using f = sib::item`)
+// into that file's interface, now that every sibling interface exists. The re-exported
+// name joins the file's Funcs with the target function's scheme, so the package
+// interface — assembled from these per-file interfaces — exposes it like any exported
+// function (and codegen emits the forwarding `var`).
+func resolveValueReexports(stems []string, files map[string]*ast.Module, ifaces map[string]*ModuleIface) {
+	for _, stem := range stems {
+		f := files[stem]
+		if f == nil {
+			continue
+		}
+		for _, d := range f.Decls {
+			u, ok := d.(*ast.UsingDecl)
+			if !ok || u.Value == nil {
+				continue
+			}
+			if sch := reexportSchemeFromIfaces(u.Value, stem, ifaces); sch != nil {
+				ifaces[stem].Funcs[u.Name] = sch
+			}
+		}
+	}
+}
+
+// reexportSchemeFromIfaces resolves a value re-export target — a sibling function
+// (`sib::item`) or a same-file one (`item`) — to its scheme via the per-file
+// interfaces. Returns nil if it does not name an exported function.
+func reexportSchemeFromIfaces(e ast.Expr, stem string, ifaces map[string]*ModuleIface) *types.Scheme {
+	switch e := e.(type) {
+	case *ast.Ident:
+		if iface := ifaces[stem]; iface != nil {
+			return iface.Funcs[e.Name]
+		}
+	case *ast.FieldAccess:
+		if id, ok := e.Recv.(*ast.Ident); ok {
+			if iface := ifaces[id.Name]; iface != nil {
+				return iface.Funcs[e.Name]
+			}
+		}
+	}
+	return nil
 }

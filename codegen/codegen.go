@@ -523,12 +523,48 @@ func (e *emitter) cmpFieldExpr(t ast.Type, x, y goast.Expr) goast.Expr {
 // away in value positions; this keeps the name available where the surface type
 // is printed.
 func (e *emitter) usingDecl(u *ast.UsingDecl) goast.Decl {
+	if u.Value != nil {
+		// A value re-export `using f = path::item` lowers to a Go variable holding the
+		// re-exported function value: `var F = item`. F's name comes from the
+		// package-wide table (exported when external); the target resolves to its Go
+		// name (a sibling function is bare; an imported one is package-qualified).
+		name := u.Name
+		if g, ok := e.topName(e.curStem, u.Name); ok {
+			name = g
+		}
+		return &goast.GenDecl{Tok: gotoken.VAR, Specs: []goast.Spec{&goast.ValueSpec{
+			Names:  []*goast.Ident{ident(name)},
+			Values: []goast.Expr{e.reexportTarget(u.Value)},
+		}}}
+	}
 	return &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
 		Name:       ident(u.Name),
 		TypeParams: typeParamClause(u.Params),
 		Assign:     1, // non-zero Pos selects the `type X = T` alias form
 		Type:       e.goTypeAST(u.Type),
 	}}}
+}
+
+// reexportTarget resolves a value re-export's target to the Go expression naming the
+// re-exported function: a sibling function is a bare identifier (same Go package); an
+// imported one is `pkg.Name` (with its import noted); a local one routes through the
+// usual identifier path. Mirrors the sibling/cross-package split in methodCall.
+func (e *emitter) reexportTarget(v ast.Expr) goast.Expr {
+	if fa, ok := v.(*ast.FieldAccess); ok {
+		if id, ok := fa.Recv.(*ast.Ident); ok {
+			if mod := e.info.ReiModules[id.Name]; mod != nil {
+				if mod.SamePackage {
+					if g, ok := e.topName(id.Name, fa.Name); ok {
+						return ident(g)
+					}
+					return ident(exported(fa.Name))
+				}
+				e.imports[mod.GoImportPath] = true
+				return qualified(mod.GoPkgName, exported(fa.Name))
+			}
+		}
+	}
+	return e.expr(v) // a local identifier (or any other form) routes through goIdent
 }
 
 // interfaceDecl emits a Go interface; a rei `fn m(self,…) -> r` becomes the Go
@@ -2087,6 +2123,11 @@ func (e *emitter) buildTopNames(order []string, files map[string]*ast.Module) {
 				}
 			case *ast.TypeDecl:
 				name, isType = d.Name, true
+			case *ast.UsingDecl:
+				if d.Value == nil {
+					continue // a type alias keeps its name verbatim; only value re-exports are value names
+				}
+				name = d.Name // a value re-export is a function-like top-level name
 			default:
 				continue
 			}

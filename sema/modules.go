@@ -95,7 +95,11 @@ func (c *checker) exportedIface(m *ast.Module) *ModuleIface {
 			}
 		case *ast.UsingDecl:
 			if d.Pub {
-				if a, ok := c.aliases[d.Name]; ok && a.target != nil {
+				if d.Value != nil {
+					if sch, ok := c.sigma[d.Name]; ok {
+						iface.Funcs[d.Name] = sch // a value re-export joins the external API as a function
+					}
+				} else if a, ok := c.aliases[d.Name]; ok && a.target != nil {
 					iface.Aliases[d.Name] = cloneAlias(&aliasDef{params: a.params, target: a.target})
 				}
 			}

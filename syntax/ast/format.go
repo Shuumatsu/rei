@@ -138,7 +138,11 @@ func (f *formatter) decl(d Decl) {
 		if d.Pub {
 			pub = "pub "
 		}
-		f.line(fmt.Sprintf("%susing %s%s = %s", pub, d.Name, fmtTypeParams(d.Params), fmtType(d.Type)))
+		if d.Value != nil {
+			f.line(fmt.Sprintf("%susing %s = %s", pub, d.Name, f.fmtExpr(d.Value, 0)))
+		} else {
+			f.line(fmt.Sprintf("%susing %s%s = %s", pub, d.Name, fmtTypeParams(d.Params), fmtType(d.Type)))
+		}
 	case *InterfaceDecl:
 		f.line("interface " + d.Name + fmtTypeParams(d.Params) + fmtEmbeds(d.Embeds) + " {")
 		f.indent++

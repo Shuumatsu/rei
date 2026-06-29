@@ -383,6 +383,17 @@ func (p *parser) parseOptWhere() []*ast.Bound {
 // `where` or `derive`.
 func (p *parser) parseUsingDecl(pub bool, start token.Pos) *ast.UsingDecl {
 	p.expect(token.USING)
+	// A lower-case name re-exports a value/function (`using name = path::item`); an
+	// upper-case name is a transparent type alias (`using Name<ā> = T`). Case marks
+	// value-vs-type, and the `::`/`.` split keeps both forms unambiguous (MODULES.md §6).
+	if p.is(token.IDENT) {
+		name := p.expect(token.IDENT)
+		p.expect(token.ASSIGN)
+		p.skipNewlines()
+		u := &ast.UsingDecl{Pub: pub, Name: name.Lit, Value: p.parseExpr()}
+		u.NewSpanInto(start, p.prevEnd())
+		return u
+	}
 	name := p.expect(token.UIDENT)
 	params := p.parseOptTypeParams()
 	p.expect(token.ASSIGN)

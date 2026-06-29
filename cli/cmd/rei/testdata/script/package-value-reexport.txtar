@@ -1,0 +1,34 @@
+# package.rei re-exports an internal value/function as the package's public API
+# (MODULES.md §6; `pub using` is uniform over types and values). `secret` is a
+# regular-file pub (package-internal, unexported in Go); `pub using answer =
+# util::secret` re-exports it as the external `answer`, and `pub using twice =
+# util::double` re-exports a function taking arguments.
+exec rei run .
+stdout '^83$'
+
+# The re-exports are the external API; the underlying `secret` stays package-internal
+# (not externally importable).
+cp main-bad.txt main.rei
+! exec rei check .
+stderr 'has no exported function "secret"'
+
+-- go.mod --
+module facade
+
+go 1.26
+-- lib/util.rei --
+pub fn secret() -> Int { 41 }
+
+pub fn double(x: Int) -> Int { x * 2 }
+-- lib/package.rei --
+pub using answer = util::secret
+
+pub using twice = util::double
+-- main.rei --
+import "facade/lib"
+
+fn main() -> Unit { print_int(lib::answer() + lib::twice(21)) }
+-- main-bad.txt --
+import "facade/lib"
+
+fn main() -> Unit { print_int(lib::secret()) }

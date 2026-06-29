@@ -75,6 +75,9 @@ func declStr(d Decl) string {
 		b.WriteByte(')')
 		return b.String()
 	case *UsingDecl:
+		if d.Value != nil {
+			return fmt.Sprintf("(using%s %s %s)", pubStr(d.Pub), d.Name, exprStr(d.Value))
+		}
 		params := ""
 		if len(d.Params) > 0 {
 			params = fmt.Sprintf(" (tparams %s)", strings.Join(d.Params, " "))

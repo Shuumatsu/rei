@@ -359,6 +359,13 @@ func (c *checker) collect(m *ast.Module) {
 			c.collectFn(fn)
 		}
 	}
+	// Value re-exports after signatures: a local target is now in Σ, and sibling /
+	// imported modules were surfaced before collect ran.
+	for _, d := range m.Decls {
+		if u, ok := d.(*ast.UsingDecl); ok && u.Value != nil {
+			c.collectValueReexport(u)
+		}
+	}
 }
 
 func (c *checker) collectFn(fn *ast.FnDecl) {
@@ -546,6 +553,9 @@ type aliasDef struct {
 }
 
 func (c *checker) collectUsing(u *ast.UsingDecl) {
+	if u.Value != nil {
+		return // a value re-export; resolved after function signatures (collectValueReexport)
+	}
 	if _, ok := types.LookupBase(u.Name); ok {
 		c.bag.Errorf(posOf(u), "cannot redefine built-in type %q", u.Name)
 		c.shadowed[u] = true
@@ -558,6 +568,46 @@ func (c *checker) collectUsing(u *ast.UsingDecl) {
 	}
 	params, byName := varsOf(u.Params)
 	c.aliases[u.Name] = &aliasInfo{params: params, byName: byName, rhs: u.Type}
+}
+
+// collectValueReexport resolves a value re-export `using f = path::item` (MODULES.md
+// §6): f becomes a top-level name whose scheme is the re-exported function's. It runs
+// after function signatures so a local target is already in Σ; a sibling/imported
+// target resolves through the surfaced module interface (its scheme qualified for this
+// package, mirroring synthReiModuleCall).
+func (c *checker) collectValueReexport(u *ast.UsingDecl) {
+	sch := c.reexportScheme(u.Value)
+	if sch == nil {
+		c.bag.Errorf(posOf(u), "re-exported value in `using %s` is not a function or value in scope", u.Name)
+		c.shadowed[u] = true
+		return
+	}
+	if _, dup := c.sigma[u.Name]; dup {
+		c.bag.Errorf(posOf(u), "%q is already declared", u.Name)
+		c.shadowed[u] = true
+		return
+	}
+	c.sigma[u.Name] = sch
+	c.info.FnScheme[u.Name] = sch
+}
+
+// reexportScheme resolves the scheme of a value re-export's target — a local function
+// (`item`) or a sibling/imported one (`mod::item`). Returns nil if it does not name a
+// known function.
+func (c *checker) reexportScheme(e ast.Expr) *types.Scheme {
+	switch e := e.(type) {
+	case *ast.Ident:
+		return c.sigma[e.Name]
+	case *ast.FieldAccess:
+		if id, ok := e.Recv.(*ast.Ident); ok {
+			if iface := c.reiModules[id.Name]; iface != nil {
+				if sch, ok := iface.Funcs[e.Name]; ok {
+					return qualifyScheme(sch, iface.localTypeNames(), iface.GoPkgName)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
