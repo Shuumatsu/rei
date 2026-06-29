@@ -234,45 +234,65 @@ func (ctx *projectBuildContext) leave(dir string, pr *ProjectResult) {
 func runWorkspaceBuild(ctx context.Context, tmp string, pr *ProjectResult) (int, *ProjectResult, error) {
 	// tmp arrives already symlink-resolved (newScratch resolves it for every
 	// runner — REVIEW.md L11), so no per-runner EvalSymlinks is needed here.
-	type materialized struct {
-		pr   *ProjectResult
-		name string
-	}
-	projects := make([]materialized, 0, len(pr.depProjects)+1)
-	for i, dep := range pr.depProjects {
-		projects = append(projects, materialized{pr: dep, name: fmt.Sprintf("dep-%d", i)})
-	}
-	projects = append(projects, materialized{pr: pr, name: "current"})
+	projects := make([]*ProjectResult, 0, len(pr.depProjects)+1)
+	projects = append(projects, pr.depProjects...)
+	projects = append(projects, pr)
 
+	// Materialize packages grouped by their Go module: every package of one module
+	// shares a single scratch module directory and one go.mod, each written at its
+	// path relative to the module root. A module is one entry in the workspace, so
+	// emitting a separate go.mod per package would list it more than once ("module X
+	// appears multiple times in workspace") whenever a module contributes more than
+	// one package — e.g. a `main` package plus an in-module subdirectory package.
+	type moduleScratch struct {
+		dir  string // scratch directory for this module
+		root string // the module's source root (where its go.mod lives)
+	}
+	mods := map[string]*moduleScratch{}
 	var uses []string
 	var allGo []string
 	currentDir := ""
-	for _, item := range projects {
-		dstRoot := filepath.Join(tmp, item.name)
-		if item.pr == pr {
-			currentDir = dstRoot
+	for _, proj := range projects {
+		root, modPath, ok := moduleRoot(proj.Dir)
+		if !ok {
+			root, modPath = proj.Dir, projModulePath
 		}
-		if err := os.MkdirAll(dstRoot, 0o755); err != nil {
-			return 1, pr, err
-		}
-		for _, m := range item.pr.Modules {
-			dst := filepath.Join(dstRoot, m.GoPath)
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		ms := mods[modPath]
+		if ms == nil {
+			ms = &moduleScratch{dir: filepath.Join(tmp, fmt.Sprintf("mod%d", len(mods))), root: root}
+			mods[modPath] = ms
+			if err := os.MkdirAll(ms.dir, 0o755); err != nil {
 				return 1, pr, err
 			}
-			if err := os.WriteFile(dst, []byte(m.Go), 0o644); err != nil {
+			gomod, err := scratchGoMod(proj.Dir)
+			if err != nil {
+				return 1, pr, err
+			}
+			if err := os.WriteFile(filepath.Join(ms.dir, "go.mod"), gomod, 0o644); err != nil {
+				return 1, pr, err
+			}
+			uses = append(uses, ms.dir)
+		}
+		rel, err := filepath.Rel(ms.root, proj.Dir)
+		if err != nil {
+			return 1, pr, err
+		}
+		pkgDir := filepath.Join(ms.dir, rel)
+		if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+			return 1, pr, err
+		}
+		for _, m := range proj.Modules {
+			// m.GoPath is module-root-relative (e.g. "pkg/pkg.go"); pkgDir already is
+			// that relative directory, so place the file by its base name to avoid
+			// nesting the package subdirectory twice.
+			if err := os.WriteFile(filepath.Join(pkgDir, filepath.Base(m.GoPath)), []byte(m.Go), 0o644); err != nil {
 				return 1, pr, err
 			}
 			allGo = append(allGo, m.Go)
 		}
-		gomod, err := scratchGoMod(item.pr.Dir)
-		if err != nil {
-			return 1, pr, err
+		if proj == pr {
+			currentDir = pkgDir
 		}
-		if err := os.WriteFile(filepath.Join(dstRoot, "go.mod"), gomod, 0o644); err != nil {
-			return 1, pr, err
-		}
-		uses = append(uses, dstRoot)
 	}
 
 	if usesStd(allGo...) {

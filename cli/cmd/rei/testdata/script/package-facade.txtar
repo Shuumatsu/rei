@@ -3,8 +3,9 @@
 # its siblings (so package.rei can build on it) but NOT to other packages.
 
 # The public API (package.rei's `pub answer`, which calls the internal `secret`)
-# type-checks from an importer.
-exec rei check .
+# is reachable from an importer and runs end to end.
+exec rei run .
+stdout '^42$'
 
 # The regular-file `pub secret` is package-internal: importing it is an error.
 cp main-bad.txt main.rei

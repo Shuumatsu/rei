@@ -1,0 +1,25 @@
+# A single module may contribute several packages — a `main` package plus
+# in-module subdirectory packages (MODULES.md §2). `rei run` must materialize them
+# into ONE scratch module (one go.mod) so the module is not listed twice in the
+# workspace. Regression: this previously failed with "module X appears multiple
+# times in workspace".
+
+# main -> svc -> internal/util, all in module `app`. Exercises both a direct
+# in-module import and a deeper (internal/) one.
+exec rei run .
+stdout '^15$'
+
+-- go.mod --
+module app
+
+go 1.26
+-- internal/util/u.rei --
+pub fn base() -> Int { 10 }
+-- svc/s.rei --
+import "app/internal/util"
+
+pub fn val() -> Int { util::base() + 5 }
+-- main.rei --
+import "app/svc"
+
+fn main() -> Unit { print_int(svc::val()) }
