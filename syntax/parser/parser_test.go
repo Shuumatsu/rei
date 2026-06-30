@@ -187,6 +187,10 @@ func TestPrecedence(t *testing.T) {
 		{"fn f()->Int{ -a * b }", "(binary * (unary - a) b)"},
 		{"fn f()->Int{ x + 1 |> g }", "(pipe (binary + x (int 1)) g)"},
 		{"fn f()->Bool{ a && b || c }", "(binary || (binary && a b) c)"},
+		// `$` is right-associative and looser than every other operator.
+		{"fn f()->Int{ a $ b $ c }", "(binary $ a (binary $ b c))"},
+		{"fn f()->Int{ a |> b $ c }", "(binary $ (pipe a b) c)"},
+		{"fn f()->Int{ f $ a + 1 }", "(binary $ f (binary + a (int 1)))"},
 	}
 	for _, c := range cases {
 		got := parseOK(t, c.src)

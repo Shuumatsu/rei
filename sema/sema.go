@@ -33,6 +33,10 @@ type Info struct {
 	// Pipes maps each `x |> f(…)` to its desugared application `f(x, …)`, so
 	// codegen emits the call directly (DYNAMICS.md §1).
 	Pipes map[*ast.Pipe]ast.Expr
+	// Apps maps each `f $ x` to its desugared application `f(x)`, so codegen emits
+	// the call directly. `$` is low-precedence right-associative function
+	// application (GRAMMAR.md §8), typed and lowered through the ordinary Call path.
+	Apps map[*ast.Binary]ast.Expr
 	// Uses maps each `use p̄ <- f(ā)` to its desugared call `f(ā, |p̄| { rest })`
 	// (GRAMMAR.md §10), which codegen emits either directly or — for a recognized
 	// Result/Option combinator — as an early return (DYNAMICS.md §5).
@@ -177,6 +181,7 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 			Records:         map[string]bool{},
 			Cons:            map[ast.Node]*ConRef{},
 			Pipes:           map[*ast.Pipe]ast.Expr{},
+			Apps:            map[*ast.Binary]ast.Expr{},
 			Uses:            map[*ast.UseStmt]*UseInfo{},
 			FFI:             map[string]*ffi.Package{},
 			ForeignTypes:    map[string]*ffi.ForeignType{},

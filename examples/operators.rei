@@ -6,6 +6,10 @@
 //
 // Run it:  rei run examples/operators.rei
 
+fn inc(n: Int) -> Int { n + 1 }
+
+fn dbl(n: Int) -> Int { n * 2 }
+
 fn main() -> Unit {
     // Arithmetic: + - * / %  (left-associative; * / % bind tighter than + -).
     // 2 + 3 * 4 is 14, not 20.
@@ -37,5 +41,12 @@ fn main() -> Unit {
 
     // Parentheses override precedence; grouping is just `( expr )`.
     let grouped = (2 + 3) * 4    // 20
+
+    // `$` is low-precedence, right-associative function application: `f $ x` is
+    // `f(x)`. It binds looser than every other operator, so `inc $ 2 + 3` is
+    // `inc(2 + 3)` (the whole RHS is one argument), and `inc $ dbl $ 5` is
+    // `inc(dbl(5))`. Use it to drop the parentheses around a whole argument.
+    debug::printf("dollar: {} {}\n", inc $ 2 + 3, inc $ dbl $ 5)  // 6, 11
+
     print_int(grouped)
 }

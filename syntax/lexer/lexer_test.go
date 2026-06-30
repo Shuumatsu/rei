@@ -90,6 +90,10 @@ func TestOperatorsMaximalMunch(t *testing.T) {
 		})
 }
 
+func TestDollarLexesAsSingleOp(t *testing.T) {
+	eq(t, kinds(t, "f $ x"), []token.Kind{token.IDENT, token.DOLLAR, token.IDENT})
+}
+
 func TestAngleBracketsStayGlued(t *testing.T) {
 	// Map<k, List<v>> — the lexer leaves ">>" glued (SHR); the parser splits it.
 	eq(t, kinds(t, "Map<k, List<v>>"),

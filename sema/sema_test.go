@@ -117,6 +117,18 @@ func TestCallArity(t *testing.T) {
 	}
 }
 
+// `$` is low-precedence function application, typed through the ordinary Call path:
+// `f $ x` checks exactly as `f(x)`, and a non-function LHS reuses the Call error.
+func TestDollarIsFunctionApplication(t *testing.T) {
+	if got := checkSrc(t, "fn inc(x: Int) -> Int { x + 1 }\nfn f() -> Int { inc $ 41 }"); got != "" {
+		t.Errorf("inc $ 41 should check clean, got: %q", got)
+	}
+	got := checkSrc(t, "fn f() -> Int { 5 $ 3 }")
+	if !strings.Contains(got, "not callable") {
+		t.Errorf("5 $ 3 should report the not-callable Call diagnostic, got: %q", got)
+	}
+}
+
 func TestAssignImmutable(t *testing.T) {
 	got := checkSrc(t, "fn f() -> Int { let x = 1\n x = 2\n x }")
 	if !strings.Contains(got, "immutable") {

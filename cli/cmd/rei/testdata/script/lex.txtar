@@ -20,4 +20,4 @@ fn add(a: Int, b: Int) -> Int {
 }
 
 -- bad.rei --
-let x = $
+let x = ?

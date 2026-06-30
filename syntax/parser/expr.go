@@ -78,7 +78,15 @@ func (p *parser) parseBP(rbp int) ast.Expr {
 
 		p.advance()
 		p.skipNewlines() // operand position (§7c clause 1)
-		right := p.parseBP(lbp)
+		// The right operand is parsed at lbp so a same-precedence operator stops it
+		// and re-associates left; a right-associative operator instead parses its
+		// right operand at lbp-1 so it re-consumes same-precedence ops (`a $ b $ c`
+		// ⇝ `a $ (b $ c)`). Levels are spaced by ten, so lbp-1 collides with nothing.
+		rbpRight := lbp
+		if info, _ := ast.BinOpInfo(op); info.Assoc == ast.AssocRight {
+			rbpRight = lbp - 1
+		}
+		right := p.parseBP(rbpRight)
 		s, _ := left.Span()
 		_, e := right.Span()
 		if op == token.PIPEGT {

@@ -1852,6 +1852,14 @@ func (e *bodyCtx) expr(x ast.Expr) goast.Expr {
 }
 
 func (e *bodyCtx) binary(x *ast.Binary) goast.Expr {
+	// `f $ x` is function application: emit the call the checker desugared and
+	// recorded, reusing the ordinary Call lowering (GRAMMAR.md §8).
+	if x.Op == token.DOLLAR {
+		if eff, ok := e.info.Apps[x]; ok {
+			return e.expr(eff)
+		}
+		return e.callParts(x.Left, []ast.Expr{x.Right}) // fallback, mirrors pipe()
+	}
 	left := e.expr(x.Left)
 	right := e.expr(x.Right)
 	if (x.Op == token.EQ || x.Op == token.NEQ) && e.hasDerivedEq(e.info.Types[x.Left]) {

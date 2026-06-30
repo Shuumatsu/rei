@@ -46,11 +46,25 @@ func (c *checker) synthBinary(e *ast.Binary) types.Type {
 		c.checkExpr(e.Left, types.Bool)
 		c.checkExpr(e.Right, types.Bool)
 		return types.Bool
+	case token.DOLLAR:
+		return c.synthApply(e)
 	default:
 		start, _ := e.Span()
 		c.bag.Errorf(start, "unsupported binary operator %s", e.Op)
 		return c.fresh()
 	}
+}
+
+// synthApply types `f $ x` as its desugaring `f(x)`: `$` is low-precedence
+// right-associative function application (GRAMMAR.md §8), so it reuses the ordinary
+// Call path for both typing and (via Info.Apps) lowering. The caller records e; we
+// record the desugared call and return its type. Mirrors synthPipe.
+func (c *checker) synthApply(e *ast.Binary) types.Type {
+	start, end := e.Span()
+	call := &ast.Call{Fn: e.Left, Args: []ast.Expr{e.Right}}
+	call.NewSpanInto(start, end)
+	c.info.Apps[e] = call
+	return c.synthExpr(call)
 }
 
 // synthOperands types both sides of a binary operator symmetrically and returns

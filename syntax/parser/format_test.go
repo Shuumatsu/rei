@@ -244,6 +244,10 @@ func TestFormatPreservesMeaning(t *testing.T) {
 		"(a == b) == c",               // non-assoc: left operand needs parens
 		"!(-a)",                       // nested prefix
 		"&(a + b)",                    // prefix & over a binary
+		"a $ b $ c",                   // $ is right-assoc: no parens added (re-nests right)
+		"(a $ b) $ c",                 // left operand of right-assoc $ needs parens
+		"(a $ b) + c",                 // $ (loosest) inside +: parens kept
+		"f $ a + b",                   // $ looser than +: right operand needs no parens
 	}
 	for _, e := range exprs {
 		src := "fn f() -> Int { " + e + " }"

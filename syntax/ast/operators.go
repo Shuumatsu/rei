@@ -33,9 +33,10 @@ type OpInfo struct {
 }
 
 // Precedence ladder (GRAMMAR.md §8), highest binds tightest. Binary levels run
-// from PrecPipe (loosest) to PrecMul (tightest); prefix, postfix, and atoms sit
+// from PrecDollar (loosest) to PrecMul (tightest); prefix, postfix, and atoms sit
 // above them.
 const (
+	PrecDollar  = 5   // $             (§8 level 14, right-assoc; loosest binary op)
 	PrecPipe    = 10  // |>            (§8 level 13)
 	PrecOr      = 20  // ||            (§8 level 12)
 	PrecAnd     = 30  // &&            (§8 level 11)
@@ -57,6 +58,8 @@ const (
 // for it.
 func BinOpInfo(k token.Kind) (OpInfo, bool) {
 	switch k {
+	case token.DOLLAR:
+		return OpInfo{PrecDollar, AssocRight}, true
 	case token.PIPEGT:
 		return OpInfo{PrecPipe, AssocLeft}, true
 	case token.OROR:

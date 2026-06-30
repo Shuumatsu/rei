@@ -102,7 +102,7 @@ UnitLit   := "(" ")"                                       // the Unit value
 
 ## 6. Operators and punctuation
 
-Single-character tokens: `+ - * / % ! & ^ | < > = . , : ; ( ) [ ] { } @`
+Single-character tokens: `+ - * / % ! & ^ | < > = $ . , : ; ( ) [ ] { } @`
 
 Multi-character tokens (lexed greedily as a single token):
 
@@ -215,11 +215,14 @@ From highest (binds tightest) to lowest.
 | 11 | `&&` | left | |
 | 12 | `\|\|` | left | |
 | 13 | `\|>` | left | pipe; binds looser than all of the above |
-| 14 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | right | assignment; only to a `mut` l-value |
-| 15 | closure `\|…\| body` | — | lowest; body extends right |
+| 14 | `$` | right | low-precedence function application: `f $ x` is `f(x)`; binds looser than every other expression operator |
+| 15 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | right | assignment; only to a `mut` l-value |
+| 16 | closure `\|…\| body` | — | lowest; body extends right |
 
 > **Note.** `|>` is placed below `||` so that the whole left side forms one value before
-> being piped: `x + 1 |> f` is `(x + 1) |> f`. There is no `?` operator; error and
+> being piped: `x + 1 |> f` is `(x + 1) |> f`. `$` sits one step looser still — the
+> loosest of the expression operators — and is right-associative, so `f $ g $ x` is
+> `f(g(x))` and `print $ a + b` is `print(a + b)`. There is no `?` operator; error and
 > option propagation is `use` (§10). The range operators `..` / `..=` and the
 > control-flow forms `return` / `break` / `continue` are reserved (§4) and have no v1
 > productions.

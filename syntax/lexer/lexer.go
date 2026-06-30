@@ -412,6 +412,7 @@ var singleOps = map[byte]token.Kind{
 	'+': token.PLUS, '-': token.MINUS, '*': token.STAR, '/': token.SLASH,
 	'%': token.PERCENT, '!': token.BANG, '&': token.AMP, '^': token.CARET,
 	'|': token.PIPE, '<': token.LT, '>': token.GT, '=': token.ASSIGN,
+	'$': token.DOLLAR,
 }
 
 // slice returns up to n bytes from the current offset.

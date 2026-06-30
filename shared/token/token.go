@@ -92,6 +92,7 @@ const (
 	LT      // <
 	GT      // >
 	ASSIGN  // =
+	DOLLAR  // $
 
 	// Multi-character operators (lexed greedily as one token, GRAMMAR.md §6).
 	ARROW     // ->
@@ -141,7 +142,7 @@ var kindName = map[Kind]string{
 	COMMA: ",", DOT: ".", COLON: ":", SEMI: ";", AT: "@",
 
 	PLUS: "+", MINUS: "-", STAR: "*", SLASH: "/", PERCENT: "%", BANG: "!",
-	AMP: "&", CARET: "^", PIPE: "|", LT: "<", GT: ">", ASSIGN: "=",
+	AMP: "&", CARET: "^", PIPE: "|", LT: "<", GT: ">", ASSIGN: "=", DOLLAR: "$",
 
 	ARROW: "->", LARROW: "<-", PIPEGT: "|>", DOTDOT: "..", DOTDOTEQ: "..=",
 	EQ: "==", NEQ: "!=", LE: "<=", GE: ">=", ANDAND: "&&", OROR: "||",
