@@ -18,7 +18,7 @@ type Usage struct {
 	usedResult    bool
 	usedShow      bool // the program uses debug.print/printf, so emit reiShow
 	usedTuples    map[int]bool
-	usedModuleF   map[string]bool // "option.then", "list.map", …
+	usedModuleF   map[string]bool // "option.then", "slice.map", …
 	usedFFIOption bool            // FFI *T → Option<&T> nil-safety helper
 	usedFFIOptErr bool            // FFI error → Option<Error> nil-safety helper
 	usedFFITuple  map[int]bool    // FFI multi-return → tuple shim helper, by arity

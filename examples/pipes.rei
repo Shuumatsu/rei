@@ -36,8 +36,8 @@ fn main() -> Unit {
     // The common use: a multi-line data pipeline. A leading `|>` continues the
     // previous line, so each stage gets its own line (see lists.rei, closures.rei).
     let result = [1, 2, 3, 4, 5, 6, 7, 8]
-        |> list::filter(|n| n % 2 == 0)
-        |> list::map(|n| n * n)
-        |> list::len
+        |> slice::filter(|n| n % 2 == 0)
+        |> slice::map(|n| n * n)
+        |> slice::len
     debug::printf("pipeline result={}\n", result)
 }

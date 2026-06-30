@@ -17,11 +17,40 @@ import (
 //go:embed *.rei
 var srcFS embed.FS
 
+// listLibSrc is the `list` library — a functional cons list authored in rei. Unlike
+// the prelude (option/result), it is NOT auto-imported and has no compiler
+// knowledge: a program reaches it with `import "rei.dev/std/list"`. The toolchain
+// ships and resolves it (interface + materialized Go package) like any rei module.
+//
+//go:embed list/package.rei
+var listLibSrc string
+
 // Module is a parsed standard-library module: its short name (the file stem, used
 // as the prelude module name like "option") and its AST.
 type Module struct {
 	Name string
 	AST  *ast.Module
+}
+
+// Library is a parsed standard-library *library*: a rei package the toolchain ships
+// but does not auto-import. Name is its Go package selector ("list") and ImportPath
+// is the path programs import it by ("rei.dev/std/list").
+type Library struct {
+	Name       string
+	ImportPath string
+	AST        *ast.Module
+}
+
+// Libraries returns the shipped, explicitly-imported standard-library packages
+// (currently just `list`). They are checked WITH the prelude (they use Option,
+// Slice, …) and materialized as subpackages of the shared std module. Panics on a
+// parse error — the embedded source is part of the compiler.
+func Libraries() []Library {
+	m, bag := parser.Parse(listLibSrc)
+	if bag.HasErrors() {
+		panic("stdlib: parse error in list library")
+	}
+	return []Library{{Name: "list", ImportPath: "rei.dev/std/list", AST: m}}
 }
 
 // Modules returns the parsed prelude modules in a deterministic order. It panics

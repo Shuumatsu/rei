@@ -37,7 +37,7 @@ fn main() -> Unit {
 			name: "runtime-panic",
 			src: `
 fn main() -> Unit {
-  let xs = ([] : List<Int>)
+  let xs = ([] : Slice<Int>)
   print_int(xs[0])
 }
 `,

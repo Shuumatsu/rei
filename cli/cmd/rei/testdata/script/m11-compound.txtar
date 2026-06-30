@@ -1,4 +1,4 @@
-# FFI compound types (DYNAMICS.md §6): slices/maps are zero-copy (a rei List<T> is
+# FFI compound types (DYNAMICS.md §6): slices/maps are zero-copy (a rei Slice<T> is
 # a Go []T, a Map<K,V> a Go map[K]V — no marshaling); a Go multi-return becomes a
 # rei tuple; a bare `error` return marshals to Result<Unit, Error>.
 exec rei build compound.rei

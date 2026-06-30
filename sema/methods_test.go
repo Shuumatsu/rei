@@ -127,16 +127,16 @@ func TestGenericInterfaceBound(t *testing.T) {
 }
 
 func TestListOfInterfaceCoerces(t *testing.T) {
-	// A heterogeneous list of concrete types is a List<Iface> by element coercion
+	// A heterogeneous list of concrete types is a Slice<Iface> by element coercion
 	// (the expected element type is pushed into each element).
 	src := "interface Area { fn area(&self) -> Int }\n" +
 		"type Sq = MkSq(Int)\ntype Disk = MkDisk(Int)\n" +
 		"impl Sq { fn area(&self) -> Int { match self { .MkSq(s) -> s * s } } }\n" +
 		"impl Disk { fn area(&self) -> Int { match self { .MkDisk(r) -> r } } }\n" +
-		"fn count(xs: List<Area>) -> Int { 0 }\n" +
+		"fn count(xs: Slice<Area>) -> Int { 0 }\n" +
 		"fn g() -> Int { count([Sq::MkSq(1), Disk::MkDisk(2)]) }"
 	if got := checkSrc(t, src); got != "" {
-		t.Errorf("heterogeneous List<Area> should type-check: %s", got)
+		t.Errorf("heterogeneous Slice<Area> should type-check: %s", got)
 	}
 }
 

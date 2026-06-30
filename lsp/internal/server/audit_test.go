@@ -147,7 +147,7 @@ func FuzzSemanticTokens(f *testing.F) {
 		"", "   ", "\n\n\n", "// only a comment\n", "/* unclosed", `"unterminated`,
 		"fn f() -> Int { 1 }\n", "type T<a> = MkT(a)\n", "é日本\nfn f() {}\n",
 		"r#\"raw\"#\n", "let mut x = 0\nx = x + 1\n", "match", "impl T { fn m(&self) {} }",
-		"fn f<a, b>(x: List<Map<a, b>>) -> Int { 0 }\n",
+		"fn f<a, b>(x: Slice<Map<a, b>>) -> Int { 0 }\n",
 	}
 	seeds = append(seeds, repoSeedSources()...)
 	for _, s := range seeds {

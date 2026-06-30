@@ -75,10 +75,10 @@ The target usage of the REI language is akin to TypeScript in the JavaScript eco
 | Expression-oriented; blocks return values | Blocks delimited by `{ }`; **no** whitespace layout. **No `let … in`** — `let` is a block statement, so let-chaining cannot form (§4) |
 | Pipes `\|>` | kept as-is |
 | Type inference | **annotations only on top-level `fn` signatures + `type` decls**; everything inside (locals, lambdas) is inferred (§4) |
-| Implicit polymorphism (`'a`) | **lowercase = type variable, Uppercase = concrete type**; generic when a signature mentions type vars — **no type-param lists**; type application uses **angle brackets** `List<a>`, `Result<a, e>` (§4) |
+| Implicit polymorphism (`'a`) | **lowercase = type variable, Uppercase = concrete type**; generic when a signature mentions type vars — **no type-param lists**; type application uses **angle brackets** `Slice<a>`, `Result<a, e>` (§4) |
 | Closures (`fun x -> e`) | **Rust-style** `\|x\| x + 1` / `\|a, b\| a + b` / `\|\| expr` / `\|x\| { … }` (§4) |
 | snake_case values / CamelCase types | maps directly onto Go's capitalization-based export rule via `pub` |
-| `let f x = ...` | named functions use `fn`; type application is prefix `List<a>` (not postfix `'a list`) |
+| `let f x = ...` | named functions use `fn`; type application is prefix `Slice<a>` (not postfix `'a list`) |
 | Float vs int ops (`+.`, `*.`) | **dropped** — unified `+ - * /`, resolved by types |
 
 Visibility uses Gleam's `pub` (simpler than ML signatures) and maps to Go export:
@@ -110,14 +110,14 @@ pub fn parse(s: String) -> Result<Int, String> {
 }
 
 // implicitly generic over `a`, `b` — no type-param list
-pub fn map(xs: List<a>, f: fn(a) -> b) -> List<b> {
+pub fn map(xs: Slice<a>, f: fn(a) -> b) -> Slice<b> {
   // ...
 }
 
-pub fn areas(shapes: List<Shape>) -> List<Float> {
+pub fn areas(shapes: Slice<Shape>) -> Slice<Float> {
   shapes
-  |> list::map(|s| area(s))       // Rust-style closure
-  |> list::filter(|x| x > 0.0)
+  |> slice::map(|s| area(s))       // Rust-style closure
+  |> slice::filter(|x| x > 0.0)
 }
 ```
 
@@ -127,8 +127,12 @@ pub fn areas(shapes: List<Shape>) -> List<Float> {
 
 - **Primitives**: `Int`→`int`, `Float`→`float64`, `String`→`string`, `Bool`→`bool`,
   `Byte`→`byte`, `Unit`→`struct{}`.
-- **Collections**: `List<a>`→`[]T`, `Map<k, v>`→`map[K]V`. (Go's nil slice maps to an
-  empty `List`; see §9 for nil rules.)
+- **Collections**: `Slice<a>`→`[]T`, `Map<k, v>`→`map[K]V`. (Go's nil slice maps to an
+  empty `Slice`; see §9 for nil rules.) `Slice` is the built-in sequence: O(1) index
+  (`xs[i]`) and length, range sub-slices (`xs[lo..hi]`, `xs[lo..=hi]`, open-ended
+  forms) that share the backing array, and `&mut` views. A functional cons list is
+  **not** a builtin — it is the ordinary rei library `rei.dev/std/list` (`Nil | Cons`,
+  O(1) prepend), with `list::from_slice`/`list::to_slice` bridging the two.
 - **Tuples**: `(a, b)` → generated `Tuple2[A, B]` structs. Go multi-returns map to
   rei tuples at the FFI boundary.
 - **Functions**: first-class, → Go `func` values / closures.
@@ -144,7 +148,7 @@ The rule, exactly:
 - **Inferred**: every local `let`, every lambda parameter and result, every
   intermediate expression. Inference is Hindley–Milner unification *within* each
   top-level body, with expected types **pushed down** into lambdas (bidirectional),
-  so a lambda handed to `list::map` gets its parameter types for free.
+  so a lambda handed to `slice::map` gets its parameter types for free.
 - **Local bindings are monomorphic** — only top-level definitions generalize. This
   maps cleanly to Go (no generic closures) and keeps inference fast and errors local.
 
@@ -162,8 +166,8 @@ let inc = |x| x + 1                     // one param
 let add = |a, b| a + b                  // multiple params
 let job = || spawn(work)                // zero params
 let f   = |x| { let y = x + 1; y * y }  // block body when statements are needed
-list::map(xs, |x| x * x)                 // the common case: a closure argument
-list::map(xs, |x: Int| x * x)            // annotate a param only when you want to
+slice::map(xs, |x| x * x)                 // the common case: a closure argument
+slice::map(xs, |x: Int| x * x)            // annotate a param only when you want to
 ```
 
 A closure begins only in expression position, so `|x| …` is never confused with the
@@ -182,12 +186,12 @@ One unifying convention drives all polymorphism:
 - A definition is generic *implicitly* whenever its signature mentions type
   variables — there is **no type-parameter list** in rei source (no `[T]`, no `<T>`
   declaration; you just *use* the variable).
-- Type application uses **angle brackets**: `List<a>`, `Option<a>`, `Result<a, e>`,
+- Type application uses **angle brackets**: `Slice<a>`, `Option<a>`, `Result<a, e>`,
   `Map<k, v>`, `Tree<a>`. Argument/parameter lists and tuples keep `()`; list
   literals keep `[]`. Angle brackets mean *generic application*, nothing else.
 
 ```rei
-pub fn map(xs: List<a>, f: fn(a) -> b) -> List<b> { ... }
+pub fn map(xs: Slice<a>, f: fn(a) -> b) -> Slice<b> { ... }
 
 pub type Tree<a> =
   | Leaf
@@ -206,10 +210,10 @@ list — vars stay implicit). **Every** bound is explicit — including `Compara
 error that names the fix. See `TYPES.md` §5.
 
 ```rei
-pub fn keys(m: Map<k, v>) -> List<k> where k: Comparable { ... }   // map key: declared
+pub fn keys(m: Map<k, v>) -> Slice<k> where k: Comparable { ... }   // map key: declared
 // → func Keys[K comparable, V any](m map[K]V) []K { ... }
 
-pub fn largest(xs: List<a>) -> Option<a> where a: Ord { ... }
+pub fn largest(xs: Slice<a>) -> Option<a> where a: Ord { ... }
 // → func Largest[A cmp.Ordered](xs []A) Option[A] { ... }
 ```
 
@@ -217,7 +221,7 @@ pub fn largest(xs: List<a>) -> Option<a> where a: Ord { ... }
 Satisfaction, method sets, instantiation, dispatch, and receiver rules are Go's; rei just doesn't
 write Go's syntax (no `[T]` parameter lists, no `func (r R) M()`). One consequence already shows up
 here: a Go method cannot declare type parameters of its own, so a **generic operation is a free
-function**, not a method — `map`/`filter`/`fold` are free functions (`list::map(xs, f)`), and a
+function**, not a method — `map`/`filter`/`fold` are free functions (`slice::map(xs, f)`), and a
 method uses only its receiver type's parameters (§7).
 
 When inference genuinely needs a hand (e.g. a bare `None` with no context), use
@@ -225,13 +229,13 @@ When inference genuinely needs a hand (e.g. a bare `None` with no context), use
 
 ```rei
 let n  = (None : Option<Int>)
-let xs = ([]   : List<Int>)
+let xs = ([]   : Slice<Int>)
 ```
 
 **Parsing `<>`** — the classic angle-bracket questions, resolved the Rust way:
 - In **type position** no comparison operators occur, so `<` unambiguously opens a
   type-argument list.
-- A nested application like `List<Option<Int>>` produces a `>>`; the lexer splits a
+- A nested application like `Slice<Option<Int>>` produces a `>>`; the lexer splits a
   trailing `>>` into two `>` tokens while parsing types.
 - In **expression position** rei never needs explicit instantiation (inference +
   ascription cover it), so there is no turbofish and no `a < b` vs. `f<T>` clash.
@@ -473,7 +477,7 @@ Exactly as in Go, a single `interface` declaration serves both:
 
 ```rei
 // dynamic dispatch — heterogeneous list, resolved at runtime
-fn show_all(xs: List<Show>) -> List<String> { list::map(xs, |x| x.show()) }
+fn show_all(xs: Slice<Show>) -> Slice<String> { slice::map(xs, |x| x.show()) }
 
 // static bound — declared in `where` (calling x.show() without it is an error)
 fn announce(x: a) -> String  where a: Show { "got " + x.show() }
@@ -486,8 +490,8 @@ constraint (a named interface, or `comparable`/`cmp.Ordered` for the built-ins).
 
 A concrete value enters an interface-typed slot (argument, binding, list element) by Go's
 **assignability** — no cast, checked per element where the type is known. As in Go this is
-not general subtyping and does not lift to composites: `List<Circle>` is *not* a
-`List<Show>`; a heterogeneous `List<Show>` is built by coercing each element.
+not general subtyping and does not lift to composites: `Slice<Circle>` is *not* a
+`Slice<Show>`; a heterogeneous `Slice<Show>` is built by coercing each element.
 
 ### Generic interfaces and embedding
 
@@ -757,6 +761,12 @@ non-nil and wants to skip the wrap. Explicit, greppable, rare.
   (`go.mod`); `rei build` shells out to `go build`. The module system — packages, files as
   namespaces, the `::` path operator, visibility tiers, and imports — is specified
   normatively in `docs/spec/MODULES.md`.
+- **Two trees, one boundary.** Codegen does not consume the surface AST directly: the
+  compiler is `surface AST ──elaborate──▶ core (typed) ──translate──▶ Go`, where
+  `elaborate` removes all sugar and resolves every type-directed choice, and `translate` is
+  a total fold over the small core calculus. The representations and the elaboration
+  boundary are described in `docs/design/IR.md` (normative pipeline: `docs/spec/DYNAMICS.md`
+  §1).
 
 ---
 

@@ -953,16 +953,25 @@ func (e *bodyCtx) methodCall(x *ast.MethodCall) goast.Expr {
 			return e.moduleCall(id.Name, x)
 		}
 		if mod := e.info.ReiModules[id.Name]; mod != nil {
+			// Explicit Go type arguments where Go cannot infer a type parameter that
+			// occurs only inside an interface-typed (ADT) argument — e.g.
+			// `list.Reverse[int](xs)`. Recorded in CallTypeArgs by synthReiModuleCall.
+			withTArgs := func(fn goast.Expr) goast.Expr {
+				if targs := e.info.CallTypeArgs[x]; len(targs) > 0 && allResolved(targs) {
+					return instantiate(fn, e.goTypeArgs(targs))
+				}
+				return fn
+			}
 			if mod.SamePackage {
 				// `stem::fn` — a sibling file's function (id.Name is its stem); resolve
 				// through the package-wide table so a file-qualified name is used.
 				if g, ok := e.topName(id.Name, x.Name); ok {
-					return call(ident(g), e.exprs(x.Args)...)
+					return call(withTArgs(ident(g)), e.exprs(x.Args)...)
 				}
-				return call(ident(exported(x.Name)), e.exprs(x.Args)...) // sibling: same-package call
+				return call(withTArgs(ident(exported(x.Name))), e.exprs(x.Args)...) // sibling: same-package call
 			}
 			e.imports[mod.GoImportPath] = true
-			return call(qualified(mod.GoPkgName, exported(x.Name)), e.exprs(x.Args)...)
+			return call(withTArgs(qualified(mod.GoPkgName, exported(x.Name))), e.exprs(x.Args)...)
 		}
 		if pkg := e.info.FFI[id.Name]; pkg != nil {
 			return e.ffiCall(pkg, x)
@@ -1647,6 +1656,10 @@ func mentions(name string, x ast.Expr) bool {
 		return mentions(name, x.Fn) || mentionsExprs(name, x.Args)
 	case *ast.Index:
 		return mentions(name, x.Recv) || mentions(name, x.Index)
+	case *ast.SliceExpr:
+		return mentions(name, x.Recv) ||
+			(x.Low != nil && mentions(name, x.Low)) ||
+			(x.High != nil && mentions(name, x.High))
 	case *ast.FieldAccess:
 		return mentions(name, x.Recv)
 	case *ast.TupleField:
@@ -1655,7 +1668,7 @@ func mentions(name string, x ast.Expr) bool {
 		return mentions(name, x.Recv) || mentionsExprs(name, x.Args)
 	case *ast.TupleLit:
 		return mentionsExprs(name, x.Elems)
-	case *ast.ListLit:
+	case *ast.SliceLit:
 		return mentionsExprs(name, x.Elems) || (x.Tail != nil && mentions(name, x.Tail))
 	case *ast.Constructor:
 		return mentionsExprs(name, x.Args)
@@ -1796,6 +1809,15 @@ func (e *bodyCtx) expr(x ast.Expr) goast.Expr {
 	case *ast.Binary:
 		return e.binary(x)
 	case *ast.Unary:
+		// References over a Slice are erased: a Go slice header already aliases its
+		// backing array, so `&s`/`&mut s` is the slice value and `*r` (r: &Slice) is
+		// likewise the slice — no Go `&`/`*`.
+		if x.Op == token.AMP && isSliceType(e.info.Types[x.X]) {
+			return e.expr(x.X)
+		}
+		if x.Op == token.STAR && isSliceType(e.info.Types[x]) {
+			return e.expr(x.X)
+		}
 		return unaryExpr(x.Op, e.expr(x.X))
 	case *ast.Call:
 		return e.callExpr(x)
@@ -1838,10 +1860,12 @@ func (e *bodyCtx) expr(x ast.Expr) goast.Expr {
 		return e.tupleLit(x)
 	case *ast.TupleField:
 		return sel(e.expr(x.Recv), "F"+strconv.Itoa(x.Index))
-	case *ast.ListLit:
-		return e.listLit(x)
+	case *ast.SliceLit:
+		return e.sliceLit(x)
 	case *ast.Index:
 		return &goast.IndexExpr{X: e.expr(x.Recv), Index: e.expr(x.Index)}
+	case *ast.SliceExpr:
+		return e.sliceExpr(x)
 	case *ast.Block:
 		return e.blockValue(x)
 	case *ast.UnsafeExpr:
@@ -2275,6 +2299,31 @@ func goScalar(name string) (goast.Expr, bool) {
 	return nil, false
 }
 
+// isSliceType reports whether t is the builtin Slice<…> (Go []T). References over
+// it are codegen no-ops (Go slice headers already alias their backing array).
+func isSliceType(t types.Type) bool {
+	con, ok := types.Force(t).(*types.Con)
+	return ok && con.Name == "Slice"
+}
+
+// sliceExpr lowers a range slice `recv[lo..hi]` to a Go reslice `recv[lo:hi]`,
+// which shares the backing array. Open bounds drop the corresponding index; an
+// inclusive `..=hi` becomes `hi+1`.
+func (e *bodyCtx) sliceExpr(x *ast.SliceExpr) goast.Expr {
+	se := &goast.SliceExpr{X: e.expr(x.Recv)}
+	if x.Low != nil {
+		se.Low = e.expr(x.Low)
+	}
+	if x.High != nil {
+		hi := e.expr(x.High)
+		if x.Inclusive {
+			hi = &goast.BinaryExpr{X: hi, Op: gotoken.ADD, Y: &goast.BasicLit{Kind: gotoken.INT, Value: "1"}}
+		}
+		se.High = hi
+	}
+	return se
+}
+
 func (e *bodyCtx) goType(t types.Type) goast.Expr {
 	switch t := types.Force(t).(type) {
 	case *types.Con:
@@ -2282,7 +2331,7 @@ func (e *bodyCtx) goType(t types.Type) goast.Expr {
 			return g
 		}
 		switch t.Name {
-		case "List":
+		case "Slice":
 			return &goast.ArrayType{Elt: e.goType(t.Args[0])}
 		case "Map":
 			return &goast.MapType{Key: e.goType(t.Args[0]), Value: e.goType(t.Args[1])}
@@ -2303,6 +2352,9 @@ func (e *bodyCtx) goType(t types.Type) goast.Expr {
 		e.usedTuples[len(t.Elems)] = true
 		return instantiate(ident(tupleName(len(t.Elems))), e.goTypeArgs(t.Elems))
 	case *types.Ref:
+		if isSliceType(t.Elem) {
+			return e.goType(t.Elem) // a reference to a Slice is the slice itself (Go slices alias)
+		}
 		return &goast.StarExpr{X: e.goType(t.Elem)}
 	case *types.Fn:
 		params := &goast.FieldList{}
@@ -2385,7 +2437,7 @@ func (e *bodyCtx) goTypeAST(t ast.Type) goast.Expr {
 			}
 		}
 		switch t.Name {
-		case "List":
+		case "Slice":
 			return &goast.ArrayType{Elt: e.goTypeAST(t.Args[0])}
 		case "Map":
 			return &goast.MapType{Key: e.goTypeAST(t.Args[0]), Value: e.goTypeAST(t.Args[1])}
@@ -2414,6 +2466,9 @@ func (e *bodyCtx) goTypeAST(t ast.Type) goast.Expr {
 		}
 		return ident(exported(t.Name))
 	case *ast.RefType:
+		if nt, ok := t.Elem.(*ast.NamedType); ok && nt.Module == "" && nt.Name == "Slice" {
+			return e.goTypeAST(t.Elem) // a reference to a Slice is the slice itself (Go slices alias)
+		}
 		return &goast.StarExpr{X: e.goTypeAST(t.Elem)}
 	case *ast.FnType:
 		params := &goast.FieldList{}

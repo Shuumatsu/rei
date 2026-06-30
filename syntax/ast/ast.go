@@ -411,16 +411,16 @@ type TuplePat struct {
 
 func (*TuplePat) isPattern() {}
 
-// ListPat is `[p1, …, ..rest]`. HasRest records a trailing `..`; Rest is the
+// SlicePat is `[p1, …, ..rest]`. HasRest records a trailing `..`; Rest is the
 // optional bound name ("" for an anonymous `..`).
-type ListPat struct {
+type SlicePat struct {
 	span
 	Elems   []Pattern
 	HasRest bool
 	Rest    string
 }
 
-func (*ListPat) isPattern() {}
+func (*SlicePat) isPattern() {}
 
 // OrPat is `p1 | p2`.
 type OrPat struct {
@@ -503,15 +503,15 @@ type TupleLit struct {
 
 func (*TupleLit) isExpr() {}
 
-// ListLit is `[e1, …, ..tail?]`.
-type ListLit struct {
+// SliceLit is `[e1, …, ..tail?]`.
+type SliceLit struct {
 	span
 	Elems   []Expr
 	HasTail bool
 	Tail    Expr // spread expression, when HasTail
 }
 
-func (*ListLit) isExpr() {}
+func (*SliceLit) isExpr() {}
 
 // Unary is a prefix operator application: -, !, * (deref), & / &mut.
 type Unary struct {
@@ -559,6 +559,20 @@ type Index struct {
 }
 
 func (*Index) isExpr() {}
+
+// SliceExpr is a range slice `recv[lo..hi]` (half-open) or `recv[lo..=hi]`
+// (inclusive), with either bound optional: `recv[..hi]`, `recv[lo..]`, `recv[..]`.
+// Low/High are nil when omitted. Defined only for the `Slice` builtin; it lowers
+// to a Go reslice `recv[lo:hi]`, which shares the backing array (an aliasing view).
+type SliceExpr struct {
+	span
+	Recv      Expr
+	Low       Expr // nil when omitted (defaults to 0)
+	High      Expr // nil when omitted (defaults to len)
+	Inclusive bool // true for `..=`
+}
+
+func (*SliceExpr) isExpr() {}
 
 // FieldAccess is member access: value projection `recv.name` (Path false) or a
 // `::` path member `recv::name` (Path true — a package/file/type member). The flag

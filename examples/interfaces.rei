@@ -57,8 +57,8 @@ fn padded_area(x: t) -> Int where t: Area {
 
 // Dynamic dispatch: a value *of* interface type is boxed and resolved at runtime,
 // so a heterogeneous collection of different concrete types works.
-fn count_big(xs: List<Area>, threshold: Int) -> Int {
-    xs |> list::filter(|x| x.area() > threshold) |> list::len
+fn count_big(xs: Slice<Area>, threshold: Int) -> Int {
+    xs |> slice::filter(|x| x.area() > threshold) |> slice::len
 }
 
 // An embedded interface as a value type: every `Solid` is also an `Area`, so both
@@ -83,8 +83,8 @@ fn main() -> Unit {
     print_int(padded_area(Square::MkSquare(4))) // 17
     print_int(padded_area(Disk::MkDisk(2)))     // 13
 
-    // Dynamic dispatch over a heterogeneous List<Area> (Square and Disk together).
-    let shapes: List<Area> = [Square::MkSquare(2), Disk::MkDisk(3), Square::MkSquare(5)]
+    // Dynamic dispatch over a heterogeneous Slice<Area> (Square and Disk together).
+    let shapes: Slice<Area> = [Square::MkSquare(2), Disk::MkDisk(3), Square::MkSquare(5)]
     print_int(count_big(shapes, 10)) // 2  (Disk=27 and Square(5)=25 exceed 10)
 
     // Embedding: a Cube is a Solid (own `volume` + embedded `area`).

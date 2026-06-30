@@ -2,7 +2,7 @@
 exec rei build prelude.rei
 stdout 'type Option\[A any\]'
 stdout 'type Result\[A any, E any\]'
-stdout 'func reilib_list_map'
+stdout 'func reilib_slice_map'
 ! stderr .
 
 exec rei run prelude.rei
@@ -24,7 +24,7 @@ fn describe(o: Option<Int>) -> Int {
 
 fn main() -> Unit {
   let xs = [1, 2, 3, 4]
-  let total = xs |> list::map(|n| n * 2) |> list::filter(|n| n > 4) |> list::len
+  let total = xs |> slice::map(|n| n * 2) |> slice::filter(|n| n > 4) |> slice::len
   let v = match safe_div(20, 4) { Ok(n) -> n, Err(_) -> 0 }
   let opt = Some(100) |> option::map(|n| n + 1)
   print_int(total + v + describe(opt))

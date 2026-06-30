@@ -11,7 +11,7 @@ type Json =
     | Null
     | Bool(Bool)
     | Num(Int)
-    | Arr { items: List<Json> }
+    | Arr { items: Slice<Json> }
 
 fn main() -> Unit {
     // Literal patterns + a required wildcard (Int is an infinite domain). The
@@ -47,7 +47,7 @@ fn main() -> Unit {
             .Null -> "null"
             .Bool(b) -> if b { "true" } else { "false" }
             .Num(v) -> if v == 0 { "zero-num" } else { "num" }
-            .Arr { items } -> if (items |> list::len) == 0 { "empty-arr" } else { "arr" }
+            .Arr { items } -> if (items |> slice::len) == 0 { "empty-arr" } else { "arr" }
         }
     }
     debug::printf("{} {} {}\n",

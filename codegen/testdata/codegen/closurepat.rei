@@ -8,6 +8,6 @@ fn apply2(f: fn((Int, Int)) -> Int, p: (Int, Int)) -> Int {
 fn main() -> Unit {
     let add: fn((Int, Int)) -> Int = |(a, b)| a + b
     let pairs = [(1, 2), (3, 4)]
-    let sums = list::map(pairs, |(a, b)| a + b)
-    print_int(apply2(add, (10, 20)) + list::len(sums))
+    let sums = slice::map(pairs, |(a, b)| a + b)
+    print_int(apply2(add, (10, 20)) + slice::len(sums))
 }

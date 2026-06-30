@@ -45,7 +45,7 @@ constraint inference.
 
 ```
 T ::= Int | Float | String | Bool | Byte | Unit          -- primitives
-    | List<T> | Map<T, T> | (T, …, T)                     -- builtins, tuples
+    | Slice<T> | Map<T, T> | (T, …, T)                     -- builtins, tuples
     | fn(T, …) -> T                                       -- functions
     | &T | &mut T                                         -- references
     | C<T, …>                                             -- nominal: record / ADT / interface ctor C
@@ -82,7 +82,7 @@ forms must be **checked**, because synthesis alone is ambiguous:
 | `Type.Variant(args)` | synth | owning type explicit |
 | bare `Ok/Err/Some/None` | synth (partial) | `None : Option<?a>`, `Ok(x) : Result<T, ?e>` — leaves `?` to be pinned by check/unify or ascription |
 | `match`, `if` | check vs `T` | every branch `check(·, T)`; in synth, all branches synth and **unify** |
-| `[e…]` list literal | check vs `List<T>` preferred | else synth from elements (must unify) |
+| `[e…]` list literal | check vs `Slice<T>` preferred | else synth from elements (must unify) |
 | `(e₁,…,eₙ)` tuple (n≥2) | synth (or check vs `(T₁,…,Tₙ)`) | componentwise; result `(synth e₁, …, synth eₙ)` |
 | record `R{f:v…}` / update `{..b, f:v}` | synth | literal: fields checked vs `R`'s declared types; update: `b:R`, overrides checked, result `R` |
 | `(e : T)` ascription | — | `check(e, T)`, result `T` |
@@ -126,10 +126,10 @@ Constraints are a fixed, small set (the representation used for checking + codeg
 A `where` clause states them; it adds **no** type-parameter list (vars stay implicit):
 
 ```rei
-fn largest(xs: List<a>) -> Option<a>  where a: Ord                          { … }
+fn largest(xs: Slice<a>) -> Option<a>  where a: Ord                          { … }
 //  → func Largest[A cmp.Ordered](xs []A) Option[A]
-fn group(xs: List<a>, key: fn(a)->k) -> Map<k, List<a>>  where k: Comparable { … }
-fn render(xs: List<a>) -> String  where a: Show + Drawable                  { … }
+fn group(xs: Slice<a>, key: fn(a)->k) -> Map<k, Slice<a>>  where k: Comparable { … }
+fn render(xs: Slice<a>) -> String  where a: Show + Drawable                  { … }
 ```
 
 Rules:
@@ -151,7 +151,7 @@ Rules:
   omit it and you get the usual "add the bound" error.
 
 ```rei
-fn keys(m: Map<k, v>) -> List<k>  where k: Comparable { … }   // satisfies Map's own k: Comparable
+fn keys(m: Map<k, v>) -> Slice<k>  where k: Comparable { … }   // satisfies Map's own k: Comparable
 // → func Keys[K comparable, V any](m map[K]V) []K
 ```
 
@@ -176,8 +176,8 @@ Rules:
   different types do **not** auto-join: you annotate the expected type, or — with no
   expected type — it is a unify error.
 - Assignability is **not** general subtyping and does **not** distribute through
-  constructors. `List<Circle>` is **not** `List<Show>` (exactly as Go's `[]Circle` is not
-  `[]io.Reader`); a heterogeneous `List<Show>` is built by coercing **each element**, as a
+  constructors. `Slice<Circle>` is **not** `Slice<Show>` (exactly as Go's `[]Circle` is not
+  `[]io.Reader`); a heterogeneous `Slice<Show>` is built by coercing **each element**, as a
   Go `[]Show{…}` literal does. There is no variance.
 - The coercion is **unique** — the target interface is always known at the checking
   position — and lowers to a plain Go interface assignment (boxing the concrete value),
@@ -206,7 +206,7 @@ chain only in an `Option`-returning fn (no implicit Option↔Result bridge).
 | `x` | — | `x : T` |
 | `.Variant(p…)` / `Type.Variant(p…)` | `T` is the owning ADT; variant ∈ it | fields → `p…` |
 | `(p₁,…)` | `T = (T₁,…)` | componentwise |
-| `[p…, ..rest]` | `T = List<E>` | elems `:E`, `rest:List<E>` |
+| `[p…, ..rest]` | `T = Slice<E>` | elems `:E`, `rest:Slice<E>` |
 | `p₁ \| p₂` | both against `T`, **same bindings & types** | the shared bindings |
 | `x @ p` | `p` against `T` | `x : T` plus `p`'s bindings |
 
@@ -305,8 +305,8 @@ lists, no `func (r R) M()`, no `interface{…}` literals).
 - **Assignability (Go's rule, not subtyping)**: a concrete value flows into an interface-typed slot
   — argument, binding, or list element — when it structurally satisfies the interface, with no cast
   (STATICS §6, `C-Iface`). It is the only non-identity coercion, it is checked wherever the target
-  type is known, and it does **not** lift to composites: `List<Square>` is not a `List<Area>`; a
-  heterogeneous `List<Area>` is built by coercing each element, exactly as Go's `[]Area{…}`.
+  type is known, and it does **not** lift to composites: `Slice<Square>` is not a `Slice<Area>`; a
+  heterogeneous `Slice<Area>` is built by coercing each element, exactly as Go's `[]Area{…}`.
 - **Generic interfaces**: `interface Iterator<a> { fn next(&mut self) -> Option<a> }` works as a
   bound (`where it: Iterator<a>` ↦ `[A any, It Iterator[A]]`) and as a value type (`Iterator<Int>`
   ↦ `Iterator[int]`). Satisfaction is checked against the **instantiated** method set: `D` is an
@@ -339,7 +339,7 @@ structurally, exactly like hand-written ones — `derive(Show)` and a hand-writt
 | rei | Go |
 |---|---|
 | `Int Float String Bool Byte Unit` | `int float64 string bool byte struct{}` |
-| `List<T>` / `Map<K,V>` / `(A,B)` | `[]T` / `map[K]V` / generated `Tuple2[A,B]` |
+| `Slice<T>` / `Map<K,V>` / `(A,B)` | `[]T` / `map[K]V` / generated `Tuple2[A,B]` |
 | `fn(A)->B` | `func(A) B` |
 | `&T` / `&mut T` | `*T` (read/write distinction erased; checked only in rei) |
 | record `type P = {…}` | `struct {…}` |
@@ -388,8 +388,8 @@ early-return form).
 ### Generic + declared bounds
 
 ```rei
-pub fn index_by(xs: List<a>, key: fn(a) -> k) -> Map<k, a>  where k: Comparable { … }
-pub fn sorted(xs: List<a>) -> List<a>  where a: Ord { … }
+pub fn index_by(xs: Slice<a>, key: fn(a) -> k) -> Map<k, a>  where k: Comparable { … }
+pub fn sorted(xs: Slice<a>) -> Slice<a>  where a: Ord { … }
 ```
 Both bounds are declared — `k: Comparable` (it's a `Map` key) and `a: Ord` — and omitting
 either is an error that names the fix.

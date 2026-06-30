@@ -79,19 +79,19 @@ func TestMapBasicUnrepresentable(t *testing.T) {
 
 // --- slices / arrays / maps -------------------------------------------------
 
-// TestMapSliceAndArray checks []T and [N]T both map to List<T> (zero-copy slice /
-// copied array), recursively mapping the element.
+// TestMapSliceAndArray checks []T maps to Slice<T> (zero-copy), while a Go fixed
+// array [N]T is unrepresentable (a value type that copies — not interchangeable
+// with []T), recursively mapping the slice element.
 func TestMapSliceAndArray(t *testing.T) {
 	p := emptyPkg()
 	slice := gotypes.NewSlice(basic(gotypes.String))
 	got := p.mapType(slice).(*types.Con)
-	if got.Name != "List" || conName(got.Args[0]) != "String" {
-		t.Errorf("[]string mapped to %s, want List<String>", got)
+	if got.Name != "Slice" || conName(got.Args[0]) != "String" {
+		t.Errorf("[]string mapped to %s, want Slice<String>", got)
 	}
 	arr := gotypes.NewArray(basic(gotypes.Int), 4)
-	gotA := p.mapType(arr).(*types.Con)
-	if gotA.Name != "List" || conName(gotA.Args[0]) != "Int" {
-		t.Errorf("[4]int mapped to %s, want List<Int>", gotA)
+	if gotA := p.mapType(arr); gotA != nil {
+		t.Errorf("[4]int mapped to %v, want nil (fixed arrays are not interchangeable with []T)", gotA)
 	}
 	// A slice of an unrepresentable element is itself unrepresentable.
 	bad := gotypes.NewSlice(basic(gotypes.Uintptr))
@@ -119,13 +119,13 @@ func TestMapMap(t *testing.T) {
 func TestMapNestedCollections(t *testing.T) {
 	p := emptyPkg()
 	m := gotypes.NewMap(basic(gotypes.String), gotypes.NewSlice(basic(gotypes.Int)))
-	got := p.mapType(m).(*types.Con) // Map<String, List<Int>>
+	got := p.mapType(m).(*types.Con) // Map<String, Slice<Int>>
 	if got.Name != "Map" {
 		t.Fatalf("want Map, got %s", got)
 	}
 	inner := got.Args[1].(*types.Con)
-	if inner.Name != "List" || conName(inner.Args[0]) != "Int" {
-		t.Errorf("inner = %s, want List<Int>", inner)
+	if inner.Name != "Slice" || conName(inner.Args[0]) != "Int" {
+		t.Errorf("inner = %s, want Slice<Int>", inner)
 	}
 }
 
@@ -165,12 +165,12 @@ func TestMapDoublePointer(t *testing.T) {
 	}
 }
 
-// TestMapSliceOfPointer checks []*T → List<Option<&T>>.
+// TestMapSliceOfPointer checks []*T → Slice<Option<&T>>.
 func TestMapSliceOfPointer(t *testing.T) {
 	p := emptyPkg()
 	sl := gotypes.NewSlice(gotypes.NewPointer(basic(gotypes.String)))
-	got := p.mapType(sl).(*types.Con) // List<Option<&String>>
-	if got.Name != "List" {
+	got := p.mapType(sl).(*types.Con) // Slice<Option<&String>>
+	if got.Name != "Slice" {
 		t.Fatalf("[]*string → %s", got)
 	}
 	opt := got.Args[0].(*types.Con)

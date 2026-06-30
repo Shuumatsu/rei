@@ -304,8 +304,8 @@ func exprStr(e Expr) string {
 		return "(as " + typeStr(e.Type) + " " + exprStr(e.X) + ")"
 	case *TupleLit:
 		return "(tuple " + exprsStr(e.Elems) + ")"
-	case *ListLit:
-		s := "(list " + exprsStr(e.Elems)
+	case *SliceLit:
+		s := "(slice " + exprsStr(e.Elems)
 		if e.HasTail {
 			s += " (.. " + exprStr(e.Tail) + ")"
 		}
@@ -475,9 +475,9 @@ func patStr(p Pattern) string {
 			parts[i] = patStr(e)
 		}
 		return "(ptuple " + strings.Join(parts, " ") + ")"
-	case *ListPat:
+	case *SlicePat:
 		var b strings.Builder
-		b.WriteString("(plist")
+		b.WriteString("(pslice")
 		for _, e := range p.Elems {
 			b.WriteString(" " + patStr(e))
 		}

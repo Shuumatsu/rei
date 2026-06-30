@@ -73,6 +73,22 @@ func computeStd() ([]stdFile, error) {
 			}
 			files = append(files, stdFile{rel: filepath.Join(m.Name, m.Name+".go"), data: []byte(goSrc)})
 		}
+		// Shipped libraries (rei.dev/std/list, …): checked WITH the prelude (they use
+		// Option/Slice) and emitted as subpackages of the shared std module, so a
+		// program's `import "rei.dev/std/list"` links against the materialized package.
+		for _, lib := range stdlib.Libraries() {
+			info, _, bag := sema.CheckModule(lib.AST, nil)
+			if bag.HasErrors() {
+				stdArtifact.err = fmt.Errorf("internal: stdlib library %q failed to type-check", lib.ImportPath)
+				return
+			}
+			goSrc, err := codegen.EmitFile(lib.Name+".rei", lib.AST, info, lib.Name)
+			if err != nil {
+				stdArtifact.err = err
+				return
+			}
+			files = append(files, stdFile{rel: filepath.Join(lib.Name, lib.Name+".go"), data: []byte(goSrc)})
+		}
 		// The Go-side FFI bridge (export direction): lets Go code fold a rei Result
 		// to/from its idiomatic (T, error). Authored in Go because it returns Go's
 		// native multi-value, which rei cannot express — the mirror of the rei-side

@@ -179,13 +179,13 @@ fn upper_ident_state(state: combinator::ParseState) -> Result<combinator::Parsed
     }
 }
 
-fn parse_type_args_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::TypeExpr>>, combinator::ParseError> {
+fn parse_type_args_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::TypeExpr>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .Gt | .ShiftRight | .GreaterEq | .ShiftRightEq -> {
             use close <- result::try(close_angle_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::TypeExpr>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::TypeExpr>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_type_state(soft.state))
@@ -221,10 +221,10 @@ fn finish_named_type(module: Option<String>, name: ast::Token, state: combinator
             use args <- result::try(parse_type_args_state(open.state))
             Ok(combinator::Parsed {
                 value: ast::TypeExpr {
-                    span: span(name.span.start, if list::len(args.value) == 0 {
+                    span: span(name.span.start, if slice::len(args.value) == 0 {
                         name.span.end
                     } else {
-                        args.value[list::len(args.value) - 1].span.end
+                        args.value[slice::len(args.value) - 1].span.end
                     }),
                     kind: ast::TypeKind::NamedType {
                         module,
@@ -241,7 +241,7 @@ fn finish_named_type(module: Option<String>, name: ast::Token, state: combinator
                 kind: ast::TypeKind::NamedType {
                     module,
                     name: name.lit,
-                    args: ([] : List<ast::TypeExpr>)
+                    args: ([] : Slice<ast::TypeExpr>)
                 }
             },
             state
@@ -249,12 +249,12 @@ fn finish_named_type(module: Option<String>, name: ast::Token, state: combinator
     }
 }
 
-fn parse_type_list_state(state: combinator::ParseState, closing: ast::TokenKind) -> Result<combinator::Parsed<List<ast::TypeExpr>>, combinator::ParseError> {
+fn parse_type_list_state(state: combinator::ParseState, closing: ast::TokenKind) -> Result<combinator::Parsed<Slice<ast::TypeExpr>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     if token.kind == closing {
         use close <- result::try(take_state(soft.state))
-        Ok(combinator::Parsed { value: ([] : List<ast::TypeExpr>), state: close.state })
+        Ok(combinator::Parsed { value: ([] : Slice<ast::TypeExpr>), state: close.state })
     } else {
         use first <- result::try(parse_type_state(soft.state))
         use after <- result::try(skip_soft_state(first.state))
@@ -378,13 +378,13 @@ fn parse_type() -> combinator::Parser<ast::TypeExpr> {
     |state| parse_type_state(state)
 }
 
-fn parse_type_params_tail(state: combinator::ParseState) -> Result<combinator::Parsed<List<String>>, combinator::ParseError> {
+fn parse_type_params_tail(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<String>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .Gt | .ShiftRight | .GreaterEq | .ShiftRightEq -> {
             use close <- result::try(close_angle_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<String>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<String>), state: close.state })
         }
         _ -> {
             use name <- result::try(lower_ident_state(soft.state))
@@ -406,14 +406,14 @@ fn parse_type_params_tail(state: combinator::ParseState) -> Result<combinator::P
     }
 }
 
-fn parse_opt_type_params_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<String>>, combinator::ParseError> {
+fn parse_opt_type_params_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<String>>, combinator::ParseError> {
     use token <- result::try(current(state))
     match token.kind {
         .Lt -> {
             use open <- result::try(take_state(state))
             parse_type_params_tail(open.state)
         }
-        _ -> Ok(combinator::Parsed { value: ([] : List<String>), state })
+        _ -> Ok(combinator::Parsed { value: ([] : Slice<String>), state })
     }
 }
 
@@ -431,13 +431,13 @@ fn parse_param_state(state: combinator::ParseState) -> Result<combinator::Parsed
     })
 }
 
-fn parse_params_tail(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Param>>, combinator::ParseError> {
+fn parse_params_tail(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Param>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RParen -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Param>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Param>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_param_state(soft.state))
@@ -459,12 +459,12 @@ fn parse_params_tail(state: combinator::ParseState) -> Result<combinator::Parsed
     }
 }
 
-fn parse_param_list_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Param>>, combinator::ParseError> {
+fn parse_param_list_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Param>>, combinator::ParseError> {
     use open <- result::try(expect_state(ast::TokenKind::LParen, state))
     parse_params_tail(open.state)
 }
 
-fn parse_constraint_list_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::TypeExpr>>, combinator::ParseError> {
+fn parse_constraint_list_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::TypeExpr>>, combinator::ParseError> {
     use first <- result::try(parse_type_state(state))
     use token <- result::try(current(first.state))
     match token.kind {
@@ -481,10 +481,10 @@ fn parse_bound_state(state: combinator::ParseState) -> Result<combinator::Parsed
     use name <- result::try(lower_ident_state(state))
     use colon <- result::try(expect_state(ast::TokenKind::Colon, name.state))
     use constraints <- result::try(parse_constraint_list_state(colon.state))
-    let end = if list::len(constraints.value) == 0 {
+    let end = if slice::len(constraints.value) == 0 {
         name.value.span.end
     } else {
-        constraints.value[list::len(constraints.value) - 1].span.end
+        constraints.value[slice::len(constraints.value) - 1].span.end
     }
     Ok(combinator::Parsed {
         value: ast::Bound {
@@ -496,7 +496,7 @@ fn parse_bound_state(state: combinator::ParseState) -> Result<combinator::Parsed
     })
 }
 
-fn parse_bounds_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Bound>>, combinator::ParseError> {
+fn parse_bounds_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Bound>>, combinator::ParseError> {
     use first <- result::try(parse_bound_state(state))
     use token <- result::try(current(first.state))
     match token.kind {
@@ -509,14 +509,14 @@ fn parse_bounds_tail_state(state: combinator::ParseState) -> Result<combinator::
     }
 }
 
-fn parse_opt_bounds_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Bound>>, combinator::ParseError> {
+fn parse_opt_bounds_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Bound>>, combinator::ParseError> {
     use token <- result::try(current(state))
     match token.kind {
         .Where -> {
             use where_token <- result::try(take_state(state))
             parse_bounds_tail_state(where_token.state)
         }
-        _ -> Ok(combinator::Parsed { value: ([] : List<ast::Bound>), state })
+        _ -> Ok(combinator::Parsed { value: ([] : Slice<ast::Bound>), state })
     }
 }
 
@@ -534,13 +534,13 @@ fn parse_field_state(state: combinator::ParseState) -> Result<combinator::Parsed
     })
 }
 
-fn parse_fields_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Field>>, combinator::ParseError> {
+fn parse_fields_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Field>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Field>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Field>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_field_state(soft.state))
@@ -562,7 +562,7 @@ fn parse_fields_tail_state(state: combinator::ParseState) -> Result<combinator::
     }
 }
 
-fn parse_record_fields_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Field>>, combinator::ParseError> {
+fn parse_record_fields_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Field>>, combinator::ParseError> {
     use open <- result::try(expect_state(ast::TokenKind::LBrace, state))
     parse_fields_tail_state(open.state)
 }
@@ -574,17 +574,17 @@ fn parse_variant_state(state: combinator::ParseState) -> Result<combinator::Pars
         .LParen -> {
             use open <- result::try(take_state(name.state))
             use types <- result::try(parse_type_list_state(open.state, ast::TokenKind::RParen))
-            let fields = list::map(types.value, |ty| ast::Field {
+            let fields = slice::map(types.value, |ty| ast::Field {
                 span: ty.span,
                 name: "",
                 ty
             })
             Ok(combinator::Parsed {
                 value: ast::Variant {
-                    span: span(name.value.span.start, if list::len(types.value) == 0 {
+                    span: span(name.value.span.start, if slice::len(types.value) == 0 {
                         name.value.span.end
                     } else {
-                        types.value[list::len(types.value) - 1].span.end
+                        types.value[slice::len(types.value) - 1].span.end
                     }),
                     name: name.value.lit,
                     fields,
@@ -597,10 +597,10 @@ fn parse_variant_state(state: combinator::ParseState) -> Result<combinator::Pars
             use fields <- result::try(parse_record_fields_state(name.state))
             Ok(combinator::Parsed {
                 value: ast::Variant {
-                    span: span(name.value.span.start, if list::len(fields.value) == 0 {
+                    span: span(name.value.span.start, if slice::len(fields.value) == 0 {
                         name.value.span.end
                     } else {
-                        fields.value[list::len(fields.value) - 1].span.end
+                        fields.value[slice::len(fields.value) - 1].span.end
                     }),
                     name: name.value.lit,
                     fields: fields.value,
@@ -613,7 +613,7 @@ fn parse_variant_state(state: combinator::ParseState) -> Result<combinator::Pars
             value: ast::Variant {
                 span: name.value.span,
                 name: name.value.lit,
-                fields: ([] : List<ast::Field>),
+                fields: ([] : Slice<ast::Field>),
                 is_record: false
             },
             state: name.state
@@ -621,7 +621,7 @@ fn parse_variant_state(state: combinator::ParseState) -> Result<combinator::Pars
     }
 }
 
-fn parse_variants_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Variant>>, combinator::ParseError> {
+fn parse_variants_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Variant>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
@@ -631,7 +631,7 @@ fn parse_variants_tail_state(state: combinator::ParseState) -> Result<combinator
             use rest <- result::try(parse_variants_tail_state(variant.state))
             Ok(combinator::Parsed { value: [variant.value, ..rest.value], state: rest.state })
         }
-        _ -> Ok(combinator::Parsed { value: ([] : List<ast::Variant>), state: soft.state })
+        _ -> Ok(combinator::Parsed { value: ([] : Slice<ast::Variant>), state: soft.state })
     }
 }
 
@@ -649,20 +649,20 @@ fn parse_sum_body_state(state: combinator::ParseState) -> Result<combinator::Par
     let variants = [first.value, ..rest.value]
     Ok(combinator::Parsed {
         value: ast::TypeBody {
-            span: span(first.value.span.start, variants[list::len(variants) - 1].span.end),
+            span: span(first.value.span.start, variants[slice::len(variants) - 1].span.end),
             kind: ast::TypeBodyKind::SumBody(variants)
         },
         state: rest.state
     })
 }
 
-fn parse_derives_names_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<String>>, combinator::ParseError> {
+fn parse_derives_names_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<String>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RParen -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<String>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<String>), state: close.state })
         }
         _ -> {
             use name <- result::try(upper_ident_state(soft.state))
@@ -683,7 +683,7 @@ fn parse_derives_names_state(state: combinator::ParseState) -> Result<combinator
     }
 }
 
-fn parse_opt_derives_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<String>>, combinator::ParseError> {
+fn parse_opt_derives_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<String>>, combinator::ParseError> {
     use token <- result::try(current(state))
     match token.kind {
         .Derive -> {
@@ -691,7 +691,7 @@ fn parse_opt_derives_state(state: combinator::ParseState) -> Result<combinator::
             use open <- result::try(expect_state(ast::TokenKind::LParen, derive_token.state))
             parse_derives_names_state(open.state)
         }
-        _ -> Ok(combinator::Parsed { value: ([] : List<String>), state })
+        _ -> Ok(combinator::Parsed { value: ([] : Slice<String>), state })
     }
 }
 
@@ -730,10 +730,10 @@ fn parse_type_decl_state(is_pub: Bool, start: ast::Token, state: combinator::Par
         .LBrace -> match parse_record_fields_state(soft.state) {
             .Ok(fields) -> Ok(combinator::Parsed {
                 value: ast::TypeBody {
-                    span: span(next.span.start, if list::len(fields.value) == 0 {
+                    span: span(next.span.start, if slice::len(fields.value) == 0 {
                         next.span.end
                     } else {
-                        fields.value[list::len(fields.value) - 1].span.end
+                        fields.value[slice::len(fields.value) - 1].span.end
                     }),
                     kind: ast::TypeBodyKind::RecordBody(fields.value)
                 },
@@ -824,12 +824,12 @@ fn parse_receiver_state(state: combinator::ParseState) -> Result<combinator::Par
     }
 }
 
-fn parse_method_params_after_receiver_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Param>>, combinator::ParseError> {
+fn parse_method_params_after_receiver_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Param>>, combinator::ParseError> {
     use token <- result::try(current(state))
     match token.kind {
         .RParen -> {
             use close <- result::try(take_state(state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Param>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Param>), state: close.state })
         }
         .Comma -> {
             use comma <- result::try(take_state(state))
@@ -859,13 +859,13 @@ fn parse_method_sig_state(state: combinator::ParseState) -> Result<combinator::P
     })
 }
 
-fn parse_method_sigs_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::MethodSig>>, combinator::ParseError> {
+fn parse_method_sigs_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::MethodSig>>, combinator::ParseError> {
     use soft <- result::try(skip_separators_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::MethodSig>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::MethodSig>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_method_sig_state(soft.state))
@@ -875,7 +875,7 @@ fn parse_method_sigs_state(state: combinator::ParseState) -> Result<combinator::
     }
 }
 
-fn parse_embeds_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::TypeExpr>>, combinator::ParseError> {
+fn parse_embeds_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::TypeExpr>>, combinator::ParseError> {
     use first <- result::try(parse_type_state(state))
     use token <- result::try(current(first.state))
     match token.kind {
@@ -898,7 +898,7 @@ fn parse_interface_decl_state(is_pub: Bool, start: ast::Token, state: combinator
             .Ok(colon) -> parse_embeds_tail_state(colon.state)
         }
         _ -> Ok(combinator::Parsed {
-            value: ([] : List<ast::TypeExpr>),
+            value: ([] : Slice<ast::TypeExpr>),
             state: params.state
         })
     }
@@ -983,13 +983,13 @@ fn parse_method_state(state: combinator::ParseState) -> Result<combinator::Parse
     })
 }
 
-fn parse_methods_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Method>>, combinator::ParseError> {
+fn parse_methods_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Method>>, combinator::ParseError> {
     use soft <- result::try(skip_separators_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Method>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Method>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_method_state(soft.state))
@@ -1098,7 +1098,7 @@ fn parse_import_state(state: combinator::ParseState) -> Result<combinator::Parse
     }
 }
 
-fn parse_imports_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::ImportDecl>>, combinator::ParseError> {
+fn parse_imports_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::ImportDecl>>, combinator::ParseError> {
     use soft <- result::try(skip_separators_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
@@ -1108,15 +1108,15 @@ fn parse_imports_state(state: combinator::ParseState) -> Result<combinator::Pars
             use rest <- result::try(parse_imports_state(separated.state))
             Ok(combinator::Parsed { value: [first.value, ..rest.value], state: rest.state })
         }
-        _ -> Ok(combinator::Parsed { value: ([] : List<ast::ImportDecl>), state: soft.state })
+        _ -> Ok(combinator::Parsed { value: ([] : Slice<ast::ImportDecl>), state: soft.state })
     }
 }
 
-fn parse_decls_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Decl>>, combinator::ParseError> {
+fn parse_decls_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Decl>>, combinator::ParseError> {
     use soft <- result::try(skip_separators_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
-        .Eof -> Ok(combinator::Parsed { value: ([] : List<ast::Decl>), state: soft.state })
+        .Eof -> Ok(combinator::Parsed { value: ([] : Slice<ast::Decl>), state: soft.state })
         _ -> {
             use first <- result::try(parse_decl_state(soft.state))
             use after <- result::try(skip_separators_state(first.state))
@@ -1178,10 +1178,10 @@ fn parse_record_pattern_state(state: combinator::ParseState) -> Result<combinato
     use fields <- result::try(parse_field_pats_tail_state(open.state))
     Ok(combinator::Parsed {
         value: ast::Pattern {
-            span: span(open.value.span.start, if list::len(fields.value) == 0 {
+            span: span(open.value.span.start, if slice::len(fields.value) == 0 {
                 open.value.span.end
             } else {
-                fields.value[list::len(fields.value) - 1].span.end
+                fields.value[slice::len(fields.value) - 1].span.end
             }),
             kind: ast::PatternKind::RecordPat(fields.value)
         },
@@ -1189,19 +1189,19 @@ fn parse_record_pattern_state(state: combinator::ParseState) -> Result<combinato
     })
 }
 
-fn parse_list_patterns_state(state: combinator::ParseState) -> Result<combinator::Parsed<(List<ast::Pattern>, Option<String>)>, combinator::ParseError> {
+fn parse_list_patterns_state(state: combinator::ParseState) -> Result<combinator::Parsed<(Slice<ast::Pattern>, Option<String>)>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBracket -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: (([] : List<ast::Pattern>), None), state: close.state })
+            Ok(combinator::Parsed { value: (([] : Slice<ast::Pattern>), None), state: close.state })
         }
         .DotDot -> {
             use dots <- result::try(take_state(soft.state))
             use rest <- result::try(lower_ident_state(dots.state))
             use close <- result::try(expect_state(ast::TokenKind::RBracket, rest.state))
-            Ok(combinator::Parsed { value: (([] : List<ast::Pattern>), Some(rest.value.lit)), state: close.state })
+            Ok(combinator::Parsed { value: (([] : Slice<ast::Pattern>), Some(rest.value.lit)), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_pattern_state(soft.state))
@@ -1235,13 +1235,13 @@ fn parse_list_pattern_state(state: combinator::ParseState) -> Result<combinator:
     })
 }
 
-fn parse_field_pats_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::FieldPat>>, combinator::ParseError> {
+fn parse_field_pats_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::FieldPat>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::FieldPat>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::FieldPat>), state: close.state })
         }
         _ -> {
             use name <- result::try(lower_ident_state(soft.state))
@@ -1357,13 +1357,13 @@ fn parse_con_path_state(state: combinator::ParseState) -> Result<combinator::Par
     }
 }
 
-fn parse_pattern_args_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Pattern>>, combinator::ParseError> {
+fn parse_pattern_args_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Pattern>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RParen -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Pattern>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Pattern>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_pattern_state(soft.state))
@@ -1394,15 +1394,15 @@ fn parse_con_pattern_state(state: combinator::ParseState) -> Result<combinator::
             use args <- result::try(parse_pattern_args_tail_state(open.state))
             Ok(combinator::Parsed {
                 value: ast::Pattern {
-                    span: span(con.value.span.start, if list::len(args.value) == 0 {
+                    span: span(con.value.span.start, if slice::len(args.value) == 0 {
                         con.value.span.end
                     } else {
-                        args.value[list::len(args.value) - 1].span.end
+                        args.value[slice::len(args.value) - 1].span.end
                     }),
                     kind: ast::PatternKind::ConPat {
                         con: con.value,
                         args: args.value,
-                        fields: ([] : List<ast::FieldPat>)
+                        fields: ([] : Slice<ast::FieldPat>)
                     }
                 },
                 state: args.state
@@ -1413,14 +1413,14 @@ fn parse_con_pattern_state(state: combinator::ParseState) -> Result<combinator::
             use fields <- result::try(parse_field_pats_tail_state(open.state))
             Ok(combinator::Parsed {
                 value: ast::Pattern {
-                    span: span(con.value.span.start, if list::len(fields.value) == 0 {
+                    span: span(con.value.span.start, if slice::len(fields.value) == 0 {
                         con.value.span.end
                     } else {
-                        fields.value[list::len(fields.value) - 1].span.end
+                        fields.value[slice::len(fields.value) - 1].span.end
                     }),
                     kind: ast::PatternKind::ConPat {
                         con: con.value,
-                        args: ([] : List<ast::Pattern>),
+                        args: ([] : Slice<ast::Pattern>),
                         fields: fields.value
                     }
                 },
@@ -1432,8 +1432,8 @@ fn parse_con_pattern_state(state: combinator::ParseState) -> Result<combinator::
                 span: con.value.span,
                 kind: ast::PatternKind::ConPat {
                     con: con.value,
-                    args: ([] : List<ast::Pattern>),
-                    fields: ([] : List<ast::FieldPat>)
+                    args: ([] : Slice<ast::Pattern>),
+                    fields: ([] : Slice<ast::FieldPat>)
                 }
             },
             state: con.state
@@ -1538,13 +1538,13 @@ fn parse_closure_param_state(state: combinator::ParseState) -> Result<combinator
     })
 }
 
-fn parse_closure_params_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::ClosureParam>>, combinator::ParseError> {
+fn parse_closure_params_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::ClosureParam>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .Pipe -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::ClosureParam>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::ClosureParam>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_closure_param_state(soft.state))
@@ -1571,7 +1571,7 @@ fn parse_closure_state(state: combinator::ParseState) -> Result<combinator::Pars
     let params_result = match first.kind {
         .OrOr -> match take_state(state) {
             .Err(error) -> Err(error)
-            .Ok(consumed) -> Ok(combinator::Parsed { value: ([] : List<ast::ClosureParam>), state: consumed.state })
+            .Ok(consumed) -> Ok(combinator::Parsed { value: ([] : Slice<ast::ClosureParam>), state: consumed.state })
         }
         .Pipe -> match take_state(state) {
             .Err(error) -> Err(error)
@@ -1616,13 +1616,13 @@ fn parse_closure_state(state: combinator::ParseState) -> Result<combinator::Pars
     })
 }
 
-fn parse_expr_args_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Expr>>, combinator::ParseError> {
+fn parse_expr_args_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Expr>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RParen -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Expr>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Expr>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_expr_state(soft.state, 0, false, false))
@@ -1644,13 +1644,13 @@ fn parse_expr_args_tail_state(state: combinator::ParseState) -> Result<combinato
     }
 }
 
-fn parse_field_inits_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::FieldInit>>, combinator::ParseError> {
+fn parse_field_inits_tail_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::FieldInit>>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::FieldInit>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::FieldInit>), state: close.state })
         }
         _ -> {
             use name <- result::try(lower_ident_state(soft.state))
@@ -1700,15 +1700,15 @@ fn parse_constructor_finish_state(con: ast::ConPath, state: combinator::ParseSta
             use args <- result::try(parse_expr_args_tail_state(open.state))
             Ok(combinator::Parsed {
                 value: ast::Expr {
-                    span: span(con.span.start, if list::len(args.value) == 0 {
+                    span: span(con.span.start, if slice::len(args.value) == 0 {
                         con.span.end
                     } else {
-                        args.value[list::len(args.value) - 1].span.end
+                        args.value[slice::len(args.value) - 1].span.end
                     }),
                     kind: ast::ExprKind::ConstructorExpr {
                         con,
                         args: args.value,
-                        fields: ([] : List<ast::FieldInit>),
+                        fields: ([] : Slice<ast::FieldInit>),
                         has_parens: true
                     }
                 },
@@ -1721,8 +1721,8 @@ fn parse_constructor_finish_state(con: ast::ConPath, state: combinator::ParseSta
                     span: con.span,
                     kind: ast::ExprKind::ConstructorExpr {
                         con,
-                        args: ([] : List<ast::Expr>),
-                        fields: ([] : List<ast::FieldInit>),
+                        args: ([] : Slice<ast::Expr>),
+                        fields: ([] : Slice<ast::FieldInit>),
                         has_parens: false
                     }
                 },
@@ -1733,14 +1733,14 @@ fn parse_constructor_finish_state(con: ast::ConPath, state: combinator::ParseSta
             use fields <- result::try(parse_field_inits_tail_state(open.state))
             Ok(combinator::Parsed {
                 value: ast::Expr {
-                    span: span(con.span.start, if list::len(fields.value) == 0 {
+                    span: span(con.span.start, if slice::len(fields.value) == 0 {
                         con.span.end
                     } else {
-                        fields.value[list::len(fields.value) - 1].span.end
+                        fields.value[slice::len(fields.value) - 1].span.end
                     }),
                     kind: ast::ExprKind::ConstructorExpr {
                         con,
-                        args: ([] : List<ast::Expr>),
+                        args: ([] : Slice<ast::Expr>),
                         fields: fields.value,
                         has_parens: false
                     }
@@ -1753,8 +1753,8 @@ fn parse_constructor_finish_state(con: ast::ConPath, state: combinator::ParseSta
                 span: con.span,
                 kind: ast::ExprKind::ConstructorExpr {
                     con,
-                    args: ([] : List<ast::Expr>),
-                    fields: ([] : List<ast::FieldInit>),
+                    args: ([] : Slice<ast::Expr>),
+                    fields: ([] : Slice<ast::FieldInit>),
                     has_parens: false
                 }
             },
@@ -1785,10 +1785,10 @@ fn parse_upper_expr_state(state: combinator::ParseState, no_struct: Bool) -> Res
             }
             Ok(combinator::Parsed {
                 value: ast::Expr {
-                    span: span(first.value.span.start, if list::len(fields.value) == 0 {
+                    span: span(first.value.span.start, if slice::len(fields.value) == 0 {
                         first.value.span.end
                     } else {
-                        fields.value[list::len(fields.value) - 1].span.end
+                        fields.value[slice::len(fields.value) - 1].span.end
                     }),
                     kind: ast::ExprKind::RecordExpr { ty, fields: fields.value }
                 },
@@ -1863,10 +1863,10 @@ fn parse_ident_expr_state(state: combinator::ParseState, no_struct: Bool) -> Res
                             }
                             Ok(combinator::Parsed {
                                 value: ast::Expr {
-                                    span: span(first.value.span.start, if list::len(fields.value) == 0 {
+                                    span: span(first.value.span.start, if slice::len(fields.value) == 0 {
                                         owner_name.value.span.end
                                     } else {
-                                        fields.value[list::len(fields.value) - 1].span.end
+                                        fields.value[slice::len(fields.value) - 1].span.end
                                     }),
                                     kind: ast::ExprKind::RecordExpr { ty, fields: fields.value }
                                 },
@@ -1954,14 +1954,14 @@ fn parse_paren_expr_state(state: combinator::ParseState) -> Result<combinator::P
     }
 }
 
-fn parse_list_items_state(state: combinator::ParseState) -> Result<combinator::Parsed<(List<ast::Expr>, Option<ast::Expr>)>, combinator::ParseError> {
+fn parse_list_items_state(state: combinator::ParseState) -> Result<combinator::Parsed<(Slice<ast::Expr>, Option<ast::Expr>)>, combinator::ParseError> {
     use soft <- result::try(skip_soft_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBracket -> {
             use close <- result::try(take_state(soft.state))
             Ok(combinator::Parsed {
-                value: (([] : List<ast::Expr>), None),
+                value: (([] : Slice<ast::Expr>), None),
                 state: close.state
             })
         }
@@ -1970,7 +1970,7 @@ fn parse_list_items_state(state: combinator::ParseState) -> Result<combinator::P
             use tail <- result::try(parse_expr_state(dots.state, 0, false, false))
             use close <- result::try(expect_state(ast::TokenKind::RBracket, tail.state))
             Ok(combinator::Parsed {
-                value: (([] : List<ast::Expr>), Some(tail.value)),
+                value: (([] : Slice<ast::Expr>), Some(tail.value)),
                 state: close.state
             })
         }
@@ -2009,13 +2009,13 @@ fn parse_list_expr_state(state: combinator::ParseState) -> Result<combinator::Pa
     })
 }
 
-fn parse_match_arms_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::MatchArm>>, combinator::ParseError> {
+fn parse_match_arms_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::MatchArm>>, combinator::ParseError> {
     use soft <- result::try(skip_separators_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::MatchArm>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::MatchArm>), state: close.state })
         }
         _ -> {
             use pat <- result::try(parse_pattern_state(soft.state))
@@ -2256,10 +2256,10 @@ fn parse_postfix_state(left: ast::Expr, state: combinator::ParseState, no_struct
             use open <- result::try(take_state(state))
             use args <- result::try(parse_expr_args_tail_state(open.state))
             let expr = ast::Expr {
-                span: span(left.span.start, if list::len(args.value) == 0 {
+                span: span(left.span.start, if slice::len(args.value) == 0 {
                     left.span.end
                 } else {
-                    args.value[list::len(args.value) - 1].span.end
+                    args.value[slice::len(args.value) - 1].span.end
                 }),
                 kind: ast::ExprKind::CallExpr { callee: left, args: args.value }
             }
@@ -2425,7 +2425,7 @@ fn parse_let_stmt_state(state: combinator::ParseState) -> Result<combinator::Par
     })
 }
 
-fn parse_use_patterns_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Pattern>>, combinator::ParseError> {
+fn parse_use_patterns_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Pattern>>, combinator::ParseError> {
     use first <- result::try(parse_pattern_state(state))
     use token <- result::try(current(first.state))
     match token.kind {
@@ -2491,13 +2491,13 @@ fn parse_stmt_state(state: combinator::ParseState) -> Result<combinator::Parsed<
     }
 }
 
-fn parse_block_stmts_state(state: combinator::ParseState) -> Result<combinator::Parsed<List<ast::Stmt>>, combinator::ParseError> {
+fn parse_block_stmts_state(state: combinator::ParseState) -> Result<combinator::Parsed<Slice<ast::Stmt>>, combinator::ParseError> {
     use soft <- result::try(skip_separators_state(state))
     use token <- result::try(current(soft.state))
     match token.kind {
         .RBrace -> {
             use close <- result::try(take_state(soft.state))
-            Ok(combinator::Parsed { value: ([] : List<ast::Stmt>), state: close.state })
+            Ok(combinator::Parsed { value: ([] : Slice<ast::Stmt>), state: close.state })
         }
         _ -> {
             use first <- result::try(parse_stmt_state(soft.state))
@@ -2524,10 +2524,10 @@ fn parse_block_state(state: combinator::ParseState) -> Result<combinator::Parsed
     use stmts <- result::try(parse_block_stmts_state(open.state))
     Ok(combinator::Parsed {
         value: ast::Block {
-            span: span(open.value.span.start, if list::len(stmts.value) == 0 {
+            span: span(open.value.span.start, if slice::len(stmts.value) == 0 {
                 open.value.span.end
             } else {
-                stmts.value[list::len(stmts.value) - 1].span.end
+                stmts.value[slice::len(stmts.value) - 1].span.end
             }),
             stmts: stmts.value
         },
@@ -2550,7 +2550,7 @@ fn parse_module_state(state: combinator::ParseState) -> Result<combinator::Parse
     })
 }
 
-pub fn parse(tokens: List<ast::Token>) -> Result<ast::Module, combinator::ParseError> {
+pub fn parse(tokens: Slice<ast::Token>) -> Result<ast::Module, combinator::ParseError> {
     use parsed <- result::try(parse_module_state(combinator::initial(tokens)))
     Ok(parsed.value)
 }

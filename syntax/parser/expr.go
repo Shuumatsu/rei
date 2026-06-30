@@ -215,12 +215,31 @@ func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 		case token.LBRACK:
 			p.advance()
 			p.pushSuppress(true)
-			idx := p.parseExpr()
-			p.popSuppress()
-			p.expect(token.RBRACK)
-			n := &ast.Index{Recv: e, Index: idx}
-			n.NewSpanInto(s, p.prevEnd())
-			e = n
+			// `recv[lo]` (element index) vs `recv[lo..hi]` / `recv[lo..=hi]` (range
+			// slice). Either bound may be omitted: `[..hi]`, `[lo..]`, `[..]`.
+			var low ast.Expr
+			if !p.is(token.DOTDOT) && !p.is(token.DOTDOTEQ) {
+				low = p.parseExpr()
+			}
+			if p.is(token.DOTDOT) || p.is(token.DOTDOTEQ) {
+				inclusive := p.is(token.DOTDOTEQ)
+				p.advance()
+				var high ast.Expr
+				if !p.is(token.RBRACK) {
+					high = p.parseExpr()
+				}
+				p.popSuppress()
+				p.expect(token.RBRACK)
+				n := &ast.SliceExpr{Recv: e, Low: low, High: high, Inclusive: inclusive}
+				n.NewSpanInto(s, p.prevEnd())
+				e = n
+			} else {
+				p.popSuppress()
+				p.expect(token.RBRACK)
+				n := &ast.Index{Recv: e, Index: low}
+				n.NewSpanInto(s, p.prevEnd())
+				e = n
+			}
 		default:
 			return e
 		}
@@ -498,7 +517,7 @@ func (p *parser) parseListExpr(start token.Pos) ast.Expr {
 	p.expect(token.LBRACK)
 	p.pushSuppress(true)
 	defer p.popSuppress()
-	n := &ast.ListLit{}
+	n := &ast.SliceLit{}
 	for !p.is(token.RBRACK) && !p.is(token.EOF) {
 		if _, ok := p.accept(token.DOTDOT); ok {
 			n.HasTail = true

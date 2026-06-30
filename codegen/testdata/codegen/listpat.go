@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-func reilib_list_len[A any](xs []A) int { return len(xs) }
+func reilib_slice_len[A any](xs []A) int { return len(xs) }
 
 func classify(xs []int) int {
 	__m1 := xs
@@ -23,7 +23,7 @@ func classify(xs []int) int {
 		_ = y
 		rest := __m1[2:]
 		_ = rest
-		return x + y + reilib_list_len[int](rest)
+		return x + y + reilib_slice_len[int](rest)
 	}
 	return 99
 }

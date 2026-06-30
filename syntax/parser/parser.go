@@ -1168,7 +1168,7 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 	case token.LBRACE:
 		return p.parseRecordPattern(start)
 	case token.LBRACK:
-		return p.parseListPattern(start)
+		return p.parseSlicePattern(start)
 	default:
 		t := p.at()
 		p.expected("a pattern")
@@ -1294,11 +1294,11 @@ func (p *parser) parseTuplePattern(start token.Pos) ast.Pattern {
 	return tp
 }
 
-func (p *parser) parseListPattern(start token.Pos) ast.Pattern {
+func (p *parser) parseSlicePattern(start token.Pos) ast.Pattern {
 	p.expect(token.LBRACK)
 	p.pushSuppress(true)
 	defer p.popSuppress()
-	lp := &ast.ListPat{}
+	lp := &ast.SlicePat{}
 	for !p.is(token.RBRACK) && !p.is(token.EOF) {
 		if _, ok := p.accept(token.DOTDOT); ok {
 			lp.HasRest = true

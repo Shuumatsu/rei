@@ -212,7 +212,7 @@ func TestPatterns(t *testing.T) {
 		{"fn f()->Int{ match x { Some(y) -> y, None -> 0 } }", "(arm (pcon Some (bind y)) y)"},
 		{"fn f()->Int{ match x { .Circle(r) -> r } }", "(arm (pcon .Circle (bind r)) r)"},
 		{"fn f()->Int{ match x { (a, b) -> a } }", "(arm (ptuple (bind a) (bind b)) a)"},
-		{"fn f()->Int{ match x { [h, ..t] -> h } }", "(arm (plist (bind h) (.. t)) h)"},
+		{"fn f()->Int{ match x { [h, ..t] -> h } }", "(arm (pslice (bind h) (.. t)) h)"},
 		{"fn f()->Int{ match x { 1 | 2 | 3 -> 0, _ -> 1 } }", "(arm (por (plit 1) (plit 2) (plit 3)) (int 0))"},
 		{"fn f()->Int{ match x { whole @ Some(y) -> y } }", "(arm (as whole (pcon Some (bind y))) y)"},
 	}

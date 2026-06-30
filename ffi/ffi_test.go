@@ -11,7 +11,7 @@ import (
 // TestVariadicFmtSurfaces proves REVIEW.md #18: a variadic Go function is no
 // longer silently dropped. Importing "fmt" surfaces its variadic functions
 // (Printf/Println/Sprintf/Errorf, …), each marked Variadic with its trailing
-// `...U` surfaced as the ELEMENT type U (not a List<U>) — variadics are a
+// `...U` surfaced as the ELEMENT type U (not a Slice<U>) — variadics are a
 // call-site feature. fmt's `...any` element is Dynamic, into which any value
 // coerces (DYNAMICS §6).
 func TestVariadicFmtSurfaces(t *testing.T) {
@@ -34,18 +34,18 @@ func TestVariadicFmtSurfaces(t *testing.T) {
 			t.Fatalf("fmt.%s has no parameters", name)
 		}
 		// The trailing param is the element type U directly (Dynamic for `...any`),
-		// NOT wrapped in a List.
+		// NOT wrapped in a Slice.
 		last := sig.Params[len(sig.Params)-1]
 		con, ok := last.(*types.Con)
 		if !ok || con.Name != "Dynamic" {
-			t.Fatalf("fmt.%s trailing variadic element = %v, want Dynamic (not List<U>)", name, last)
+			t.Fatalf("fmt.%s trailing variadic element = %v, want Dynamic (not Slice<U>)", name, last)
 		}
 	}
 }
 
 // TestVariadicElementType checks the trailing `...U` surfaces as the element's own
 // rei type U directly (here `...string` → String), with Variadic set — not wrapped
-// in a List, since variadics are checked/emitted at the call site.
+// in a Slice, since variadics are checked/emitted at the call site.
 func TestVariadicElementType(t *testing.T) {
 	pkg, err := Load("path", ".") // path.Join(elem ...string) string
 	if err != nil {
@@ -58,7 +58,7 @@ func TestVariadicElementType(t *testing.T) {
 	last := sig.Params[len(sig.Params)-1]
 	el, ok := last.(*types.Con)
 	if !ok || el.Name != "String" {
-		t.Fatalf("path.Join variadic element = %v, want String (not List<String>)", last)
+		t.Fatalf("path.Join variadic element = %v, want String (not Slice<String>)", last)
 	}
 }
 

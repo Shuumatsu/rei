@@ -6,7 +6,7 @@ pub type ParseError = {
 }
 
 pub type ParseState = {
-    tokens: List<ast::Token>,
+    tokens: Slice<ast::Token>,
     index: Int,
     pending: Option<ast::Token>,
     step: Int
@@ -28,7 +28,7 @@ fn zero_span() -> ast::Span {
     ast::Span { start: p, end: p }
 }
 
-pub fn initial(tokens: List<ast::Token>) -> ParseState {
+pub fn initial(tokens: Slice<ast::Token>) -> ParseState {
     ParseState { tokens, index: 0, pending: None, step: 0 }
 }
 
@@ -76,9 +76,9 @@ pub fn optional(p: Parser<a>) -> Parser<Option<a>> {
     }
 }
 
-fn many_from(p: Parser<a>, state: ParseState) -> Result<Parsed<List<a>>, ParseError> {
+fn many_from(p: Parser<a>, state: ParseState) -> Result<Parsed<Slice<a>>, ParseError> {
     match run(p, state) {
-        .Err(_) -> Ok(Parsed { value: ([] : List<a>), state })
+        .Err(_) -> Ok(Parsed { value: ([] : Slice<a>), state })
         .Ok(parsed) -> if parsed.state.step == state.step {
             Err(ParseError {
                 span: match peek_state(state) {
@@ -97,11 +97,11 @@ fn many_from(p: Parser<a>, state: ParseState) -> Result<Parsed<List<a>>, ParseEr
     }
 }
 
-pub fn many(p: Parser<a>) -> Parser<List<a>> {
+pub fn many(p: Parser<a>) -> Parser<Slice<a>> {
     |state| many_from(p, state)
 }
 
-pub fn many1(p: Parser<a>) -> Parser<List<a>> {
+pub fn many1(p: Parser<a>) -> Parser<Slice<a>> {
     use first <- bind(p)
     use rest <- bind(many(p))
     pure([first, ..rest])
@@ -114,7 +114,7 @@ pub fn between(open: Parser<a>, body: Parser<b>, close: Parser<c>) -> Parser<b> 
     pure(value)
 }
 
-fn separated_rest(item: Parser<a>, separator: Parser<b>) -> Parser<List<a>> {
+fn separated_rest(item: Parser<a>, separator: Parser<b>) -> Parser<Slice<a>> {
     choice(
         {
             use _ <- bind(separator)
@@ -122,25 +122,25 @@ fn separated_rest(item: Parser<a>, separator: Parser<b>) -> Parser<List<a>> {
             use rest <- bind(separated_rest(item, separator))
             pure([value, ..rest])
         },
-        pure(([] : List<a>)),
+        pure(([] : Slice<a>)),
     )
 }
 
-pub fn separated(item: Parser<a>, separator: Parser<b>) -> Parser<List<a>> {
+pub fn separated(item: Parser<a>, separator: Parser<b>) -> Parser<Slice<a>> {
     choice(
         {
             use first <- bind(item)
             use rest <- bind(separated_rest(item, separator))
             pure([first, ..rest])
         },
-        pure(([] : List<a>)),
+        pure(([] : Slice<a>)),
     )
 }
 
 fn peek_state(state: ParseState) -> Result<ast::Token, ParseError> {
     match state.pending {
         .Some(token) -> Ok(token)
-        .None -> if state.index < list::len(state.tokens) {
+        .None -> if state.index < slice::len(state.tokens) {
             Ok(state.tokens[state.index])
         } else {
             Err(ParseError { span: zero_span(), expected: "token" })
@@ -191,7 +191,7 @@ pub fn token(kind: ast::TokenKind) -> Parser<ast::Token> {
     satisfy(|candidate| candidate.kind == kind, "token")
 }
 
-pub fn parse_all(p: Parser<a>, tokens: List<ast::Token>) -> Result<a, ParseError> {
+pub fn parse_all(p: Parser<a>, tokens: Slice<ast::Token>) -> Result<a, ParseError> {
     use parsed <- result::try(run(p, initial(tokens)))
     use _ <- result::try(run(token(ast::TokenKind::Eof), parsed.state))
     Ok(parsed.value)

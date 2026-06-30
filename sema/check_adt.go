@@ -273,8 +273,8 @@ func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
 		c.checkConPattern(p, t)
 	case *ast.RecordPat:
 		c.checkRecordPattern(p, t)
-	case *ast.ListPat:
-		c.checkListPattern(p, t)
+	case *ast.SlicePat:
+		c.checkSlicePattern(p, t)
 	default:
 		c.bag.Errorf(posOf(p), "unsupported pattern")
 	}
@@ -435,16 +435,16 @@ func (c *checker) checkRecordPattern(p *ast.RecordPat, t types.Type) {
 	c.bindFieldPats(p.Fields, names, ftypes, paramSubVars(def.params, con.Args), def.name)
 }
 
-func (c *checker) checkListPattern(p *ast.ListPat, t types.Type) {
+func (c *checker) checkSlicePattern(p *ast.SlicePat, t types.Type) {
 	elem := c.fresh()
-	if err := types.Unify(t, &types.Con{Name: "List", Args: []types.Type{elem}}); err != nil {
-		c.bag.Errorf(posOf(p), "list pattern used against non-list type %s", t)
+	if err := types.Unify(t, &types.Con{Name: "Slice", Args: []types.Type{elem}}); err != nil {
+		c.bag.Errorf(posOf(p), "slice pattern used against non-slice type %s", t)
 	}
 	for _, e := range p.Elems {
 		c.checkPattern(e, elem)
 	}
 	if p.HasRest && p.Rest != "" {
-		c.bind(p.Rest, &types.Con{Name: "List", Args: []types.Type{elem}}, false)
+		c.bind(p.Rest, &types.Con{Name: "Slice", Args: []types.Type{elem}}, false)
 	}
 }
 

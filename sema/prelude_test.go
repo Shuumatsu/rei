@@ -71,10 +71,10 @@ func TestTuples(t *testing.T) {
 }
 
 func TestListsAndCombinators(t *testing.T) {
-	if got := checkSrc(t, "fn f() -> List<Int> { [1, 2, 3] }"); got != "" {
+	if got := checkSrc(t, "fn f() -> Slice<Int> { [1, 2, 3] }"); got != "" {
 		t.Errorf("list literal errored: %s", got)
 	}
-	prog := "fn f(xs: List<Int>) -> Int { xs |> list::map(|n| n * 2) |> list::len }"
+	prog := "fn f(xs: Slice<Int>) -> Int { xs |> slice::map(|n| n * 2) |> slice::len }"
 	if got := checkSrc(t, prog); got != "" {
 		t.Errorf("list pipeline errored: %s", got)
 	}
@@ -82,7 +82,7 @@ func TestListsAndCombinators(t *testing.T) {
 		t.Errorf("option::map errored: %s", got)
 	}
 	// Type errors propagate through combinators.
-	if got := checkSrc(t, "fn f(xs: List<Int>) -> List<Bool> { xs |> list::map(|n| n * 2) }"); !strings.Contains(got, "mismatch") {
-		t.Errorf("expected a result mismatch from list::map, got: %q", got)
+	if got := checkSrc(t, "fn f(xs: Slice<Int>) -> Slice<Bool> { xs |> slice::map(|n| n * 2) }"); !strings.Contains(got, "mismatch") {
+		t.Errorf("expected a result mismatch from slice::map, got: %q", got)
 	}
 }

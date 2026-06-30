@@ -17,7 +17,7 @@ type Type interface {
 }
 
 // Con is a type constructor application: a base type (Int, Bool, …) with no
-// arguments, a builtin (List<T>, Map<K,V>), or a declared record/ADT D<τ̄>.
+// arguments, a builtin (Slice<T>, Map<K,V>), or a declared record/ADT D<τ̄>.
 type Con struct {
 	Name string
 	Args []Type

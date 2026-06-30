@@ -784,9 +784,9 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 		c.checkBlock(e.Body, expected)
 		c.record(e, c.info.Types[e.Body])
 		return
-	case *ast.ListLit:
-		if con, ok := types.Force(expected).(*types.Con); ok && con.Name == "List" && len(con.Args) == 1 {
-			c.checkList(e, con.Args[0])
+	case *ast.SliceLit:
+		if con, ok := types.Force(expected).(*types.Con); ok && con.Name == "Slice" && len(con.Args) == 1 {
+			c.checkSliceLit(e, con.Args[0])
 			return
 		}
 	case *ast.Literal:
@@ -895,10 +895,12 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 		return c.synthTuple(e)
 	case *ast.TupleField:
 		return c.synthTupleField(e)
-	case *ast.ListLit:
-		return c.synthList(e)
+	case *ast.SliceLit:
+		return c.synthSliceLit(e)
 	case *ast.Index:
 		return c.synthIndex(e)
+	case *ast.SliceExpr:
+		return c.synthSlice(e)
 	case *ast.UnsafeExpr:
 		// `unsafe { … }` has no typing rule of its own: it is its block, evaluated
 		// (the marker only relaxes the unsafe-operation restrictions). Type the body

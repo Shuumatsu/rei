@@ -49,7 +49,7 @@ Case is **semantically significant in type position**, and only there:
 
 - A `lowerIdent` in a type denotes a **type variable** (e.g. `a`, `k`, `acc`).
 - An `UpperIdent` in a type denotes a **concrete or declared type, or a type
-  constructor** (e.g. `Int`, `User`, `List`, `Option`).
+  constructor** (e.g. `Int`, `User`, `Slice`, `Option`).
 
 In value position, a `lowerIdent` denotes a binding, function, field, or module, and an
 `UpperIdent` denotes a data constructor.
@@ -83,7 +83,7 @@ union  while  for  in  break  continue  return  loop  trait  mod  test
 > (`for` / `while` / `return` / `break` / `continue`) are reserved for future versions.
 
 The following are **not** keywords; they are prelude identifiers and may be shadowed: the
-types `Int Float String Bool Byte Unit List Map Option Result Error Chan`, the interface
+types `Int Float String Bool Byte Unit Slice Map Option Result Error Chan`, the interface
 `Error`, and the constructors `Ok Err Some None True False`. There is no `Ref`:
 mutability is `let mut` together with `&` / `&mut` (§9.3, `STATICS.md` §10).
 
@@ -121,11 +121,11 @@ annotations and bounds, and lexed greedily as one token. None is a general opera
 ### 7a. `<` as type-argument bracket vs. less-than
 
 - **Type position.** `<` always opens a type-argument list. No comparison operators
-  occur in types, so there is no ambiguity: `Map<k, List<v>>` is a map type.
+  occur in types, so there is no ambiguity: `Map<k, Slice<v>>` is a map type.
 - **Glued-token splitting.** When the type parser expects a closing `>` but the next
   token is a glued `>>`, `>=`, or `>>=`, it consumes a single `>` and re-emits the
   remainder (`>`, `=`, `>=`) into the token stream. Thus the trailing `>>` in
-  `List<Option<Int>>` closes both argument lists.
+  `Slice<Option<Int>>` closes both argument lists.
 - **Expression position.** `<` is always a binary comparison operator. rei has no
   turbofish and no expression-position type instantiation: type arguments are recovered
   by inference, or supplied by ascription `(e : τ)`. Consequently `a < b` is
@@ -159,8 +159,8 @@ separator.
 > **Note.** Clause (2) is what lets a leading-`|>` pipeline continue across lines:
 > ```rei
 > shapes
-> |> list::filter(|s| visible(s))
-> |> list::map(|s| area(s))
+> |> slice::filter(|s| visible(s))
+> |> slice::map(|s| area(s))
 > ```
 
 ### 7d. Paths (`::`) and projection (`.`)
@@ -174,7 +174,7 @@ gives full resolution.
   `UpperIdent` (`Shape::Circle`), or a **static member** — an associated function, or a
   method with its receiver as the first parameter (`Counter::get : fn(Counter) -> …`) —
   when `Y` is a `lowerIdent`. Unapplied, both are first-class **function values**
-  (`list::map(Counter::get)`, `list::map(Shape::Circle)`); applied, `X::Y(ā)` is the call —
+  (`slice::map(Counter::get)`, `slice::map(Shape::Circle)`); applied, `X::Y(ā)` is the call —
   uniform function call, `Counter::get(c) ≡ c.get()` (`STATICS.md` §7). A constructor names
   the function only without its parentheses (`Shape::Circle` is `fn(Int) -> Shape`; a
   niladic `Color::Red` is the value itself).
@@ -320,7 +320,7 @@ FnType     := "fn" "(" (Type ("," Type)*)? ")" "->" Type
 TupleType  := "(" Type "," ")" | "(" Type ("," Type)+ ","? ")"   // (T,) 1-tuple; (T1, T2, …) n-tuple
 AppType    := QualName ("<" Type ("," Type)* ">")?
 TypeVar    := lowerIdent
-QualName   := (lowerIdent "::")? UpperIdent     // List, Option, http::Client, geom::Shape
+QualName   := (lowerIdent "::")? UpperIdent     // Slice, Option, http::Client, geom::Shape
 ```
 
 A `TypeVar` may not be applied (`a<…>` is illegal): there are no higher-kinded types in
@@ -352,7 +352,7 @@ Literal    := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | Un
 Path       := lowerIdent ("::" lowerIdent)*         // x, pkg::func, shape::pi; Type::member is a ConPath/static member (§7d); fields/methods are postfix . (below)
 Grouped    := "(" Expr (":" Type)? ")"              // grouping, or type ascription
 TupleLit   := "(" Expr "," ")" | "(" Expr ("," Expr)+ ","? ")"   // (a,) 1-tuple; (a, b), (a, b, c, …)
-ListLit    := "[" (Expr ("," Expr)*)? ("," ".." Expr)? "]"   // optional spread tail [x, ..rest]
+SliceLit   := "[" (Expr ("," Expr)*)? ("," ".." Expr)? "]"   // a Slice literal; optional spread tail [x, ..rest]
 
 Closure    := ClParams ("->" Type Block | Expr)
 ClParams   := "||" | "|" (ClParam ("," ClParam)*)? "|"
@@ -393,7 +393,8 @@ The postfix forms are applied by the precedence parser at level 2:
 
 ```
 Call       := Expr "(" ArgList? ")"
-Index      := Expr "[" Expr "]"
+Index      := Expr "[" Expr "]"                      // element access `xs[i]`
+Slice      := Expr "[" Expr? (".." | "..=") Expr? "]" // range slice (Slice only): xs[lo..hi], xs[lo..=hi], xs[lo..], xs[..hi], xs[..]
 Field      := Expr "." lowerIdent                   // field access on a value
 Method     := Expr "." lowerIdent "(" ArgList? ")"  // method call on a value
 ```
@@ -457,7 +458,7 @@ last statement of its block, and `CALL` is a call whose final parameter is a clo
 ## 11. Examples (non-normative)
 
 ```
-Map<k, List<v>>          // type: < opens args; trailing >> splits into > >
+Map<k, Slice<v>>          // type: < opens args; trailing >> splits into > >
 xs |> f |> g             // pipe chain, left-assoc; a leading |> continues lines
 |x| x * 2                // leading | ⇒ closure; body `x * 2` (greedy)
 || work()                // leading || ⇒ zero-arg closure

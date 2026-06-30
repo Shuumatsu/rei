@@ -80,7 +80,7 @@ error (`GRAMMAR.md` §10), so elaboration always has a continuation `k`.
 | rei `τ` | `⟦τ⟧` |
 |---|---|
 | `Int Float String Bool Byte Unit` | `int float64 string bool byte struct{}` |
-| `List<τ>` | `[]⟦τ⟧` |
+| `Slice<τ>` | `[]⟦τ⟧` |
 | `Map<κ,τ>` | `map[⟦κ⟧]⟦τ⟧` |
 | `(τ₁,…,τₙ)` | `TupleN[⟦τ₁⟧,…,⟦τₙ⟧]` (generated, §3) |
 | `fn(τ̄)->τ` | `func(⟦τ̄⟧) ⟦τ⟧` |
@@ -261,7 +261,8 @@ silently mis-marshaled.
 |---|---|---|
 | `int` `int64` `uint32` … `float32/64` | `Int` `Int64` `Uint32` … `Float32`/`Float` | full width set; `Int` = `int`, `Float` = `float64` |
 | `string` `bool` `byte` `rune` | `String` `Bool` `Byte` `Int32` | `rune`/`int32` are indistinguishable to `go/types` |
-| `[]T` / `[N]T` | `List<T>` | slice: zero-copy, Go aliasing/mutable semantics; `nil → []`. array: copied |
+| `[]T` | `Slice<T>` | zero-copy: a rei `Slice<T>` **is** a Go `[]T` (shared backing array, Go aliasing/mutable semantics); `nil → []` |
+| `[N]T` | *(unsupported)* | a fixed array is a value type (copied, fixed length), not interchangeable with `[]T`; surfaced as a clear "unsupported type" error, never a silent copy/miscompile |
 | `map[K]V` | `Map<K, V>` | `nil → empty` |
 | `*T` | `Option<&T>` | `nil → None`; else a reference, no copy |
 | `error` | `Option<Error>` | `nil → None`; `Error` is the prelude open interface (= Go `error`) |
@@ -316,7 +317,7 @@ direction (`Dynamic → T`) is never implicit; recovering a concrete type requir
 checked downcast `as<T>(d) -> Option<T>` (a failed assertion yields `None`).
 
 **Variadic calls (call-site).** A Go variadic `func(T, ...U)` is not surfaced as a
-`List<U>` parameter; it is a call-site feature. The surfaced signature marks the function
+`Slice<U>` parameter; it is a call-site feature. The surfaced signature marks the function
 variadic and carries `U` as its trailing element type. A call `f(t, u₁, u₂, …)` checks
 the fixed leading params positionally, then each of zero or more trailing args against `U`
 (with the coercion above — so a `...any` element `Dynamic` accepts any value). Code

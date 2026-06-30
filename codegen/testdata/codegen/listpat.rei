@@ -2,15 +2,15 @@
 // a head-pair + rest arm `[x, y, ..rest]` that binds the spread tail. Each arm
 // emits its own length test; `..rest` binds the remaining slice (used via
 // list.len).
-fn classify(xs: List<Int>) -> Int {
+fn classify(xs: Slice<Int>) -> Int {
     match xs {
         [] -> 0
         [x] -> x
-        [x, y, ..rest] -> x + y + list::len(rest)
+        [x, y, ..rest] -> x + y + slice::len(rest)
         _ -> 99
     }
 }
 
 fn main() -> Unit {
-    print_int(classify(([] : List<Int>)) + classify([7]) + classify([2, 3, 4, 5]))
+    print_int(classify(([] : Slice<Int>)) + classify([7]) + classify([2, 3, 4, 5]))
 }

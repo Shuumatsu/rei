@@ -88,7 +88,10 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 			mainGo = m.Go
 		}
 	}
-	for _, want := range []string{`"example.com/geomlib/geomkit"`, "geomkit.Bigger(", ".Area()", "geomkit.Echo(", "geomkit.Sized"} {
+	// Echo is generic; a cross-package generic call carries explicit Go type
+	// arguments (Go cannot infer a type parameter that occurs only inside an
+	// interface-typed ADT argument, so they are always supplied for safety).
+	for _, want := range []string{`"example.com/geomlib/geomkit"`, "geomkit.Bigger(", ".Area()", "geomkit.Echo[int](", "geomkit.Sized"} {
 		if !strings.Contains(mainGo, want) {
 			t.Errorf("consumer main.go missing %q:\n%s", want, mainGo)
 		}

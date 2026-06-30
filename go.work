@@ -2,7 +2,10 @@ go 1.26
 
 use (
 	./bootstrap/ast
+	./bootstrap/codegen
+	./bootstrap/core
 	./bootstrap/parser
+	./bootstrap/types
 	./cli
 	./codegen
 	./driver

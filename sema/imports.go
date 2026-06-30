@@ -36,6 +36,12 @@ func (c *checker) loadImports(m *ast.Module) {
 			c.surfaceReiModule(name, iface)
 			continue
 		}
+		// A toolchain-shipped standard-library package (rei.dev/std/list, …): resolved
+		// from embedded source, so it needs no go.mod entry — exactly like Go's stdlib.
+		if iface, ok := stdLibIface(path); ok {
+			c.surfaceReiModule(name, iface)
+			continue
+		}
 		pkg, err := c.loadFFI(path)
 		if err != nil {
 			c.bag.Errorf(posOf(imp), "cannot import %q: %v", path, err)

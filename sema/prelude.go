@@ -13,7 +13,7 @@ import (
 
 // The prelude (STATICS.md §4, DYNAMICS.md §3/§5). Option and Result are built-in
 // ADTs with bare constructors (Some/None/Ok/Err). The hybrid standard library
-// exposes module functions on `option`, `result`, `list`, and `map` whose
+// exposes module functions on `option`, `result`, `slice`, and `map` whose
 // signatures live here; their Go runtime is emitted by codegen. The recognized
 // combinators option.then and result.try are what M10's `use` specializes.
 
@@ -29,7 +29,7 @@ var bareConstructors = map[string]bareCtor{
 
 // preludeData is the prelude derived once from the rei standard library
 // (internal/stdlib): the Option/Result ADTs and the option/result combinator
-// schemes. list/map remain compiler primitives (see moduleFn).
+// schemes. slice/map remain compiler primitives (see moduleFn).
 type preludeData struct {
 	adts    map[string]*adtDef                  // "Option", "Result"
 	schemes map[string]map[string]*types.Scheme // module -> fn -> scheme
@@ -80,7 +80,7 @@ func (c *checker) registerPrelude() {
 }
 
 // moduleFn resolves a prelude module function's scheme. option/result come from
-// the rei standard library; list/map are compiler primitives (kept in Go because
+// the rei standard library; slice/map are compiler primitives (kept in Go because
 // they can't yet be expressed cleanly in rei — see internal/stdlib).
 func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	// FFI bridge primitives (Go-implemented, namespaced under result/option): the
@@ -100,7 +100,7 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 		return nil, false
 	}
 
-	list := func(t types.Type) types.Type { return &types.Con{Name: "List", Args: []types.Type{t}} }
+	slice := func(t types.Type) types.Type { return &types.Con{Name: "Slice", Args: []types.Type{t}} }
 	chanT := func(t types.Type) types.Type { return &types.Con{Name: "Chan", Args: []types.Type{t}} }
 	mapT := func(k, v types.Type) types.Type { return &types.Con{Name: "Map", Args: []types.Type{k, v}} }
 	opt := func(t types.Type) types.Type { return &types.Con{Name: "Option", Args: []types.Type{t}} }
@@ -128,15 +128,15 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 		return keyVal(func(k, v *types.Var) []types.Type { return []types.Type{mapT(k, v), k} }, func(k, v *types.Var) types.Type { return types.Bool }), true
 	}
 	switch module + "." + name {
-	case "list.map":
+	case "slice.map":
 		a, b := &types.Var{Name: "a"}, &types.Var{Name: "b"}
-		return &types.Scheme{Vars: []*types.Var{a, b}, Type: fn([]types.Type{list(a), fn([]types.Type{a}, b)}, list(b))}, true
-	case "list.filter":
+		return &types.Scheme{Vars: []*types.Var{a, b}, Type: fn([]types.Type{slice(a), fn([]types.Type{a}, b)}, slice(b))}, true
+	case "slice.filter":
 		a := &types.Var{Name: "a"}
-		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{list(a), fn([]types.Type{a}, types.Bool)}, list(a))}, true
-	case "list.len":
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{slice(a), fn([]types.Type{a}, types.Bool)}, slice(a))}, true
+	case "slice.len":
 		a := &types.Var{Name: "a"}
-		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{list(a)}, types.Int)}, true
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{slice(a)}, types.Int)}, true
 	case "chan.recv": // recv blocks for a value: Chan<a> -> a
 		a := &types.Var{Name: "a"}
 		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{chanT(a)}, a)}, true
@@ -174,14 +174,14 @@ func bridgeScheme(module, name string) (*types.Scheme, bool) {
 	return nil, false
 }
 
-var preludeModules = map[string]bool{"option": true, "result": true, "list": true, "map": true, "debug": true, "chan": true}
+var preludeModules = map[string]bool{"option": true, "result": true, "slice": true, "map": true, "debug": true, "chan": true}
 
 // isModule reports whether name is a prelude module (so `name.fn(...)` is a
 // module-function call rather than a method call).
 func isModule(name string) bool { return preludeModules[name] }
 
 // IsPreludeModule reports whether name is a built-in prelude module
-// (option/result/list/map/debug/chan). Exported for editor tooling (the LSP
+// (option/result/slice/map/debug/chan). Exported for editor tooling (the LSP
 // highlighter) to mark a module qualifier as a default-library namespace.
 func IsPreludeModule(name string) bool { return preludeModules[name] }
 

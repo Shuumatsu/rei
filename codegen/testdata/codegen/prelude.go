@@ -14,7 +14,7 @@ type Result[A any, E any] = result.Result[A, E]
 type ResultOk[A any, E any] = result.ResultOk[A, E]
 type ResultErr[A any, E any] = result.ResultErr[A, E]
 
-func reilib_list_filter[A any](xs []A, f func(A) bool) []A {
+func reilib_slice_filter[A any](xs []A, f func(A) bool) []A {
 	var out []A
 	for _, x := range xs {
 		if f(x) {
@@ -24,9 +24,9 @@ func reilib_list_filter[A any](xs []A, f func(A) bool) []A {
 	return out
 }
 
-func reilib_list_len[A any](xs []A) int { return len(xs) }
+func reilib_slice_len[A any](xs []A) int { return len(xs) }
 
-func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
+func reilib_slice_map[A any, B any](xs []A, f func(A) B) []B {
 	out := make([]B, len(xs))
 	for i, x := range xs {
 		out[i] = f(x)
@@ -57,10 +57,10 @@ func describe(o Option[int]) int {
 
 func main() {
 	xs := []int{1, 2, 3, 4}
-	doubled := reilib_list_map[int, int](xs, func(n int) int {
+	doubled := reilib_slice_map[int, int](xs, func(n int) int {
 		return n * 2
 	})
-	total := reilib_list_len[int](reilib_list_filter[int](doubled, func(n int) bool {
+	total := reilib_slice_len[int](reilib_slice_filter[int](doubled, func(n int) bool {
 		return n > 4
 	}))
 	r := safe_div(20, 4)

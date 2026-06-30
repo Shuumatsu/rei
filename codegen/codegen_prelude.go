@@ -87,7 +87,7 @@ func (e *bodyCtx) tupleLit(x *ast.TupleLit) goast.Expr {
 	}
 }
 
-func (e *bodyCtx) listLit(x *ast.ListLit) goast.Expr {
+func (e *bodyCtx) sliceLit(x *ast.SliceLit) goast.Expr {
 	ct, ok := types.Force(e.info.Types[x]).(*types.Con)
 	var elemGo goast.Expr = ident("any")
 	if ok && len(ct.Args) == 1 {
@@ -102,7 +102,7 @@ func (e *bodyCtx) listLit(x *ast.ListLit) goast.Expr {
 
 // moduleCall emits a prelude module-function call. option/result combinators are
 // calls into the shared rei standard-library package (`option.Map(…)`), imported
-// on demand; list/map stay inlined compiler primitives (`reilib_list_map(…)`).
+// on demand; slice/map stay inlined compiler primitives (`reilib_slice_map(…)`).
 func (e *bodyCtx) moduleCall(mod string, x *ast.MethodCall) goast.Expr {
 	e.usedModuleF[mod+"."+x.Name] = true
 	args := e.exprs(x.Args)
@@ -216,7 +216,7 @@ func (e *bodyCtx) useEarlyReturn(info *sema.UseInfo, expected types.Type, place 
 // derived from the rei result type (DYNAMICS.md §6): a Result<V, Error> result
 // came from a Go (…, error) and is wrapped so no nil enters rei; a tuple result
 // packs Go's multiple returns; everything else (scalars, slices, maps — a rei
-// List<T> *is* a Go []T) passes through unchanged.
+// Slice<T> *is* a Go []T) passes through unchanged.
 func (e *bodyCtx) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 	sig := pkg.Funcs[x.Name]
 	if sig == nil {
@@ -382,7 +382,7 @@ func (e *bodyCtx) downcast(x *ast.Downcast) goast.Expr {
 
 func isPreludeModuleName(name string) bool {
 	switch name {
-	case "option", "result", "list", "map", "chan":
+	case "option", "result", "slice", "map", "chan":
 		return true
 	}
 	return false
@@ -526,27 +526,27 @@ func (p *Package) declaresType(name string) bool {
 }
 
 var combinatorRuntime = map[string]string{
-	"list.map": `func reilib_list_map[A any, B any](xs []A, f func(A) B) []B {
+	"slice.map": `func reilib_slice_map[A any, B any](xs []A, f func(A) B) []B {
 	out := make([]B, len(xs))
 	for i, x := range xs { out[i] = f(x) }
 	return out
 }
 
 `,
-	"list.filter": `func reilib_list_filter[A any](xs []A, f func(A) bool) []A {
+	"slice.filter": `func reilib_slice_filter[A any](xs []A, f func(A) bool) []A {
 	var out []A
 	for _, x := range xs { if f(x) { out = append(out, x) } }
 	return out
 }
 
 `,
-	"list.len": `func reilib_list_len[A any](xs []A) int { return len(xs) }
+	"slice.len": `func reilib_slice_len[A any](xs []A) int { return len(xs) }
 
 `,
 	// map combinators: a Map<k, v> is a Go map[K]V (K comparable). `empty` needs
 	// explicit type arguments at the call site (it has no argument to infer from);
 	// the rest infer K/V from the map argument. `set` mutates and returns the map
-	// (Go map reference semantics, like List is a slice).
+	// (Go map reference semantics, like a Slice is a Go slice).
 	"map.empty": `func reilib_map_empty[K comparable, V any]() map[K]V { return map[K]V{} }
 
 `,

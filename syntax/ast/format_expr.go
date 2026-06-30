@@ -104,7 +104,7 @@ func (f *formatter) fmtExprPrec(e Expr) (string, int) {
 			return "(" + f.fmtExpr(e.Elems[0], 0) + ",)", PrecAtom
 		}
 		return f.bracketed("(", ")", e, e.Elems), PrecAtom
-	case *ListLit:
+	case *SliceLit:
 		_, end := e.Span()
 		if e.HasTail || !f.commentsIn(spanStart(e), end) {
 			s := "[" + f.joinExprs(e.Elems)
@@ -152,6 +152,19 @@ func (f *formatter) fmtExprPrec(e Expr) (string, int) {
 		return f.fmtExpr(e.Fn, PrecPostfix) + f.argList(e, e.Args), PrecPostfix
 	case *Index:
 		return f.fmtExpr(e.Recv, PrecPostfix) + "[" + f.fmtExpr(e.Index, 0) + "]", PrecPostfix
+	case *SliceExpr:
+		var lo, hi string
+		if e.Low != nil {
+			lo = f.fmtExpr(e.Low, 0)
+		}
+		if e.High != nil {
+			hi = f.fmtExpr(e.High, 0)
+		}
+		sep := ".."
+		if e.Inclusive {
+			sep = "..="
+		}
+		return f.fmtExpr(e.Recv, PrecPostfix) + "[" + lo + sep + hi + "]", PrecPostfix
 	case *FieldAccess:
 		op := "."
 		if e.Path {
@@ -536,7 +549,7 @@ func fmtPattern(p Pattern) string {
 			return "(" + parts[0] + ",)"
 		}
 		return "(" + strings.Join(parts, ", ") + ")"
-	case *ListPat:
+	case *SlicePat:
 		parts := make([]string, 0, len(p.Elems)+1)
 		for _, e := range p.Elems {
 			parts = append(parts, fmtPattern(e))

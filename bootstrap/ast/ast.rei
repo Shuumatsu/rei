@@ -1,6 +1,8 @@
 // Package ast is the rei-authored surface syntax model used by the
-// self-bootstrap parser. It is semantically equivalent to internal/ast while
+// self-bootstrap parser. It is semantically equivalent to syntax/ast while
 // using ADTs and Option instead of Go interfaces, nils, and presence flags.
+// It is the fidelity layer (GRAMMAR.md); elaboration lowers it to the typed
+// core calculus in package core (docs/design/IR.md).
 
 pub type Pos = { offset: Int, line: Int, col: Int }
 pub type Span = { start: Pos, end: Pos }
@@ -13,18 +15,22 @@ pub type TokenKind =
     | Union | While | For | In | Break | Continue | Return | Loop | Trait | Mod | Test
     | LParen | RParen | LBrace | RBrace | LBracket | RBracket
     | Comma | Dot | Colon | Semi | At
-    | Plus | Minus | Star | Slash | Percent | Bang | Amp | Caret | Pipe | Lt | Gt | Assign
+    | Plus | Minus | Star | Slash | Percent | Bang | Amp | Caret | Pipe | Lt | Gt | Assign | Dollar
     | Arrow | LeftArrow | PipeGt | DotDot | DotDotEq
     | EqEq | NotEq | LessEq | GreaterEq | AndAnd | OrOr | ShiftLeft | ShiftRight
     | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | AmpEq | PipeEq | CaretEq
-    | ShiftLeftEq | ShiftRightEq derive(Eq)
+    | ShiftLeftEq | ShiftRightEq | ColonColon derive(Eq)
 
 pub type Token = { kind: TokenKind, lit: String, span: Span }
-pub using TokenStream = List<Token>
+pub using TokenStream = Slice<Token>
 
+// Receiver classifies a method's `self` parameter. A method with no receiver is
+// an associated function (called on the type, not a value); it is modeled by
+// `Option<Receiver>` being `None` on an impl `Method`. An interface `MethodSig`
+// always has a receiver.
 pub type Receiver = RecvValue | RecvRef | RecvRefMut
 
-pub type Module = { span: Span, imports: List<ImportDecl>, decls: List<Decl> }
+pub type Module = { span: Span, imports: Slice<ImportDecl>, decls: Slice<Decl> }
 pub type ImportDecl = { span: Span, path: String, alias: Option<String> }
 
 pub type Decl = { span: Span, kind: DeclKind }
@@ -32,78 +38,85 @@ pub type DeclKind =
     | FnDecl {
             is_pub: Bool,
             name: String,
-            params: List<Param>,
+            params: Slice<Param>,
             result: TypeExpr,
-            bounds: List<Bound>,
+            bounds: Slice<Bound>,
             body: Block
         }
     | TypeDecl {
             is_pub: Bool,
             name: String,
-            params: List<String>,
-            bounds: List<Bound>,
+            params: Slice<String>,
+            bounds: Slice<Bound>,
             body: TypeBody,
-            derives: List<String>
+            derives: Slice<String>
         }
     | UsingDecl {
             is_pub: Bool,
             name: String,
-            params: List<String>,
-            target: TypeExpr
+            target: UsingTarget
         }
     | InterfaceDecl {
             is_pub: Bool,
             name: String,
-            params: List<String>,
-            embeds: List<TypeExpr>,
-            methods: List<MethodSig>
+            params: Slice<String>,
+            embeds: Slice<TypeExpr>,
+            methods: Slice<MethodSig>
         }
-    | ImplDecl { ty: TypeName, params: List<String>, methods: List<Method> }
+    | ImplDecl { ty: TypeName, methods: Slice<Method> }
+
+// UsingTarget is the right-hand side of a `using` declaration: a transparent
+// type alias `using X<ā> = T` (type params belong to the alias — a value
+// re-export takes none, so they live here, not on UsingDecl) or a value
+// re-export `using name = pkg::item` in package.rei (MODULES.md §6.2).
+pub type UsingTarget =
+    | AliasTarget { params: Slice<String>, ty: TypeExpr }
+    | ValueTarget(Expr)
 
 pub type Param = { span: Span, name: String, ty: TypeExpr }
-pub type Bound = { span: Span, tyvar: String, constraints: List<TypeExpr> }
+pub type Bound = { span: Span, tyvar: String, constraints: Slice<TypeExpr> }
 pub type MethodSig = {
     span: Span,
     name: String,
     recv: Receiver,
-    params: List<Param>,
+    params: Slice<Param>,
     result: TypeExpr
 }
 pub type Method = {
     span: Span,
     is_pub: Bool,
     name: String,
-    recv: Receiver,
-    params: List<Param>,
+    recv: Option<Receiver>,
+    params: Slice<Param>,
     result: TypeExpr,
     body: Block
 }
 
 pub type TypeBody = { span: Span, kind: TypeBodyKind }
 pub type TypeBodyKind =
-    | SumBody(List<Variant>)
-    | RecordBody(List<Field>)
+    | SumBody(Slice<Variant>)
+    | RecordBody(Slice<Field>)
     | AliasBody(TypeExpr)
 
 pub type Variant = {
     span: Span,
     name: String,
-    fields: List<Field>,
+    fields: Slice<Field>,
     is_record: Bool
 }
 pub type Field = { span: Span, name: String, ty: TypeExpr }
 
 pub type TypeExpr = { span: Span, kind: TypeKind }
 pub type TypeKind =
-    | NamedType { module: Option<String>, name: String, args: List<TypeExpr> }
+    | NamedType { module: Option<String>, name: String, args: Slice<TypeExpr> }
     | VarType(String)
     | RefType { mutable: Bool, elem: TypeExpr }
-    | FnType { params: List<TypeExpr>, result: TypeExpr }
-    | TupleType(List<TypeExpr>)
+    | FnType { params: Slice<TypeExpr>, result: TypeExpr }
+    | TupleType(Slice<TypeExpr>)
 
 pub type TypeName = { span: Span, module: Option<String>, name: String }
 
-pub type Block = { span: Span, stmts: List<Stmt> }
+pub type Block = { span: Span, stmts: Slice<Stmt> }
 pub type Stmt = { span: Span, kind: StmtKind }
 pub type StmtKind =
     | BlockStmt(Block)
@@ -113,7 +126,7 @@ pub type StmtKind =
             ty: Option<TypeExpr>,
             init: Expr
         }
-    | UseStmt { pats: List<Pattern>, call: Expr }
+    | UseStmt { pats: Slice<Pattern>, call: Expr }
     | AssignStmt { lvalue: Expr, op: TokenKind, value: Expr }
     | ExprStmt(Expr)
 
@@ -124,13 +137,13 @@ pub type PatternKind =
     | BindPat(String)
     | ConPat {
             con: ConPath,
-            args: List<Pattern>,
-            fields: List<FieldPat>
+            args: Slice<Pattern>,
+            fields: Slice<FieldPat>
         }
-    | RecordPat(List<FieldPat>)
-    | TuplePat(List<Pattern>)
-    | ListPat { elems: List<Pattern>, rest: Option<String> }
-    | OrPat(List<Pattern>)
+    | RecordPat(Slice<FieldPat>)
+    | TuplePat(Slice<Pattern>)
+    | ListPat { elems: Slice<Pattern>, rest: Option<String> }
+    | OrPat(Slice<Pattern>)
     | AsPat { name: String, pat: Pattern }
 
 pub type ConPath = {
@@ -148,32 +161,32 @@ pub type ExprKind =
     | ParenExpr(Expr)
     | AscriptionExpr { x: Expr, ty: TypeExpr }
     | DowncastExpr { ty: TypeExpr, x: Expr }
-    | TupleExpr(List<Expr>)
-    | ListExpr { elems: List<Expr>, tail: Option<Expr> }
+    | TupleExpr(Slice<Expr>)
+    | ListExpr { elems: Slice<Expr>, tail: Option<Expr> }
     | UnaryExpr { op: TokenKind, mutable: Bool, x: Expr }
     | BinaryExpr { op: TokenKind, left: Expr, right: Expr }
     | PipeExpr { left: Expr, right: Expr }
-    | CallExpr { callee: Expr, args: List<Expr> }
+    | CallExpr { callee: Expr, args: Slice<Expr> }
     | IndexExpr { recv: Expr, index: Expr }
-    | FieldExpr { recv: Expr, name: String }
+    | FieldExpr { recv: Expr, name: String, path: Bool }
     | TupleFieldExpr { recv: Expr, index: Int }
-    | MethodCallExpr { recv: Expr, name: String, args: List<Expr> }
+    | MethodCallExpr { recv: Expr, name: String, args: Slice<Expr>, path: Bool }
     | ClosureExpr {
-            params: List<ClosureParam>,
+            params: Slice<ClosureParam>,
             result: Option<TypeExpr>,
             body: Expr
         }
-    | MatchExpr { scrutinee: Expr, arms: List<MatchArm> }
+    | MatchExpr { scrutinee: Expr, arms: Slice<MatchArm> }
     | IfExpr { head: IfHead, then_: Block, else_: Option<Expr> }
     | UnsafeExpr(Block)
     | ConstructorExpr {
             con: ConPath,
-            args: List<Expr>,
-            fields: List<FieldInit>,
+            args: Slice<Expr>,
+            fields: Slice<FieldInit>,
             has_parens: Bool
         }
-    | RecordExpr { ty: TypeName, fields: List<FieldInit> }
-    | RecordUpdateExpr { base: Expr, fields: List<FieldInit> }
+    | RecordExpr { ty: TypeName, fields: Slice<FieldInit> }
+    | RecordUpdateExpr { base: Expr, fields: Slice<FieldInit> }
     | BlockExpr(Block)
 
 pub type IfHead = IfCond(Expr) | IfLet { pat: Pattern, expr: Expr }

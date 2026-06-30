@@ -16,9 +16,9 @@ fn main() -> Unit {
     // Type ascription `(e : T)` pins an expression's type inline — the expression
     // form of an annotation. It supplies a type argument where inference has nothing
     // to go on (an empty list, a bare `None`), since rei has no turbofish.
-    let empty = ([] : List<Int>)
+    let empty = ([] : Slice<Int>)
     let absent = (None : Option<Int>)
-    debug::printf("empty len={} absent.or=99 -> {}\n", empty |> list::len, option::or(absent, 99))
+    debug::printf("empty len={} absent.or=99 -> {}\n", empty |> slice::len, option::or(absent, 99))
 
     // `let mut` allows assignment. Compound assignment (+= -= *= …) updates in place.
     let mut total = 0

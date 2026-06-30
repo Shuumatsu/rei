@@ -248,8 +248,14 @@ func (c *checker) synthReiModuleCall(iface *ModuleIface, e *ast.MethodCall) type
 		return c.fresh()
 	}
 	qsch := qualifyScheme(sch, iface.localTypeNames(), iface.GoPkgName)
-	inst := types.Force(c.instantiate(qsch, posOf(e)))
-	ft, ok := inst.(*types.Fn)
+	inst, targs := c.instantiateArgs(qsch, posOf(e))
+	if len(targs) > 0 {
+		// Record the instantiation so codegen emits explicit Go type arguments on the
+		// cross-package call (e.g. `list.Reverse[int](xs)`). Go cannot infer a type
+		// parameter that occurs only inside an interface-typed (ADT) argument.
+		c.info.CallTypeArgs[e] = targs
+	}
+	ft, ok := types.Force(inst).(*types.Fn)
 	if !ok {
 		return c.fresh()
 	}

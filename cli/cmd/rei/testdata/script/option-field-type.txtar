@@ -14,6 +14,6 @@ stdout '^0$'
 ! stderr .
 
 -- n.rei --
-type Node = { alias: Option<String>, kids: List<Result<Int, Error>> }
+type Node = { alias: Option<String>, kids: Slice<Result<Int, Error>> }
 
 fn main() -> Unit { print_int(0) }

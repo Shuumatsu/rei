@@ -565,7 +565,7 @@ func (b *stBuilder) walkPattern(p ast.Pattern) {
 		for _, e := range p.Elems {
 			b.walkPattern(e)
 		}
-	case *ast.ListPat:
+	case *ast.SlicePat:
 		if p == nil {
 			return
 		}
@@ -656,7 +656,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, x := range e.Elems {
 			b.walkExpr(x)
 		}
-	case *ast.ListLit:
+	case *ast.SliceLit:
 		if e == nil {
 			return
 		}
@@ -695,6 +695,17 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		}
 		b.walkExpr(e.Recv)
 		b.walkExpr(e.Index)
+	case *ast.SliceExpr:
+		if e == nil {
+			return
+		}
+		b.walkExpr(e.Recv)
+		if e.Low != nil {
+			b.walkExpr(e.Low)
+		}
+		if e.High != nil {
+			b.walkExpr(e.High)
+		}
 	case *ast.FieldAccess:
 		if e == nil {
 			return
@@ -865,7 +876,7 @@ func (b *stBuilder) walkParamPattern(p ast.Pattern) {
 				b.walkFieldPat(f)
 			}
 		}
-	case *ast.ListPat:
+	case *ast.SlicePat:
 		if p != nil {
 			for _, e := range p.Elems {
 				b.walkParamPattern(e)

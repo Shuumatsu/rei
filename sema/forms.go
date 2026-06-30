@@ -86,37 +86,40 @@ func (c *checker) synthTupleField(e *ast.TupleField) types.Type {
 	return c.record(e, tup.Elems[e.Index])
 }
 
-func (c *checker) synthList(e *ast.ListLit) types.Type {
+func (c *checker) synthSliceLit(e *ast.SliceLit) types.Type {
 	elem := c.fresh()
 	for _, el := range e.Elems {
 		c.checkExpr(el, elem)
 	}
 	if e.HasTail {
-		c.checkExpr(e.Tail, &types.Con{Name: "List", Args: []types.Type{elem}})
+		c.checkExpr(e.Tail, &types.Con{Name: "Slice", Args: []types.Type{elem}})
 	}
-	return c.record(e, &types.Con{Name: "List", Args: []types.Type{elem}})
+	return c.record(e, &types.Con{Name: "Slice", Args: []types.Type{elem}})
 }
 
-// checkList checks a list literal against an expected `List<elem>`, pushing the
-// element type into each element. This lets a heterogeneous list of concrete types
-// be a `List<Iface>`: each element coerces to the interface element type
-// (DESIGN.md §7, `List<Show>`).
-func (c *checker) checkList(e *ast.ListLit, elem types.Type) {
+// checkSliceLit checks a slice literal against an expected `Slice<elem>`, pushing the
+// element type into each element. This lets a heterogeneous slice of concrete types
+// be a `Slice<Iface>`: each element coerces to the interface element type
+// (DESIGN.md §7, `Slice<Show>`).
+func (c *checker) checkSliceLit(e *ast.SliceLit, elem types.Type) {
 	for _, el := range e.Elems {
 		c.checkExpr(el, elem)
 	}
 	if e.HasTail {
-		c.checkExpr(e.Tail, &types.Con{Name: "List", Args: []types.Type{elem}})
+		c.checkExpr(e.Tail, &types.Con{Name: "Slice", Args: []types.Type{elem}})
 	}
-	c.record(e, &types.Con{Name: "List", Args: []types.Type{elem}})
+	c.record(e, &types.Con{Name: "Slice", Args: []types.Type{elem}})
 }
 
 func (c *checker) synthIndex(e *ast.Index) types.Type {
 	recv := types.Force(c.synthExpr(e.Recv))
+	if ref, ok := recv.(*types.Ref); ok { // index through a reference auto-derefs
+		recv = types.Force(ref.Elem)
+	}
 	switch con := recv.(type) {
 	case *types.Con:
 		switch con.Name {
-		case "List":
+		case "Slice":
 			c.checkExpr(e.Index, types.Int)
 			return c.record(e, con.Args[0])
 		case "Map":
@@ -126,6 +129,28 @@ func (c *checker) synthIndex(e *ast.Index) types.Type {
 	}
 	c.bag.Errorf(posOf(e), "cannot index a value of type %s", recv)
 	return c.fresh()
+}
+
+// synthSlice types a range slice `recv[lo..hi]` (and the `..=`/open-ended forms).
+// Only `Slice` supports it; the result is a `Slice` of the same element type (an
+// aliasing sub-slice). Both bounds, when present, must be `Int`.
+func (c *checker) synthSlice(e *ast.SliceExpr) types.Type {
+	recv := types.Force(c.synthExpr(e.Recv))
+	if ref, ok := recv.(*types.Ref); ok { // range-slice through a reference auto-derefs
+		recv = types.Force(ref.Elem)
+	}
+	con, ok := recv.(*types.Con)
+	if !ok || con.Name != "Slice" {
+		c.bag.Errorf(posOf(e), "cannot range-slice a value of type %s (only Slice supports `[a..b]`)", recv)
+		return c.fresh()
+	}
+	if e.Low != nil {
+		c.checkExpr(e.Low, types.Int)
+	}
+	if e.High != nil {
+		c.checkExpr(e.High, types.Int)
+	}
+	return c.record(e, con)
 }
 
 // synthExprDefault is used to keep checking after an error by synthesizing the

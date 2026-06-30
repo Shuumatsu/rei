@@ -64,9 +64,9 @@ fn main() -> Unit {
 
     // A constructor as a function value: build a list of Tagged from Ints, then a
     // method as a function value to read them back out — no closures written.
-    let tagged = [1, 2, 3] |> list::map(Tagged::Tag)
-    let values = tagged |> list::map(Tagged::value)
-    debug::printf("round-trip count={}\n", values |> list::len)
+    let tagged = [1, 2, 3] |> slice::map(Tagged::Tag)
+    let values = tagged |> slice::map(Tagged::value)
+    debug::printf("round-trip count={}\n", values |> slice::len)
 
     // Store a method value and apply it explicitly (receiver first).
     let read = Tagged::value

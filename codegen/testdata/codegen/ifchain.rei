@@ -20,7 +20,7 @@ fn classify(c: Color, flag: Bool) -> Int {
 // list patterns force the if-chain: an empty-list arm and a head/tail arm. Each
 // arm's length test becomes the `if cond`; the head/tail arm's binders sit inside
 // that `if`'s block, so no outer `if true` or no-op block is emitted.
-fn sum_head(xs: List<Int>) -> Int {
+fn sum_head(xs: Slice<Int>) -> Int {
     match xs {
         [h, ..t]    -> h
         _           -> 0

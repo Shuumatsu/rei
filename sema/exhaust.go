@@ -332,7 +332,7 @@ func normalizePat(p ast.Pattern) []pat {
 		return productPat("()", p.Elems)
 	case *ast.ConPat:
 		return productPat(p.Con.Name, p.Args)
-	case *ast.ListPat:
+	case *ast.SlicePat:
 		if p.HasRest && len(p.Elems) == 0 {
 			return []pat{{wild: true}} // [..rest] matches any list
 		}

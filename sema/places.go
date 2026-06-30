@@ -12,6 +12,10 @@ import (
 
 func (c *checker) checkAssign(s *ast.AssignStmt) {
 	lt := c.synthExpr(s.LValue)
+	// A range slice `s[a..b]` is a value (a fresh, aliasing slice header), not an
+	// assignable location; the parser already rejects it as a non-lvalue chain, so
+	// it never reaches here. Assign to an element (`s[i] = v`) or take a `&mut`
+	// view instead.
 	mutable, isPlace := c.placeMut(s.LValue)
 	start, _ := s.Span()
 	if !isPlace {
@@ -39,6 +43,10 @@ func (c *checker) placeMut(lv ast.Expr) (mutable, isPlace bool) {
 	case *ast.TupleField:
 		return c.projMut(lv.Recv)
 	case *ast.Index:
+		return c.projMut(lv.Recv)
+	case *ast.SliceExpr:
+		// A range slice borrows its receiver: `&mut s[a..b]` is a mutable view iff
+		// `s` is a mutable place (the reslice aliases s's backing array).
 		return c.projMut(lv.Recv)
 	case *ast.Unary:
 		if lv.Op == token.STAR { // *lv: mutable iff ty(lv) = &mut τ (Pl-Deref)

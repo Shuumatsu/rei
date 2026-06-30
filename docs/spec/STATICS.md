@@ -38,7 +38,7 @@ There are two typing modes (bidirectional): **synthesis** `⇒` (compute a type)
 
 ```
 τ ::= Int | Float | String | Bool | Byte | Unit          (base)
-    | List<τ> | Map<τ,τ> | (τ,…,τ)  (n≥2)                 (builtins, tuples)
+    | Slice<τ> | Map<τ,τ> | (τ,…,τ)  (n≥2)                 (builtins, tuples)
     | fn(τ,…) -> τ                                         (functions)
     | &τ | &mut τ                                          (references)
     | D<τ,…>                                               (nominal: record or ADT)
@@ -109,7 +109,7 @@ rule (`WF-Con`), with no per-type special cases.
                              Σ;Ξ ⊢ D<τ̄> ok
 
 Σ;Ξ ⊢ τ ok                 (Σ;Ξ ⊢ τᵢ ok)    Σ;Ξ ⊢ τ_r ok
-──────────── WF-Ref        ─────────────────────────────── WF-Fn   (+ WF for List, tuples: congruence)
+──────────── WF-Ref        ─────────────────────────────── WF-Fn   (+ WF for Slice, tuples: congruence)
 Σ;Ξ ⊢ &τ ok                Σ;Ξ ⊢ fn(τ̄) -> τ_r ok
 ```
 
@@ -149,7 +149,7 @@ or method definition provides `Eq`/`Show`/… (the `derive` table in Σ). Entail
 only the declared `Ξ` and Σ; bounds are never inferred from usage. `derive(Ord)` carries a
 **field obligation**: every field of the type must itself be `Ord` (codegen emits a
 lexicographic comparator, and Go has no generic ordering), so `derive(Ord)` on a type with a
-non-`Ord` field (e.g. a `List` or `Bool` field) is rejected. The other derivations have
+non-`Ord` field (e.g. a `Slice` or `Bool` field) is rejected. The other derivations have
 generic runtimes and impose no field obligation.
 
 ---
@@ -169,10 +169,10 @@ relation as `E-Iface`, §5). These are the only subsumption rules; rei has no ge
 subtyping and no variance.
 
 Subsumption is reached only in checking positions, through `Sub` (§7): an assignment, a
-function argument, an `if`/`match` branch, and — via `C-List` — **each element** of a list
+function argument, an `if`/`match` branch, and — via `C-Slice` — **each element** of a slice
 literal checked against the expected element type. It does **not** lift to composite types:
-`List<τ> ⪯ List<I>` does not hold, exactly as Go's `[]τ` is not assignable to `[]I`. A
-heterogeneous `List<I>` is built by coercing each element, as a Go `[]I{…}` literal does.
+`Slice<τ> ⪯ Slice<I>` does not hold, exactly as Go's `[]τ` is not assignable to `[]I`. A
+heterogeneous `Slice<I>` is built by coercing each element, as a Go `[]I{…}` literal does.
 
 ---
 
@@ -252,8 +252,8 @@ A block synthesizes from its result expression after threading its statements (�
 Σ;Ξ;Γ ⊢ |x̄| e ⇐ fn(τ̄)->τ_r                        Σ;Ξ;Γ ⊢ .C(ē) ⇐ D<σ̄>
 
 Σ;Ξ;Γ ⊢ e₁ ⇐ Bool   Σ;Ξ;Γ ⊢ e₂ ⇐ τ   Σ;Ξ;Γ ⊢ e₃ ⇐ τ          (Σ;Ξ;Γ ⊢ eᵢ ⇐ τ)
-──────────────────────────────────────────────────── C-If      ──────────────────── C-List
-Σ;Ξ;Γ ⊢ if e₁ {e₂} else {e₃} ⇐ τ                              Σ;Ξ;Γ ⊢ [ē] ⇐ List<τ>
+──────────────────────────────────────────────────── C-If      ──────────────────── C-Slice
+Σ;Ξ;Γ ⊢ if e₁ {e₂} else {e₃} ⇐ τ                              Σ;Ξ;Γ ⊢ [ē] ⇐ Slice<τ>
 
 Σ;Ξ;Γ ⊢ e ⇒ τ_s   (Σ;Ξ ⊢ pᵢ ⇐ τ_s ⊣ Γᵢ)   (Σ;Ξ;Γ,Γᵢ ⊢ eᵢ ⇐ τ)   exhaustive(τ_s, p̄)   (§9)
 ──────────────────────────────────────────────────────────────────────────────────────── C-Match

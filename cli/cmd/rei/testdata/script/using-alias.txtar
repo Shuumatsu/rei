@@ -17,7 +17,7 @@ stderr 'type alias .* is recursive'
 
 -- a.rei --
 using Pos = Int
-using Bytes = List<Byte>
+using Bytes = Slice<Byte>
 
 fn add1(p: Pos) -> Int { p + 1 }
 

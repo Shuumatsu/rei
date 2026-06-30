@@ -1,7 +1,7 @@
 // Package ffi loads Go packages with go/packages and surfaces their exports as
 // rei signatures via go/types (DYNAMICS.md §6). It maps Go's exported functions,
 // constants, variables, and named types (with their methods) to rei: the full
-// numeric width set, strings/bools, slices and maps (zero-copy — a rei List<T> is
+// numeric width set, strings/bools, slices and maps (zero-copy — a rei Slice<T> is
 // a Go []T and Map<K,V> a Go map[K]V), pointers (→ Option<&T>), multi-return
 // tuples, function types, named/defined types (→ nominal pkg.T with their method
 // sets), and the canonical (T, error) → Result / bare error → Result<Unit, Error>
@@ -28,7 +28,7 @@ import (
 // monomorphic case.
 //
 // A Go variadic `func(T, ...U)` surfaces with Variadic set and its trailing
-// parameter as the ELEMENT type U (not a List<U>): variadics are a CALL-SITE
+// parameter as the ELEMENT type U (not a Slice<U>): variadics are a CALL-SITE
 // feature. A rei caller writes `f(t, u1, u2, …)` with zero or more trailing args,
 // each checked against U; codegen emits them directly into the Go call —
 // `pkg.F(t, u1, u2)` — letting Go handle the variadic natively (no list, no
@@ -323,7 +323,7 @@ func bundle(vals []types.Type) types.Type {
 }
 
 // mapType maps a Go type to its rei type, or nil if it has no rei representation.
-// Slices/arrays/maps map structurally (a rei List<T> is a Go []T, a Map<K,V> a Go
+// Slices/arrays/maps map structurally (a rei Slice<T> is a Go []T, a Map<K,V> a Go
 // map[K]V — zero-copy). Each Go numeric width maps to its own rei type. A named
 // type surfaces as a nominal pkg.T (with its methods). nil means "unrepresentable"
 // — surfaced as a clear error, never a silent miscompile.
@@ -333,12 +333,16 @@ func (p *Package) mapType(t gotypes.Type) types.Type {
 		return mapBasic(t)
 	case *gotypes.Slice:
 		if el := p.mapType(t.Elem()); el != nil {
-			return &types.Con{Name: "List", Args: []types.Type{el}}
+			return &types.Con{Name: "Slice", Args: []types.Type{el}} // a rei Slice<T> *is* a Go []T (zero-copy)
 		}
 	case *gotypes.Array:
-		if el := p.mapType(t.Elem()); el != nil {
-			return &types.Con{Name: "List", Args: []types.Type{el}}
-		}
+		// A Go fixed array `[N]T` is a *value* type (copied, fixed length) — NOT
+		// interchangeable with a slice `[]T`. Mapping it to Slice would silently
+		// conflate a copy with a zero-copy view (and miscompile, since `[N]T` is not
+		// assignable to `[]T`). Leave it unrepresentable so it surfaces as a clear
+		// "unsupported type" error rather than a broken-Go miscompile; a Go API that
+		// returns a fixed array can be wrapped on the Go side to return a slice.
+		return nil
 	case *gotypes.Map:
 		k, v := p.mapType(t.Key()), p.mapType(t.Elem())
 		if k != nil && v != nil {

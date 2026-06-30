@@ -161,7 +161,7 @@ func patternNeedsIfChain(p ast.Pattern, top bool) bool {
 		}
 	case *ast.AsPat:
 		return true
-	case *ast.ListPat:
+	case *ast.SlicePat:
 		return true
 	case *ast.ConPat:
 		if !top {
@@ -298,8 +298,8 @@ func (e *bodyCtx) lowerPattern(p ast.Pattern, path goast.Expr, typ types.Type) p
 			out.binds = append(out.binds, subLower.binds...)
 		}
 		return out
-	case *ast.ListPat:
-		return e.lowerListPattern(p, path)
+	case *ast.SlicePat:
+		return e.lowerSlicePattern(p, path)
 	case *ast.ConPat:
 		return e.lowerConPattern(p, path, typ)
 	case *ast.RecordPat:
@@ -321,7 +321,7 @@ func (e *bodyCtx) lowerPattern(p ast.Pattern, path goast.Expr, typ types.Type) p
 	}
 }
 
-func (e *bodyCtx) lowerListPattern(p *ast.ListPat, path goast.Expr) patLowering {
+func (e *bodyCtx) lowerSlicePattern(p *ast.SlicePat, path goast.Expr) patLowering {
 	n := len(p.Elems)
 	lenCall := call(ident("len"), path)
 	op := gotoken.EQL
