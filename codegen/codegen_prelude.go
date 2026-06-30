@@ -20,7 +20,7 @@ import (
 // emitted on demand per program (DYNAMICS.md §2/§3).
 
 // closure emits a Go function literal.
-func (e *emitter) closure(x *ast.Closure) goast.Expr {
+func (e *bodyCtx) closure(x *ast.Closure) goast.Expr {
 	ft, ok := types.Force(e.info.Types[x]).(*types.Fn)
 	if !ok {
 		panic(unsupportedErr("internal: untyped closure"))
@@ -43,9 +43,9 @@ func (e *emitter) closure(x *ast.Closure) goast.Expr {
 	// and turn the closure's tail into an assignment with no return).
 	var body []goast.Stmt
 	if blk, ok := x.Body.(*ast.Block); ok && x.Result != nil {
-		body = e.withPlace(placement{}, func() []goast.Stmt { return e.block(blk, ft.Result) })
+		body = e.block(blk, ft.Result, placement{})
 	} else {
-		body = e.withPlace(placement{}, func() []goast.Stmt { return e.tailStmt(x.Body, ft.Result) })
+		body = e.tailStmt(x.Body, ft.Result, placement{})
 	}
 	// A destructuring param (`|(a, b)|`) is named with a fresh Go temp; its
 	// bindings are prepended to the body via the shared pattern-lowering path, so
@@ -60,7 +60,7 @@ func (e *emitter) closure(x *ast.Closure) goast.Expr {
 // pattern) binds to a fresh temp whose bindings are produced by the same
 // pattern-lowering routine used by `let` and `match` (lowerPattern), so the
 // scoping/renaming discipline is identical across all three binding sites.
-func (e *emitter) closureParam(p ast.Pattern, typ types.Type) (string, []goast.Stmt) {
+func (e *bodyCtx) closureParam(p ast.Pattern, typ types.Type) (string, []goast.Stmt) {
 	switch p := p.(type) {
 	case *ast.BindPat:
 		return e.declare(p.Name), nil
@@ -75,7 +75,7 @@ func (e *emitter) closureParam(p ast.Pattern, typ types.Type) (string, []goast.S
 	}
 }
 
-func (e *emitter) tupleLit(x *ast.TupleLit) goast.Expr {
+func (e *bodyCtx) tupleLit(x *ast.TupleLit) goast.Expr {
 	tt, ok := types.Force(e.info.Types[x]).(*types.Tuple)
 	if !ok {
 		panic(unsupportedErr("internal: untyped tuple literal"))
@@ -87,7 +87,7 @@ func (e *emitter) tupleLit(x *ast.TupleLit) goast.Expr {
 	}
 }
 
-func (e *emitter) listLit(x *ast.ListLit) goast.Expr {
+func (e *bodyCtx) listLit(x *ast.ListLit) goast.Expr {
 	ct, ok := types.Force(e.info.Types[x]).(*types.Con)
 	var elemGo goast.Expr = ident("any")
 	if ok && len(ct.Args) == 1 {
@@ -103,7 +103,7 @@ func (e *emitter) listLit(x *ast.ListLit) goast.Expr {
 // moduleCall emits a prelude module-function call. option/result combinators are
 // calls into the shared rei standard-library package (`option.Map(…)`), imported
 // on demand; list/map stay inlined compiler primitives (`reilib_list_map(…)`).
-func (e *emitter) moduleCall(mod string, x *ast.MethodCall) goast.Expr {
+func (e *bodyCtx) moduleCall(mod string, x *ast.MethodCall) goast.Expr {
 	e.usedModuleF[mod+"."+x.Name] = true
 	args := e.exprs(x.Args)
 	// FFI bridge primitives are Go-implemented (reilib_), even under result/option.
@@ -145,7 +145,7 @@ func isFFIBridge(mod, name string) bool {
 
 // noteBridgeUsage marks the prelude pieces a bridge primitive's runtime depends on
 // (the Option/Result aliases and Tuple2 struct it references).
-func (e *emitter) noteBridgeUsage(mod, name string) {
+func (e *bodyCtx) noteBridgeUsage(mod, name string) {
 	switch mod + "." + name {
 	case "result.from_go":
 		e.usedResult, e.usedOption, e.usedTuples[2] = true, true, true
@@ -159,7 +159,7 @@ func (e *emitter) noteBridgeUsage(mod, name string) {
 // useEarlyReturn emits the specialized early-return form of a recognized `use`
 // (DYNAMICS.md §5). The propagated error/None re-wraps at the enclosing result
 // type; the continuation is emitted inline.
-func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goast.Stmt {
+func (e *bodyCtx) useEarlyReturn(info *sema.UseInfo, expected types.Type, place placement) []goast.Stmt {
 	argT, _ := types.Force(e.info.Types[info.ArgExpr]).(*types.Con)
 	resT, _ := types.Force(expected).(*types.Con)
 	tmp := e.freshTmp()
@@ -209,7 +209,7 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 		})
 		out = append(out, bind(sel(&goast.TypeAssertExpr{X: ident(tmp), Type: instantiate(ident("OptionSome"), []goast.Expr{aA})}, "F0"))...)
 	}
-	return append(out, e.block(info.Rest, expected)...) // the continuation, inline
+	return append(out, e.block(info.Rest, expected, place)...) // the continuation, inline
 }
 
 // ffiCall emits a call to an imported Go function with boundary marshaling
@@ -217,7 +217,7 @@ func (e *emitter) useEarlyReturn(info *sema.UseInfo, expected types.Type) []goas
 // came from a Go (…, error) and is wrapped so no nil enters rei; a tuple result
 // packs Go's multiple returns; everything else (scalars, slices, maps — a rei
 // List<T> *is* a Go []T) passes through unchanged.
-func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
+func (e *bodyCtx) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 	sig := pkg.Funcs[x.Name]
 	if sig == nil {
 		panic(unsupportedErr("internal: unknown foreign function"))
@@ -239,7 +239,7 @@ func (e *emitter) ffiCall(pkg *ffi.Package, x *ast.MethodCall) goast.Expr {
 // library's job (result.from_go, option.from_ok), since a Go `(T, error)` may
 // return a meaningful value *and* an error (e.g. io.Read) and auto-folding would
 // discard one. Shared by foreign function and method calls.
-func (e *emitter) marshalResult(goCall goast.Expr, resT types.Type) goast.Expr {
+func (e *bodyCtx) marshalResult(goCall goast.Expr, resT types.Type) goast.Expr {
 	if tup, ok := types.Force(resT).(*types.Tuple); ok {
 		return e.marshalTuple(goCall, tup)
 	}
@@ -249,7 +249,7 @@ func (e *emitter) marshalResult(goCall goast.Expr, resT types.Type) goast.Expr {
 // marshalLeaf wraps a single Go value into its rei type: a pointer's Option<&T>
 // via reiOption (nil → None), an error's Option<Error> via reiOptErr; any other
 // type (scalar, slice, map, foreign) passes through unchanged.
-func (e *emitter) marshalLeaf(goVal goast.Expr, t types.Type) goast.Expr {
+func (e *bodyCtx) marshalLeaf(goVal goast.Expr, t types.Type) goast.Expr {
 	switch optionWrap(t) {
 	case wrapPtr:
 		e.usedFFIOption, e.usedOption = true, true
@@ -264,7 +264,7 @@ func (e *emitter) marshalLeaf(goVal goast.Expr, t types.Type) goast.Expr {
 // marshalTuple packs a Go multi-return into a rei tuple, marshaling each element.
 // With no nilable element it uses the reiTupleN helper (a one-liner); otherwise it
 // destructures and wraps element-wise in an inline shim.
-func (e *emitter) marshalTuple(goCall goast.Expr, tup *types.Tuple) goast.Expr {
+func (e *bodyCtx) marshalTuple(goCall goast.Expr, tup *types.Tuple) goast.Expr {
 	n := len(tup.Elems)
 	anyWrap := false
 	for _, el := range tup.Elems {
@@ -354,7 +354,7 @@ func reiOptErr(e error) Option[error] {
 //	  if ok { return OptionSome[T]{v} }
 //	  return OptionNone[T]{}
 //	}()
-func (e *emitter) downcast(x *ast.Downcast) goast.Expr {
+func (e *bodyCtx) downcast(x *ast.Downcast) goast.Expr {
 	e.usedOption = true
 	tGo := e.goTypeAST(x.Type)
 	optGo := e.goType(types.Force(e.info.Types[x]))
@@ -388,15 +388,20 @@ func isPreludeModuleName(name string) bool {
 	return false
 }
 
-// runtime emits the prelude Go that the program actually uses.
-func (e *emitter) runtime() string {
+// runtime emits the prelude Go the program actually uses and finalizes the merged
+// Usage: it first derives transitive flags (a used option./result. combinator pulls
+// in Option/Result) and, where the prelude itself needs imports (reflect/… for Show,
+// the shared std packages for the Option/Result aliases), records them on u — so the
+// caller must run runtime before reading u.imports. It reads p only to suppress an
+// alias in the stdlib module that declares the type itself.
+func (u *Usage) runtime(p *Package) string {
 	// Combinators pull in the types they need.
-	for k := range e.usedModuleF {
+	for k := range u.usedModuleF {
 		if strings.HasPrefix(k, "option.") || k == "chan.try_recv" || k == "map.get" {
-			e.usedOption = true
+			u.usedOption = true
 		}
 		if strings.HasPrefix(k, "result.") {
-			e.usedResult = true
+			u.usedResult = true
 		}
 	}
 
@@ -405,32 +410,32 @@ func (e *emitter) runtime() string {
 	// aliases, so a value of `Option` is the *same* Go type across every compiled
 	// rei package (cross-library interoperability). A module that declares the type
 	// itself (the stdlib source) keeps its own definition.
-	if e.usedOption && !e.declaresType("Option") {
-		b.WriteString(e.preludeAlias("option", optionAliases))
+	if u.usedOption && !p.declaresType("Option") {
+		b.WriteString(u.preludeAlias("option", optionAliases))
 	}
-	if e.usedResult && !e.declaresType("Result") {
-		b.WriteString(e.preludeAlias("result", resultAliases))
+	if u.usedResult && !p.declaresType("Result") {
+		b.WriteString(u.preludeAlias("result", resultAliases))
 	}
 	// FFI nil-safety helpers — emitted after the Option alias they build on, so a
 	// foreign call's nilable leaf wraps with a one-liner (reiOption / reiOptErr).
-	if e.usedFFIOption {
+	if u.usedFFIOption {
 		b.WriteString(reiOptionRuntime)
 	}
-	if e.usedFFIOptErr {
+	if u.usedFFIOptErr {
 		b.WriteString(reiOptErrRuntime)
 	}
 	// Emit in a deterministic order so output is reproducible.
-	arities := make([]int, 0, len(e.usedTuples))
-	for n := range e.usedTuples {
+	arities := make([]int, 0, len(u.usedTuples))
+	for n := range u.usedTuples {
 		arities = append(arities, n)
 	}
 	sort.Ints(arities)
 	for _, n := range arities {
-		b.WriteString(e.tupleRuntime(n))
+		b.WriteString(tupleRuntime(n))
 	}
 	// reiTupleN helpers pack a Go multi-return into a TupleN (centralized FFI shim).
-	ffiTupleArities := make([]int, 0, len(e.usedFFITuple))
-	for n := range e.usedFFITuple {
+	ffiTupleArities := make([]int, 0, len(u.usedFFITuple))
+	for n := range u.usedFFITuple {
 		ffiTupleArities = append(ffiTupleArities, n)
 	}
 	sort.Ints(ffiTupleArities)
@@ -439,8 +444,8 @@ func (e *emitter) runtime() string {
 	}
 	// list/map combinators stay inlined primitives; option/result are calls into
 	// the shared package and emit no runtime here.
-	fns := make([]string, 0, len(e.usedModuleF))
-	for k := range e.usedModuleF {
+	fns := make([]string, 0, len(u.usedModuleF))
+	for k := range u.usedModuleF {
 		fns = append(fns, k)
 	}
 	sort.Strings(fns)
@@ -449,19 +454,19 @@ func (e *emitter) runtime() string {
 			b.WriteString(impl)
 		}
 	}
-	if e.usedShow {
-		e.imports["reflect"] = true
-		e.imports["strconv"] = true
-		e.imports["strings"] = true
-		e.imports["fmt"] = true
-		e.imports["sort"] = true
-		e.imports["unicode"] = true
+	if u.usedShow {
+		u.imports["reflect"] = true
+		u.imports["strconv"] = true
+		u.imports["strings"] = true
+		u.imports["fmt"] = true
+		u.imports["sort"] = true
+		u.imports["unicode"] = true
 		b.WriteString(reiShowRuntime)
 	}
 	return b.String()
 }
 
-func (e *emitter) tupleRuntime(n int) string {
+func tupleRuntime(n int) string {
 	tps := make([]string, n)
 	fields := make([]string, n)
 	for i := range n {
@@ -506,15 +511,17 @@ const resultAliases = "type Result[A any, E any] = result.Result[A, E]\n" +
 	"type ResultErr[A any, E any] = result.ResultErr[A, E]\n\n"
 
 // preludeAlias registers the shared package import and returns its alias block.
-func (e *emitter) preludeAlias(pkg, aliases string) string {
-	e.imports[stdModulePath+"/"+pkg] = true
+func (u *Usage) preludeAlias(pkg, aliases string) string {
+	u.imports[stdModulePath+"/"+pkg] = true
 	return aliases
 }
 
-// declaresType reports whether this module declares the named type itself (the
-// stdlib modules declare Option/Result, so they must not alias to themselves).
-func (e *emitter) declaresType(name string) bool {
-	_, ok := e.adtVariants[e.typeKey(name)]
+// declaresType reports whether the package declares the named type itself (the
+// stdlib modules declare Option/Result, so they must not alias to themselves). The
+// prelude names it is asked about (Option/Result) are never file-qualified, so a
+// direct lookup by the resolved Go name is exact.
+func (p *Package) declaresType(name string) bool {
+	_, ok := p.adtVariants[name]
 	return ok
 }
 
@@ -615,7 +622,7 @@ func reilib_chan_try_recv[A any](ch <-chan A) Option[A] {
 // renders values in rei syntax via reiShow, as opposed to a passthrough Go fmt).
 // Output goes to stderr so it never pollutes the program's stdout. printf does
 // not append a newline (the format owns it); print does.
-func (e *emitter) debugCall(x *ast.MethodCall) goast.Expr {
+func (e *bodyCtx) debugCall(x *ast.MethodCall) goast.Expr {
 	e.usedShow = true
 	e.imports["os"] = true
 	switch x.Name {
@@ -635,7 +642,7 @@ func (e *emitter) debugCall(x *ast.MethodCall) goast.Expr {
 // debugPrintf expands `debug.printf("… {} …", ā)` at compile time into a string
 // concatenation with one reiShow(arg) per `{}` hole. The format must be a string
 // literal (the checker enforces this and the hole/arg count); here we only emit.
-func (e *emitter) debugPrintf(x *ast.MethodCall) goast.Expr {
+func (e *bodyCtx) debugPrintf(x *ast.MethodCall) goast.Expr {
 	write := func(arg goast.Expr) goast.Expr {
 		return call(sel(sel(ident("os"), "Stderr"), "WriteString"), arg)
 	}

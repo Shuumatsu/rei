@@ -10,13 +10,13 @@ import "fmt"
 // a binding that collides within its own scope gets a fresh Go name (`x__2`),
 // and references resolve to the binding currently in scope (the spec's x̂).
 
-func (e *emitter) pushScope() { e.scopes = append(e.scopes, map[string]string{}) }
-func (e *emitter) popScope()  { e.scopes = e.scopes[:len(e.scopes)-1] }
+func (e *bodyCtx) pushScope() { e.scopes = append(e.scopes, map[string]string{}) }
+func (e *bodyCtx) popScope()  { e.scopes = e.scopes[:len(e.scopes)-1] }
 
 // declare introduces rei binding name in the current scope and returns the Go
 // identifier to use for it. A clash within the same scope is renamed; clashes
 // with an outer scope are fine (Go shadows in a nested block).
-func (e *emitter) declare(name string) string {
+func (e *bodyCtx) declare(name string) string {
 	if name == "_" {
 		return "_"
 	}
@@ -35,7 +35,7 @@ func (e *emitter) declare(name string) string {
 
 // resolve returns the Go identifier for a referenced name, searching inner to
 // outer scopes; an unbound name (a function, module, or builtin) maps directly.
-func (e *emitter) resolve(name string) string {
+func (e *bodyCtx) resolve(name string) string {
 	for _, v := range slices.Backward(e.scopes) {
 		if g, ok := v[name]; ok {
 			return g

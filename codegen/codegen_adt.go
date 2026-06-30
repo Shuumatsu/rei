@@ -20,7 +20,7 @@ import (
 
 // constructor emits `Struct[args]{field0, …}` for a constructor application
 // (DYNAMICS.md §3). Arguments are positional, in field order.
-func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
+func (e *bodyCtx) constructor(x *ast.Constructor) goast.Expr {
 	ref := e.info.Cons[x]
 	if ref == nil {
 		panic(unsupportedErr("internal: unresolved constructor"))
@@ -48,7 +48,7 @@ func (e *emitter) constructor(x *ast.Constructor) goast.Expr {
 // builds the variant: `func(__a0 T0, …) D[…] { return DCtor[…]{__a0, …} }`. Both
 // positional and record variants build a positional Go struct literal (the Go
 // struct's fields are in declaration order).
-func (e *emitter) constructorValue(ref *sema.ConRef, ft *types.Fn) goast.Expr {
+func (e *bodyCtx) constructorValue(ref *sema.ConRef, ft *types.Fn) goast.Expr {
 	var targs []goast.Expr
 	if con, ok := types.Force(ft.Result).(*types.Con); ok {
 		targs = e.goTypeArgs(con.Args)
@@ -68,7 +68,7 @@ func (e *emitter) constructorValue(ref *sema.ConRef, ft *types.Fn) goast.Expr {
 // noteADT records runtime/import requirements whenever an ADT is constructed or
 // inspected. Matching a Result/Option returned by another module may never route
 // through goType, but still needs the local aliases for the shared stdlib types.
-func (e *emitter) noteADT(adt string) {
+func (e *bodyCtx) noteADT(adt string) {
 	switch adt {
 	case "Option":
 		e.usedOption = true
@@ -80,7 +80,7 @@ func (e *emitter) noteADT(adt string) {
 
 // variantType builds the Go type for an ADT variant struct, handling a possibly
 // module-qualified ADT name (e.g. "geom.Shape" + "Circle" -> geom.ShapeCircle).
-func (e *emitter) variantType(adt, variant string) goast.Expr {
+func (e *bodyCtx) variantType(adt, variant string) goast.Expr {
 	if i := strings.IndexByte(adt, '.'); i > 0 {
 		if e.samePkg[adt[:i]] {
 			// Same Go package (sibling file): bare struct name, but route the type
@@ -95,18 +95,18 @@ func (e *emitter) variantType(adt, variant string) goast.Expr {
 // matchExpr lowers a match to an IIFE wrapping a Go switch. A scope wraps the
 // whole IIFE so arm bindings (each of which also opens its own scope) cannot
 // leak into the enclosing function's rename bookkeeping.
-func (e *emitter) matchExpr(x *ast.MatchExpr) goast.Expr {
+func (e *bodyCtx) matchExpr(x *ast.MatchExpr) goast.Expr {
 	rt := e.info.Types[x]
 	e.pushScope()
 	defer e.popScope()
 	// Inside the IIFE the tail placement is always `return`, regardless of the
 	// outer (nested) expression context that produced this IIFE.
-	return e.iife(rt, e.withPlace(placement{}, func() []goast.Stmt { return e.switchStmts(x, rt) }))
+	return e.iife(rt, e.switchStmts(x, rt, placement{}))
 }
 
 // iife wraps a statement body in `func() rt { … }()` (or `func() { … }()` for a
 // Unit/absent result type).
-func (e *emitter) iife(rt types.Type, body []goast.Stmt) goast.Expr {
+func (e *bodyCtx) iife(rt types.Type, body []goast.Stmt) goast.Expr {
 	ft := &goast.FuncType{Params: &goast.FieldList{}}
 	if rt != nil && !types.IsUnit(rt) {
 		ft.Results = results(e.goType(rt))
@@ -116,13 +116,13 @@ func (e *emitter) iife(rt types.Type, body []goast.Stmt) goast.Expr {
 
 // switchStmts builds the Go switch for a match. ADT scrutinees become a
 // type-switch; Bool/literal scrutinees a value switch.
-func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) switchStmts(x *ast.MatchExpr, rt types.Type, place placement) []goast.Stmt {
 	scrutT := types.Force(e.info.Types[x.Scrutinee])
 	if matchNeedsIfChain(x) {
-		return e.ifChainMatchStmts(x, scrutT, rt)
+		return e.ifChainMatchStmts(x, scrutT, rt, place)
 	}
 	if con, ok := scrutT.(*types.Con); ok && e.isADT(con) {
-		return e.typeSwitchStmts(x, con, rt)
+		return e.typeSwitchStmts(x, con, rt, place)
 	}
 	// Records and tuples have no idiomatic Go switch form; they lower to the same
 	// if-chain the general path emits. A refutable tuple/record arm (any literal
@@ -131,12 +131,12 @@ func (e *emitter) switchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
 	// ifChainMatchStmts (driven by lowerPattern) too, rather than keeping parallel
 	// binders. Behaviour-preserving; removes the System A / System B duplication.
 	if con, ok := scrutT.(*types.Con); ok && e.info.Records[con.Name] {
-		return e.ifChainMatchStmts(x, scrutT, rt)
+		return e.ifChainMatchStmts(x, scrutT, rt, place)
 	}
 	if _, ok := scrutT.(*types.Tuple); ok {
-		return e.ifChainMatchStmts(x, scrutT, rt)
+		return e.ifChainMatchStmts(x, scrutT, rt, place)
 	}
-	return e.valueSwitchStmts(x, rt)
+	return e.valueSwitchStmts(x, rt, place)
 }
 
 // matchNeedsIfChain reports whether a match uses forms that cannot be represented
@@ -207,7 +207,7 @@ type patLowering struct {
 	binds    []goast.Stmt
 }
 
-func (e *emitter) ifChainMatchStmts(x *ast.MatchExpr, scrutT, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) ifChainMatchStmts(x *ast.MatchExpr, scrutT, rt types.Type, place placement) []goast.Stmt {
 	tmp := e.freshTmp()
 	out := []goast.Stmt{define(ident(tmp), e.expr(x.Scrutinee))}
 	done := false
@@ -219,10 +219,10 @@ func (e *emitter) ifChainMatchStmts(x *ast.MatchExpr, scrutT, rt types.Type) []g
 			if arm.Guard != nil {
 				body = append(body, &goast.IfStmt{
 					Cond: e.expr(arm.Guard),
-					Body: &goast.BlockStmt{List: e.matchArmExit(arm, rt)},
+					Body: &goast.BlockStmt{List: e.matchArmExit(arm, rt, place)},
 				})
 			} else {
-				body = append(body, e.matchArmExit(arm, rt)...)
+				body = append(body, e.matchArmExit(arm, rt, place)...)
 			}
 			e.popScope()
 
@@ -258,8 +258,8 @@ func (e *emitter) ifChainMatchStmts(x *ast.MatchExpr, scrutT, rt types.Type) []g
 	return out
 }
 
-func (e *emitter) matchArmExit(arm *ast.MatchArm, rt types.Type) []goast.Stmt {
-	body := e.tailStmt(arm.Body, rt)
+func (e *bodyCtx) matchArmExit(arm *ast.MatchArm, rt types.Type, place placement) []goast.Stmt {
+	body := e.tailStmt(arm.Body, rt, place)
 	if rt == nil || types.IsUnit(rt) {
 		body = append(body, &goast.ReturnStmt{})
 	}
@@ -277,7 +277,7 @@ func andCond(left, right goast.Expr) goast.Expr {
 	}
 }
 
-func (e *emitter) lowerPattern(p ast.Pattern, path goast.Expr, typ types.Type) patLowering {
+func (e *bodyCtx) lowerPattern(p ast.Pattern, path goast.Expr, typ types.Type) patLowering {
 	switch p := p.(type) {
 	case *ast.WildcardPat:
 		return patLowering{}
@@ -321,7 +321,7 @@ func (e *emitter) lowerPattern(p ast.Pattern, path goast.Expr, typ types.Type) p
 	}
 }
 
-func (e *emitter) lowerListPattern(p *ast.ListPat, path goast.Expr) patLowering {
+func (e *bodyCtx) lowerListPattern(p *ast.ListPat, path goast.Expr) patLowering {
 	n := len(p.Elems)
 	lenCall := call(ident("len"), path)
 	op := gotoken.EQL
@@ -353,7 +353,7 @@ func (e *emitter) lowerListPattern(p *ast.ListPat, path goast.Expr) patLowering 
 	return out
 }
 
-func (e *emitter) lowerConPattern(p *ast.ConPat, path goast.Expr, typ types.Type) patLowering {
+func (e *bodyCtx) lowerConPattern(p *ast.ConPat, path goast.Expr, typ types.Type) patLowering {
 	ref := e.info.Cons[p]
 	if ref == nil {
 		return patLowering{}
@@ -408,7 +408,7 @@ func (e *emitter) lowerConPattern(p *ast.ConPat, path goast.Expr, typ types.Type
 	return out
 }
 
-func (e *emitter) bindPatternName(name string, rhs goast.Expr) []goast.Stmt {
+func (e *bodyCtx) bindPatternName(name string, rhs goast.Expr) []goast.Stmt {
 	if name == "_" {
 		return nil
 	}
@@ -451,7 +451,7 @@ func declaresName(body []goast.Stmt) bool {
 	return false
 }
 
-func (e *emitter) isADT(con *types.Con) bool {
+func (e *bodyCtx) isADT(con *types.Con) bool {
 	key := e.typeKey(con.Name)
 	for k := range e.variants {
 		if strings.HasPrefix(k, key+".") {
@@ -461,7 +461,7 @@ func (e *emitter) isADT(con *types.Con) bool {
 	return false
 }
 
-func (e *emitter) typeSwitchStmts(x *ast.MatchExpr, con *types.Con, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) typeSwitchStmts(x *ast.MatchExpr, con *types.Con, rt types.Type, place placement) []goast.Stmt {
 	e.noteADT(con.Name)
 	tmp := e.freshTmp()
 	targs := e.goTypeArgs(con.Args)
@@ -480,7 +480,7 @@ func (e *emitter) typeSwitchStmts(x *ast.MatchExpr, con *types.Con, rt types.Typ
 		// field bindings and a copy of the arm body (the alternatives bind the
 		// same names, so duplicating the body is sound).
 		for _, pat := range flattenOr(arm.Pat) {
-			cc, isDefault := e.typeSwitchCase(tmp, targs, pat, arm, rt)
+			cc, isDefault := e.typeSwitchCase(tmp, targs, pat, arm, rt, place)
 			if cc == nil {
 				continue
 			}
@@ -496,7 +496,7 @@ func (e *emitter) typeSwitchStmts(x *ast.MatchExpr, con *types.Con, rt types.Typ
 
 // typeSwitchCase lowers a single (non-or) pattern of a match arm to one Go
 // type-switch case clause; the bool reports whether it is a catch-all (default).
-func (e *emitter) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern, arm *ast.MatchArm, rt types.Type) (*goast.CaseClause, bool) {
+func (e *bodyCtx) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern, arm *ast.MatchArm, rt types.Type, place placement) (*goast.CaseClause, bool) {
 	switch p := pat.(type) {
 	case *ast.ConPat:
 		ref := e.info.Cons[p]
@@ -506,18 +506,18 @@ func (e *emitter) typeSwitchCase(tmp string, targs []goast.Expr, pat ast.Pattern
 		e.noteForeign(ref.ADT) // cross-module match arm
 		stmts := e.emitArm(
 			func() []goast.Stmt { return e.bindConFields(tmp, ref, p) },
-			func() []goast.Stmt { return e.armBody(arm, rt) },
+			func() []goast.Stmt { return e.armBody(arm, rt, place) },
 		)
 		return &goast.CaseClause{
 			List: []goast.Expr{instantiate(e.variantType(ref.ADT, ref.Variant), targs)},
 			Body: stmts,
 		}, false
 	case *ast.WildcardPat:
-		return &goast.CaseClause{Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt) })}, true
+		return &goast.CaseClause{Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt, place) })}, true
 	case *ast.BindPat:
 		stmts := e.emitArm(
 			func() []goast.Stmt { return e.bindPatternName(p.Name, ident(tmp)) },
-			func() []goast.Stmt { return e.armBody(arm, rt) },
+			func() []goast.Stmt { return e.armBody(arm, rt, place) },
 		)
 		return &goast.CaseClause{Body: stmts}, true
 	default:
@@ -541,7 +541,7 @@ func flattenOr(p ast.Pattern) []ast.Pattern {
 
 // unreachableDefault is the `default: panic(...)` clause appended to a switch
 // that has no catch-all arm (the checker has proved the match exhaustive).
-func (e *emitter) unreachableDefault() *goast.CaseClause {
+func (e *bodyCtx) unreachableDefault() *goast.CaseClause {
 	return &goast.CaseClause{Body: []goast.Stmt{
 		&goast.ExprStmt{X: call(ident("panic"), strLit("unreachable: non-exhaustive match"))},
 	}}
@@ -558,7 +558,7 @@ func (e *emitter) unreachableDefault() *goast.CaseClause {
 // unreachable case rather than silently dropping the test. bindPatternName emits
 // `name := …; _ = name`, so an unused payload binding never trips Go's "declared
 // and not used" (#24).
-func (e *emitter) irrefutableBinds(sub ast.Pattern, path goast.Expr) []goast.Stmt {
+func (e *bodyCtx) irrefutableBinds(sub ast.Pattern, path goast.Expr) []goast.Stmt {
 	lowered := e.lowerPattern(sub, path, nil)
 	if lowered.cond != nil {
 		panic(unsupportedErr("constructor patterns are not yet supported in let bindings"))
@@ -570,7 +570,7 @@ func (e *emitter) irrefutableBinds(sub ast.Pattern, path goast.Expr) []goast.Stm
 // fields, for both positional `.C(p…)` and record-form `.C { f, f: p }` patterns.
 // The type-switch case has already discriminated the variant, so each sub-pattern
 // is bound via the shared irrefutableBinds rather than a parallel binder.
-func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []goast.Stmt {
+func (e *bodyCtx) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []goast.Stmt {
 	v := e.variants[e.typeKey(ref.ADT)+"."+ref.Variant]
 	if v == nil {
 		return nil
@@ -595,14 +595,14 @@ func (e *emitter) bindConFields(tmp string, ref *sema.ConRef, p *ast.ConPat) []g
 // bindFieldPat binds one record/record-variant field sub-pattern `fp` to the
 // already-selected Go field access `path`. Punning `{ f }` binds f; `{ f: p }`
 // binds p through the shared irrefutableBinds.
-func (e *emitter) bindFieldPat(fp *ast.FieldPat, path goast.Expr) []goast.Stmt {
+func (e *bodyCtx) bindFieldPat(fp *ast.FieldPat, path goast.Expr) []goast.Stmt {
 	if fp.Pat == nil { // punning `{ f }` binds f to the field
 		return e.bindPatternName(fp.Name, path)
 	}
 	return e.irrefutableBinds(fp.Pat, path)
 }
 
-func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) valueSwitchStmts(x *ast.MatchExpr, rt types.Type, place placement) []goast.Stmt {
 	tmp := e.freshTmp()
 	body := &goast.BlockStmt{}
 	hasDefault := false
@@ -616,12 +616,12 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 				lits = append(lits, litPatGo(p))
 			case *ast.WildcardPat:
 				hasDefault = true
-				body.List = append(body.List, &goast.CaseClause{Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt) })})
+				body.List = append(body.List, &goast.CaseClause{Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt, place) })})
 			case *ast.BindPat:
 				hasDefault = true
 				stmts := e.emitArm(
 					func() []goast.Stmt { return e.bindPatternName(p.Name, ident(tmp)) },
-					func() []goast.Stmt { return e.armBody(arm, rt) },
+					func() []goast.Stmt { return e.armBody(arm, rt, place) },
 				)
 				body.List = append(body.List, &goast.CaseClause{Body: stmts})
 			default:
@@ -631,7 +631,7 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 		if len(lits) > 0 {
 			body.List = append(body.List, &goast.CaseClause{
 				List: lits,
-				Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt) }),
+				Body: e.emitArm(noBinds, func() []goast.Stmt { return e.armBody(arm, rt, place) }),
 			})
 		}
 	}
@@ -646,18 +646,18 @@ func (e *emitter) valueSwitchStmts(x *ast.MatchExpr, rt types.Type) []goast.Stmt
 }
 
 // armBody emits an arm's body as a `return` (or a bare statement for a Unit match).
-func (e *emitter) armBody(arm *ast.MatchArm, rt types.Type) []goast.Stmt {
-	return e.tailStmt(arm.Body, rt)
+func (e *bodyCtx) armBody(arm *ast.MatchArm, rt types.Type, place placement) []goast.Stmt {
+	return e.tailStmt(arm.Body, rt, place)
 }
 
 // emitArm is the single arm-emission routine shared by every switch/if-let path.
-// It opens a fresh emitter scope so an arm's pattern bindings (which may rename a
+// It opens a fresh bodyCtx scope so an arm's pattern bindings (which may rename a
 // name that shadows an outer binding, e.g. `x` -> `x__1`) are confined to that
 // arm and never leak into a sibling arm's rename bookkeeping. bind produces the
 // arm's binding statements (calling e.declare for each binder); body is appended
 // after them. Centralizing the pushScope/popScope discipline here is what keeps
 // the switch paths consistent with the if-chain path.
-func (e *emitter) emitArm(bind func() []goast.Stmt, body func() []goast.Stmt) []goast.Stmt {
+func (e *bodyCtx) emitArm(bind func() []goast.Stmt, body func() []goast.Stmt) []goast.Stmt {
 	e.pushScope()
 	defer e.popScope()
 	out := bind()
@@ -670,33 +670,33 @@ func noBinds() []goast.Stmt { return nil }
 // ifExpr lowers an if/else to an IIFE. A scope wraps the whole IIFE so an
 // if-let's per-branch bindings cannot leak into the enclosing function's rename
 // bookkeeping.
-func (e *emitter) ifExpr(x *ast.IfExpr) goast.Expr {
+func (e *bodyCtx) ifExpr(x *ast.IfExpr) goast.Expr {
 	rt := e.info.Types[x]
 	e.pushScope()
 	defer e.popScope()
-	return e.iife(rt, e.withPlace(placement{}, func() []goast.Stmt { return e.ifStmts(x, rt) }))
+	return e.iife(rt, e.ifStmts(x, rt, placement{}))
 }
 
-func (e *emitter) ifStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) ifStmts(x *ast.IfExpr, rt types.Type, place placement) []goast.Stmt {
 	if x.LetExpr != nil {
-		return e.ifLetStmts(x, rt)
+		return e.ifLetStmts(x, rt, place)
 	}
 	var cond goast.Expr = ident("true")
 	if x.Cond != nil {
 		cond = e.expr(x.Cond)
 	}
-	stmt := &goast.IfStmt{Cond: cond, Body: &goast.BlockStmt{List: e.block(x.Then, rt)}}
+	stmt := &goast.IfStmt{Cond: cond, Body: &goast.BlockStmt{List: e.block(x.Then, rt, place)}}
 	switch els := x.Else.(type) {
 	case *ast.Block:
-		stmt.Else = &goast.BlockStmt{List: e.block(els, rt)}
+		stmt.Else = &goast.BlockStmt{List: e.block(els, rt, place)}
 	case *ast.IfExpr:
-		stmt.Else = &goast.BlockStmt{List: e.tailStmt(els, rt)}
+		stmt.Else = &goast.BlockStmt{List: e.tailStmt(els, rt, place)}
 	}
 	return []goast.Stmt{stmt}
 }
 
 // ifLetStmts lowers `if let p = e { … } else { … }` to a switch (DYNAMICS.md §1).
-func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) ifLetStmts(x *ast.IfExpr, rt types.Type, place placement) []goast.Stmt {
 	scrut := e.expr(x.LetExpr)
 	switch p := x.LetPat.(type) {
 	case *ast.ConPat:
@@ -733,11 +733,11 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 				}
 				return nil
 			},
-			func() []goast.Stmt { return e.block(x.Then, rt) },
+			func() []goast.Stmt { return e.block(x.Then, rt, place) },
 		)
 		body := &goast.BlockStmt{List: []goast.Stmt{
 			&goast.CaseClause{List: []goast.Expr{instantiate(e.variantType(ref.ADT, ref.Variant), targs)}, Body: caseStmts},
-			&goast.CaseClause{Body: e.emitElse(x.Else, rt)}, // default
+			&goast.CaseClause{Body: e.emitElse(x.Else, rt, place)}, // default
 		}}
 		return []goast.Stmt{&goast.TypeSwitchStmt{Assign: assign, Body: body}}
 	case *ast.BindPat:
@@ -746,29 +746,29 @@ func (e *emitter) ifLetStmts(x *ast.IfExpr, rt types.Type) []goast.Stmt {
 		// cannot collide with a parameter/outer binding of the same name.
 		armStmts := e.emitArm(
 			func() []goast.Stmt { return e.bindPatternName(p.Name, scrut) },
-			func() []goast.Stmt { return e.block(x.Then, rt) },
+			func() []goast.Stmt { return e.block(x.Then, rt, place) },
 		)
 		return []goast.Stmt{blockIfBinds(armStmts)}
 	default:
 		// Value (literal) pattern: compare directly.
 		return []goast.Stmt{&goast.IfStmt{
 			Cond: &goast.BinaryExpr{X: scrut, Op: gotoken.EQL, Y: e.expr(litPatExpr(p))},
-			Body: &goast.BlockStmt{List: e.block(x.Then, rt)},
-			Else: &goast.BlockStmt{List: e.emitElse(x.Else, rt)},
+			Body: &goast.BlockStmt{List: e.block(x.Then, rt, place)},
+			Else: &goast.BlockStmt{List: e.emitElse(x.Else, rt, place)},
 		}}
 	}
 }
 
 // emitElse emits the else branch of an if/if-let (a block, a nested if, or
 // nothing for a Unit-typed if without else).
-func (e *emitter) emitElse(els ast.Expr, rt types.Type) []goast.Stmt {
+func (e *bodyCtx) emitElse(els ast.Expr, rt types.Type, place placement) []goast.Stmt {
 	switch els := els.(type) {
 	case *ast.Block:
-		return e.block(els, rt)
+		return e.block(els, rt, place)
 	case nil:
 		return nil // no else: Unit-typed, nothing to emit
 	default:
-		return e.tailStmt(els, rt)
+		return e.tailStmt(els, rt, place)
 	}
 }
 
@@ -780,9 +780,9 @@ func litPatExpr(p ast.Pattern) ast.Expr {
 }
 
 // blockValue lowers a block used as a value to an IIFE.
-func (e *emitter) blockValue(x *ast.Block) goast.Expr {
+func (e *bodyCtx) blockValue(x *ast.Block) goast.Expr {
 	rt := e.info.Types[x]
-	return e.iife(rt, e.withPlace(placement{}, func() []goast.Stmt { return e.block(x, rt) }))
+	return e.iife(rt, e.block(x, rt, placement{}))
 }
 
 // litPatGo renders a literal pattern's value as a Go expression.
