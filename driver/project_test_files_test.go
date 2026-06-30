@@ -23,7 +23,7 @@ func TestProjectTestFilesAreExcludedFromNormalBuild(t *testing.T) {
 	if len(prod.Modules) != 1 || prod.Modules[0].Name != "lib" {
 		t.Fatalf("normal build modules = %v, want only [lib]", moduleNames(prod))
 	}
-	if strings.Contains(prod.Modules[0].Go, "RunAll") {
+	if strings.Contains(prod.Modules[0].Go, "run_all") {
 		t.Fatalf("normal build included the _test.rei declarations:\n%s", prod.Modules[0].Go)
 	}
 
@@ -34,7 +34,7 @@ func TestProjectTestFilesAreExcludedFromNormalBuild(t *testing.T) {
 	if len(tests.Modules) != 1 || tests.Modules[0].Name != "lib" {
 		t.Fatalf("test build modules = %v, want only [lib]", moduleNames(tests))
 	}
-	if !strings.Contains(tests.Modules[0].Go, "RunAll") {
+	if !strings.Contains(tests.Modules[0].Go, "run_all") {
 		t.Fatalf("test build excluded the _test.rei declarations:\n%s", tests.Modules[0].Go)
 	}
 }

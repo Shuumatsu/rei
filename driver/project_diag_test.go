@@ -103,9 +103,9 @@ func TestDepProjectsTopoOrder(t *testing.T) {
 
 	mustWrite(t, filepath.Join(root, "go.work"), "go 1.26\n\nuse (\n\t./alib\n\t./zlib\n\t./app\n)\n")
 	mustWrite(t, filepath.Join(alibDir, "go.mod"), "module example.com/alib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(alibDir, "alib.rei"), "pub fn base() -> Int { 1 }\n")
+	mustWrite(t, filepath.Join(alibDir, "package.rei"), "pub fn base() -> Int { 1 }\n")
 	mustWrite(t, filepath.Join(zlibDir, "go.mod"), "module example.com/zlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(zlibDir, "zlib.rei"), "import \"example.com/alib\"\npub fn mid() -> Int { alib::base() }\n")
+	mustWrite(t, filepath.Join(zlibDir, "package.rei"), "import \"example.com/alib\"\npub fn mid() -> Int { alib::base() }\n")
 	mustWrite(t, filepath.Join(appDir, "go.mod"), "module example.com/app\n\ngo 1.26\n")
 	mustWrite(t, filepath.Join(appDir, "main.rei"), "import \"example.com/zlib\"\nfn main() -> Unit { print_int(zlib::mid()) }\n")
 

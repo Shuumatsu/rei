@@ -17,11 +17,11 @@ func TestWorkspaceConsumerMatchesResultFromSourceDependency(t *testing.T) {
 
 	mustWrite(t, filepath.Join(root, "go.work"), "go 1.26\n\nuse (\n\t./errors\n\t./lib\n\t./app\n)\n")
 	mustWrite(t, filepath.Join(errorsDir, "go.mod"), "module example.com/result-errors\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(errorsDir, "errors", "errors.rei"), `
+	mustWrite(t, filepath.Join(errorsDir, "errors", "package.rei"), `
 pub type Failure = { message: String }
 `)
 	mustWrite(t, filepath.Join(lib, "go.mod"), "module example.com/result-lib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(lib, "lib", "lib.rei"), `
+	mustWrite(t, filepath.Join(lib, "lib", "package.rei"), `
 import "example.com/result-errors/errors"
 
 pub fn answer() -> Result<Int, errors::Failure> {

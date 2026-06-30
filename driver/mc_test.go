@@ -20,7 +20,7 @@ func TestProjectConsumesReiLibrary(t *testing.T) {
 	libSrc := filepath.Join(root, "libsrc")
 	mustMkdir(t, filepath.Join(libSrc, "mathx"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/mathlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "mathx", "mathx.rei"), "pub fn doubled(n: Int) -> Int {\n  n * 2\n}\n")
+	mustWrite(t, filepath.Join(libSrc, "mathx", "package.rei"), "pub fn doubled(n: Int) -> Int {\n  n * 2\n}\n")
 	libPR := BuildProject(filepath.Join(libSrc, "mathx"))
 	if ProjectHasErrors(libPR) {
 		t.Fatalf("library build failed:\n%s", RenderProjectDiagnostics(libPR))

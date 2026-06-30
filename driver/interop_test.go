@@ -67,7 +67,7 @@ func buildLib(t *testing.T, root, mod, pkg, src string) string {
 	srcDir := filepath.Join(root, mod+"src")
 	mustMkdir(t, filepath.Join(srcDir, pkg))
 	mustWrite(t, filepath.Join(srcDir, "go.mod"), "module example.com/"+mod+"\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(srcDir, pkg, pkg+".rei"), src)
+	mustWrite(t, filepath.Join(srcDir, pkg, "package.rei"), src)
 
 	pr := BuildProject(filepath.Join(srcDir, pkg))
 	if ProjectHasErrors(pr) {

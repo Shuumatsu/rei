@@ -72,7 +72,7 @@ func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleI
 		infos[stem] = c.info
 	}
 
-	iface, external := packageInterface(stems, ifaces)
+	iface, external := packageInterface(ifaces)
 	return infos, iface, external, bag
 }
 
@@ -81,59 +81,43 @@ func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleI
 // constitute it (keyed "stem\x00name"). The interface drives cross-package import
 // resolution; the external set is the single source codegen consults to decide each
 // declaration's Go export level (an external name is exported in Go; a
-// package-internal/file-private one is not), so the facade rule lives in exactly one
-// place. When the package contains a `package.rei`, that file is the package root and
-// *its* `pub` surface is the external interface: a `pub` in a regular file is then
-// **package-internal** — visible to its siblings as `stem::item`, but not to other
-// packages. Without a `package.rei`, every file's `pub` is external (the
-// Go-consistent default).
-func packageInterface(stems []string, ifaces map[string]*ModuleIface) (*ModuleIface, map[string]bool) {
+// package-internal or file-private one is not), so the facade rule lives in exactly
+// one place.
+//
+// The facade is `package.rei` (MODULES.md §6, three tiers): a declaration is
+// **external iff it is `pub` in the package's `package.rei`** (or re-exported there).
+// A `pub` in a regular file is package-internal — visible to siblings as `stem::item`,
+// never to other packages — and a package with no `package.rei` has no external
+// surface at all (it is an entry/`main` or internal-only package).
+func packageInterface(ifaces map[string]*ModuleIface) (*ModuleIface, map[string]bool) {
 	external := map[string]bool{}
-	mark := func(stem string, f *ModuleIface) {
-		for n := range f.Funcs {
-			external[stem+"\x00"+n] = true
-		}
-		for n := range f.ADTs {
-			external[stem+"\x00"+n] = true
-		}
-		for n := range f.Records {
-			external[stem+"\x00"+n] = true
-		}
-		for n := range f.Aliases {
-			external[stem+"\x00"+n] = true
-		}
-		for n := range f.Interfaces {
-			external[stem+"\x00"+n] = true
-		}
-	}
-	if root, ok := ifaces["package"]; ok {
-		out := newModuleIface()
-		maps.Copy(out.Funcs, root.Funcs)
-		maps.Copy(out.ADTs, root.ADTs)
-		maps.Copy(out.Records, root.Records)
-		maps.Copy(out.Interfaces, root.Interfaces)
-		maps.Copy(out.Aliases, root.Aliases)
-		maps.Copy(out.Methods, root.Methods)
-		out.Deps = append([]string(nil), root.Deps...)
-		mark("package", root)
-		return out, external
-	}
 	out := newModuleIface()
-	depSet := map[string]bool{}
-	for _, stem := range stems {
-		f := ifaces[stem]
-		maps.Copy(out.Funcs, f.Funcs)
-		maps.Copy(out.ADTs, f.ADTs)
-		maps.Copy(out.Records, f.Records)
-		maps.Copy(out.Interfaces, f.Interfaces)
-		maps.Copy(out.Aliases, f.Aliases)
-		maps.Copy(out.Methods, f.Methods)
-		for _, d := range f.Deps {
-			depSet[d] = true // a consumer needs the union so transitive types resolve
-		}
-		mark(stem, f)
+	root, ok := ifaces["package"]
+	if !ok {
+		return out, external // no package.rei → no external surface (MODULES.md §6.1)
 	}
-	out.Deps = sortedMapKeys(depSet)
+	maps.Copy(out.Funcs, root.Funcs)
+	maps.Copy(out.ADTs, root.ADTs)
+	maps.Copy(out.Records, root.Records)
+	maps.Copy(out.Interfaces, root.Interfaces)
+	maps.Copy(out.Aliases, root.Aliases)
+	maps.Copy(out.Methods, root.Methods)
+	out.Deps = append([]string(nil), root.Deps...)
+	for n := range root.Funcs {
+		external["package\x00"+n] = true
+	}
+	for n := range root.ADTs {
+		external["package\x00"+n] = true
+	}
+	for n := range root.Records {
+		external["package\x00"+n] = true
+	}
+	for n := range root.Aliases {
+		external["package\x00"+n] = true
+	}
+	for n := range root.Interfaces {
+		external["package\x00"+n] = true
+	}
 	return out, external
 }
 

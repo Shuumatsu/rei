@@ -16,7 +16,7 @@ func TestWorkspaceBuildsReiDependencyFromSource(t *testing.T) {
 
 	mustWrite(t, filepath.Join(root, "go.work"), "go 1.26\n\nuse (\n\t./astlib\n\t./parserlib\n)\n")
 	mustWrite(t, filepath.Join(astDir, "go.mod"), "module example.com/astlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(astDir, "ast", "ast.rei"), `
+	mustWrite(t, filepath.Join(astDir, "ast", "package.rei"), `
 pub type Point = { x: Int, y: Int }
 pub fn sum(p: Point) -> Int { p.x + p.y }
 `)

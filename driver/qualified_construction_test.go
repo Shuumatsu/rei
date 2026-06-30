@@ -14,7 +14,7 @@ func TestPublishedModuleQualifiedConstruction(t *testing.T) {
 	libSrc := filepath.Join(root, "libsrc")
 	mustMkdir(t, filepath.Join(libSrc, "syntax"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/syntax\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "syntax", "syntax.rei"), `
+	mustWrite(t, filepath.Join(libSrc, "syntax", "package.rei"), `
 pub type Point = { x: Int, y: Int }
 pub type Shape = Rect { width: Int, height: Int } | Empty
 `)

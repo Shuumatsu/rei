@@ -23,7 +23,7 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 	libSrc := filepath.Join(root, "libsrc")
 	mustMkdir(t, filepath.Join(libSrc, "geomkit"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/geomlib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "geomkit", "geomkit.rei"),
+	mustWrite(t, filepath.Join(libSrc, "geomkit", "package.rei"),
 		"pub interface Sized { fn area(self) -> Int }\n\n"+
 			"pub type Shape = Circle(Int) | Square(Int) derive(Show)\n\n"+
 			"impl Shape {\n"+
@@ -147,11 +147,11 @@ func TestProjectConsumesTransitiveType(t *testing.T) {
 	mustMkdir(t, filepath.Join(libSrc, "shapes"))
 	mustMkdir(t, filepath.Join(libSrc, "box"))
 	mustWrite(t, filepath.Join(libSrc, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(libSrc, "shapes", "shapes.rei"),
+	mustWrite(t, filepath.Join(libSrc, "shapes", "package.rei"),
 		"pub type Thing = { value: Int }\n\n"+
 			"impl Thing {\n  fn doubled(self) -> Int { self.value * 2 }\n}\n\n"+
 			"pub fn origin() -> Thing { Thing { value: 21 } }\n")
-	mustWrite(t, filepath.Join(libSrc, "box", "box.rei"),
+	mustWrite(t, filepath.Join(libSrc, "box", "package.rei"),
 		"import \"example.com/lib/shapes\"\n\n"+
 			"pub type W = { inner: shapes::Thing }\n\n"+
 			"pub fn wrap() -> W { W { inner: shapes::origin() } }\n")
@@ -215,7 +215,7 @@ func TestGenericAliasCompiles(t *testing.T) {
 	src := filepath.Join(root, "src")
 	mustMkdir(t, filepath.Join(src, "boxlib"))
 	mustWrite(t, filepath.Join(src, "go.mod"), "module example.com/g\n\ngo 1.26\n")
-	mustWrite(t, filepath.Join(src, "boxlib", "boxlib.rei"),
+	mustWrite(t, filepath.Join(src, "boxlib", "package.rei"),
 		"pub type Box<a> = { item: a }\n\n"+
 			"pub using Maker<a> = fn(a) -> Box<a>\n\n"+
 			"pub fn use_maker(m: Maker<Int>, x: Int) -> Box<Int> { m(x) }\n")

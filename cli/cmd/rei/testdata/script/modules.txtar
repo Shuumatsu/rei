@@ -7,7 +7,7 @@
 # same-package call (no per-file package, no cross-package import).
 exec rei build proj
 stdout 'package main'
-stdout 'func Double\(n int\) int'
+stdout 'func double\(n int\) int'
 ! stdout 'reimain/mathx'
 ! stderr .
 
