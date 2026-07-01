@@ -288,11 +288,13 @@ type Stmt interface {
 	isStmt()
 }
 
-// Block is `{ stmts }`; it is also usable as an expression (its value is the
-// final expression statement).
+// Block is `{ stmts }`; it is also usable as an expression. Its value is the
+// final expression when HasValue is true (no trailing `;`); otherwise the block
+// evaluates to Unit (GRAMMAR.md §9.3).
 type Block struct {
 	span
-	Stmts []Stmt
+	Stmts    []Stmt
+	HasValue bool // final Stmt is the block's value expression (no trailing `;`)
 }
 
 func (*Block) isStmt() {}

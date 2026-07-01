@@ -16,7 +16,7 @@ stdout '^1$'
 import "cmp"
 
 fn main() -> Unit {
-  print_int(cmp::compare(3, 5))
-  print_int(cmp::compare(5, 5))
+  print_int(cmp::compare(3, 5));
+  print_int(cmp::compare(5, 5));
   print_int(cmp::compare(9, 5))
 }

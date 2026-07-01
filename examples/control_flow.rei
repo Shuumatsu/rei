@@ -31,26 +31,26 @@ fn grade(score: Int) -> String {
 // wildcard arm is required; see patterns.rei for the full pattern language.
 fn http_text(code: Int) -> String {
     match code {
-        200 -> "OK"
-        404 -> "Not Found"
-        500 -> "Server Error"
+        200 -> "OK",
+        404 -> "Not Found",
+        500 -> "Server Error",
         _ -> "Unknown"
     }
 }
 
 fn main() -> Unit {
-    debug::printf("abs(-8)={} grade(85)={}\n", abs(-8), grade(85))
-    debug::printf("http 404={} http 200={}\n", http_text(404), http_text(200))
+    debug::printf("abs(-8)={} grade(85)={}\n", abs(-8), grade(85));
+    debug::printf("http 404={} http 200={}\n", http_text(404), http_text(200));
 
     // `if` and `match` are values, so they compose directly inside expressions.
-    let tag = if abs(-3) == 3 { "ok" } else { "bug" }
-    debug::printf("tag={}\n", tag)
+    let tag = if abs(-3) == 3 { "ok" } else { "bug" };
+    debug::printf("tag={}\n", tag);
 
     // A `match` on Bool is exhaustive with both `true` and `false` (no wildcard).
-    let flag = true
+    let flag = true;
     let word = match flag {
-        true -> "yes"
+        true -> "yes",
         false -> "no"
-    }
+    };
     debug::printf("word={}\n", word)
 }

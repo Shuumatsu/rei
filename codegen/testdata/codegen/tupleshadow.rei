@@ -2,8 +2,8 @@
 // tuple; an arm binding `a`/`b` that shadows the outer `a` must stay confined.
 fn classify(t: (Int, Int), a: Int) -> Int {
     match t {
-        (0, b) -> b + a
-        (a, 0) -> a
+        (0, b) -> b + a,
+        (a, 0) -> a,
         (a, b) -> a + b
     }
 }

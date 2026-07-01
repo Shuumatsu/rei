@@ -34,7 +34,7 @@ import "example.com/result-lib/lib"
 
 fn main() -> Unit {
   match lib::answer() {
-    .Ok(value) -> print_int(value)
+    .Ok(value) -> print_int(value),
     .Err(_) -> print_int(0)
   }
 }

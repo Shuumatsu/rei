@@ -65,20 +65,20 @@ fn main() -> Unit {
     // A generic method `map` on a generic type: `a` (the element) comes from the
     // receiver, `b` (the result element) is the method's own type parameter,
     // inferred from the closure per call.
-    let b = Box::MkBox(21)
-    let doubled = b.map(|n| n * 2)
-    print_int(doubled.get()) // 42
+    let b = Box::MkBox(21);
+    let doubled = b.map(|n| n * 2);
+    print_int(doubled.get()); // 42
 
     // The same `map` at a different instantiation — here it even changes the
     // element type (Int -> String length is contrived; stay Int for clean output).
-    let nested = Box::MkBox(3).map(|n| n + 4)
-    print_int(nested.get()) // 7
+    let nested = Box::MkBox(3).map(|n| n + 4);
+    print_int(nested.get()); // 7
 
     // Bounded generic functions: Ord (`>`) and Comparable (`==`).
-    print_int(largest(7, 3))    // 7
-    print_int(clamp_low(2, 10)) // 10
-    print_int(same(5, 5))       // 1
-    print_int(same(5, 6))       // 0
+    print_int(largest(7, 3));    // 7
+    print_int(clamp_low(2, 10)); // 10
+    print_int(same(5, 5));       // 1
+    print_int(same(5, 6));       // 0
 
     // A generic type whose method inherits the type's `t: Ord` bound.
     print_int(Pair::MkPair(3, 9).larger()) // 9

@@ -48,7 +48,7 @@ func TestHover_NotOnBinderOrAnnotation(t *testing.T) {
 	// through to the enclosing block's type (the reported `Unit` bug).
 	// line 1 = "  let x: Int = 5": x binder at col 6, Int annotation at col 9.
 	// line 2 = "  print_int(x)":   use of x at col 12.
-	const src = "fn f() -> Unit {\n  let x: Int = 5\n  print_int(x)\n}\n"
+	const src = "fn f() -> Unit {\n  let x: Int = 5;\n  print_int(x)\n}\n"
 	doc := workspace.New().Update("file:///h3.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check")

@@ -5,7 +5,7 @@ type Shape = Circle(Int) | Rect { width: Int, height: Int }
 
 fn area(s: Shape) -> Int {
     match s {
-        .Circle(r)              -> 3 * r * r
+        .Circle(r)              -> 3 * r * r,
         .Rect { width, height } -> width * height
     }
 }

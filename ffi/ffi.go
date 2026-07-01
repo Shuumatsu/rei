@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
+	reitok "rei.dev/shared/token"
 	"rei.dev/typesys"
 )
 
@@ -69,6 +70,26 @@ type ForeignType struct {
 	PkgName    string            // the Go selector, e.g. "regexp"
 	ImportPath string            // the Go import path, e.g. "regexp"
 	Methods    map[string]*FnSig // rei method name (lower-cased) → signature
+
+	// IsStruct marks a type whose underlying is a struct: it is a literal-
+	// constructible rei record (DYNAMICS.md §6). Fields holds its EXPORTED fields in
+	// declaration order — a rei `pkg::T { f: v }` checks against them and `e.f`
+	// projects them; codegen maps the rei field name back to GoName.
+	IsStruct bool
+	Fields   []ForeignField
+
+	// IsInterface marks a type whose underlying is a non-empty interface. Its
+	// Methods are the interface's method set; a concrete foreign type structurally
+	// satisfies it where its own method set covers them (E-Iface across the FFI).
+	IsInterface bool
+}
+
+// ForeignField is one exported field of a foreign struct, with the rei name a
+// consumer writes, the Go name codegen emits, and the field's rei type.
+type ForeignField struct {
+	ReiName string
+	GoName  string
+	Type    types.Type
 }
 
 // Package is a loaded Go package's surfaced API. Types holds every named type
@@ -177,6 +198,14 @@ func load(path, dir string) (*Package, error) {
 			if t := out.mapType(obj.Type()); t != nil {
 				out.Values[lowerFirst(name)] = &ValueSig{GoName: name, Type: t}
 			}
+		case *gotypes.TypeName:
+			// Surface EVERY exported named type — its fields (if a struct) and its
+			// method set — so it is constructible/inspectable even when no exported
+			// function mentions it (e.g. most go/ast node types). Aliases and generic
+			// types are left to transitive surfacing via mapType.
+			if named, ok := obj.Type().(*gotypes.Named); ok && named.TypeParams() == nil {
+				out.surfaceNamed(named)
+			}
 		}
 	}
 	return out, nil
@@ -235,6 +264,16 @@ func (p *Package) mapSignature(goName string, sig *gotypes.Signature) *FnSig {
 		t := p.mapType(pt)
 		if t == nil {
 			return opaque(fmt.Sprintf("parameter %d has unsupported type %s", i+1, pt))
+		}
+		// A *T PARAMETER surfaces as &T, not Option<&T>. The nil-safety rule (nil →
+		// Option) guards values flowing INTO rei; an argument flows OUT, and rei has
+		// no nil, so a rei reference passed to Go is always a valid pointer. This
+		// keeps pointer arguments ergonomic and direct in codegen (the `&` IS the
+		// pointer). A *T RESULT stays Option<&T> (Go may return nil — mapResults).
+		if ptr, ok := pt.(*gotypes.Pointer); ok {
+			if elem := p.mapType(ptr.Elem()); elem != nil {
+				t = &types.Ref{Elem: elem}
+			}
 		}
 		params = append(params, t)
 	}
@@ -421,6 +460,26 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 		// — never dropped.
 		ft.Methods[lowerFirst(m.Name())] = p.mapSignature(m.Name(), msig)
 	}
+	// Surface the type's *shape* (DYNAMICS.md §6). A struct becomes a literal-
+	// constructible record: its exported fields are surfaced (recursively surfacing
+	// any types they mention into p.Types). A field whose type has no rei form is
+	// omitted — it stays Go-zero on construction and is unreadable from rei. An
+	// interface becomes structurally satisfiable (its Methods are its method set).
+	switch u := n.Underlying().(type) {
+	case *gotypes.Struct:
+		ft.IsStruct = true
+		for i := 0; i < u.NumFields(); i++ {
+			f := u.Field(i)
+			if !f.Exported() {
+				continue
+			}
+			if fieldT := p.mapType(f.Type()); fieldT != nil {
+				ft.Fields = append(ft.Fields, ForeignField{ReiName: reiFieldName(f.Name()), GoName: f.Name(), Type: fieldT})
+			}
+		}
+	case *gotypes.Interface:
+		ft.IsInterface = true
+	}
 	return con
 }
 
@@ -514,4 +573,18 @@ func lowerFirst(s string) string {
 	}
 	r, size := utf8.DecodeRuneInString(s)
 	return string(unicode.ToLower(r)) + s[size:]
+}
+
+// reiFieldName is the rei name for a Go struct field: its leading capital
+// lower-cased, with a trailing `_` appended when that would collide with a rei
+// keyword. Many go/ast position fields are named for the construct
+// (`Return`/`Type`/`If`/…), whose lower-cased form is a keyword and so illegal as
+// a rei identifier; the trailing `_` keeps them writable. Codegen maps back via
+// the field's GoName, so the emitted Go field name is unaffected.
+func reiFieldName(goName string) string {
+	name := lowerFirst(goName)
+	if k := reitok.Lookup(name); k.IsKeyword() || k.IsReserved() {
+		return name + "_"
+	}
+	return name
 }

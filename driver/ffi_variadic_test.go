@@ -22,11 +22,11 @@ func TestFFIVariadicFmtRuns(t *testing.T) {
 	mustWrite(t, filepath.Join(app, "main.rei"), `import "fmt"
 
 fn main() -> Unit {
-  let _ = fmt.println("hello")
-  let _ = fmt.println("a", "b")
-  let _ = fmt.println(1, "two", true)
-  let _ = fmt.println()
-  let _ = fmt.printf("n=%d\n", 7)
+  let _ = fmt.println("hello");
+  let _ = fmt.println("a", "b");
+  let _ = fmt.println(1, "two", true);
+  let _ = fmt.println();
+  let _ = fmt.printf("n=%d\n", 7);
 }
 `)
 	pr := BuildProject(app)

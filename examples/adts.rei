@@ -23,32 +23,32 @@ type Shape =
 // name. The leading-dot `.Circle` form lets the owning type come from context.
 fn area(s: Shape) -> Int {
     match s {
-        .Circle(r) -> 3 * r * r
-        .Rect { width, height } -> width * height
+        .Circle(r) -> 3 * r * r,
+        .Rect { width, height } -> width * height,
         .Empty -> 0
     }
 }
 
 fn color_code(c: Color) -> Int {
     match c {
-        .Red -> 0xFF0000
-        .Green -> 0x00FF00
+        .Red -> 0xFF0000,
+        .Green -> 0x00FF00,
         .Blue -> 0x0000FF
     }
 }
 
 fn main() -> Unit {
     // Qualified construction `Type.Variant`. Each form matches its declaration.
-    let shapes = [Shape::Circle(5), Shape::Rect { width: 3, height: 4 }, Shape::Empty]
+    let shapes = [Shape::Circle(5), Shape::Rect { width: 3, height: 4 }, Shape::Empty];
     debug::printf("areas: {} {} {}\n",
-        area(shapes[0]), area(shapes[1]), area(shapes[2]))
+        area(shapes[0]), area(shapes[1]), area(shapes[2]));
 
     // Contextual construction `.Variant`: the type is known from the annotation, so
     // the `Color.` prefix can be dropped.
-    let favorite: Color = .Green
-    debug::printf("favorite code={}\n", color_code(favorite))
+    let favorite: Color = .Green;
+    debug::printf("favorite code={}\n", color_code(favorite));
 
     // ADT values are ordinary values: stored in lists, passed to functions, matched.
-    let total = area(Shape::Circle(2)) + area(Shape::Rect { width: 10, height: 2 })
+    let total = area(Shape::Circle(2)) + area(Shape::Rect { width: 10, height: 2 });
     debug::printf("total={}\n", total)
 }

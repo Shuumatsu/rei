@@ -346,6 +346,31 @@ func reiOptErr(e error) Option[error] {
 
 `
 
+// Construction marshalers (the reverse of reiOption): when a rei Option<&T> or
+// Slice<Option<&T>> is written into a Go pointer / pointer-slice struct field, the
+// Option is unwrapped — Some → the pointer, None → nil. This is the only structural
+// glue the rei↔Go boundary needs to *build* a foreign struct (DYNAMICS.md §6).
+const reiUnoptRuntime = `// reiUnopt marshals a rei Option<&T> into a Go *T (None → nil).
+func reiUnopt[T any](o Option[*T]) *T {
+	if s, ok := o.(OptionSome[*T]); ok {
+		return s.F0
+	}
+	return nil
+}
+
+`
+
+const reiUnoptSliceRuntime = `// reiUnoptSlice marshals a rei Slice<Option<&T>> into a Go []*T.
+func reiUnoptSlice[T any](os []Option[*T]) []*T {
+	out := make([]*T, len(os))
+	for i, o := range os {
+		out[i] = reiUnopt[T](o)
+	}
+	return out
+}
+
+`
+
 // downcast emits `as<T>(d)` as a checked Go type assertion yielding Option<T>
 // (DYNAMICS.md §6):
 //
@@ -423,6 +448,12 @@ func (u *Usage) runtime(p *Package) string {
 	}
 	if u.usedFFIOptErr {
 		b.WriteString(reiOptErrRuntime)
+	}
+	if u.usedFFIUnopt || u.usedFFIUnoptS {
+		b.WriteString(reiUnoptRuntime)
+	}
+	if u.usedFFIUnoptS {
+		b.WriteString(reiUnoptSliceRuntime)
 	}
 	// Emit in a deterministic order so output is reproducible.
 	arities := make([]int, 0, len(u.usedTuples))

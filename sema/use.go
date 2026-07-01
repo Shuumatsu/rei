@@ -21,10 +21,12 @@ var recognizedCombinators = map[string]bool{
 }
 
 // elaborateUse builds the UseInfo for a `use` with the given continuation
-// statements, recording it for codegen.
-func (c *checker) elaborateUse(u *ast.UseStmt, rest []ast.Stmt) *UseInfo {
+// statements, recording it for codegen. hasValue is the enclosing block's
+// value flag: the continuation's value IS the enclosing block's value (they
+// share the same final statement), so it carries straight over.
+func (c *checker) elaborateUse(u *ast.UseStmt, rest []ast.Stmt, hasValue bool) *UseInfo {
 	start, end := u.Span()
-	cont := &ast.Block{Stmts: rest}
+	cont := &ast.Block{Stmts: rest, HasValue: hasValue}
 	cont.NewSpanInto(start, end)
 
 	cps := make([]*ast.ClosureParam, len(u.Pats))
@@ -73,20 +75,20 @@ func (c *checker) elaborateUse(u *ast.UseStmt, rest []ast.Stmt) *UseInfo {
 
 // checkUseTail types a `use` whose continuation is `rest`, against the expected
 // block-result type. Returns the use's (and thus the block's) result type.
-func (c *checker) checkUseTail(u *ast.UseStmt, rest []ast.Stmt, expected types.Type) {
+func (c *checker) checkUseTail(u *ast.UseStmt, rest []ast.Stmt, hasValue bool, expected types.Type) {
 	if len(rest) == 0 {
 		c.bag.Errorf(posOf(u), "`use` cannot be the last statement of a block (it has no continuation)")
 		return
 	}
-	info := c.elaborateUse(u, rest)
+	info := c.elaborateUse(u, rest, hasValue)
 	c.checkExpr(info.Call, expected)
 }
 
-func (c *checker) synthUseTail(u *ast.UseStmt, rest []ast.Stmt) types.Type {
+func (c *checker) synthUseTail(u *ast.UseStmt, rest []ast.Stmt, hasValue bool) types.Type {
 	if len(rest) == 0 {
 		c.bag.Errorf(posOf(u), "`use` cannot be the last statement of a block (it has no continuation)")
 		return c.fresh()
 	}
-	info := c.elaborateUse(u, rest)
+	info := c.elaborateUse(u, rest, hasValue)
 	return c.synthExpr(info.Call)
 }

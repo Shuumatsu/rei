@@ -108,7 +108,6 @@ func mergeInfos(order []string, infos map[string]*sema.Info) *sema.Info {
 			continue
 		}
 		maps.Copy(out.Types, in.Types)
-		maps.Copy(out.FnScheme, in.FnScheme)
 		maps.Copy(out.Records, in.Records)
 		maps.Copy(out.Cons, in.Cons)
 		maps.Copy(out.Pipes, in.Pipes)
@@ -120,6 +119,12 @@ func mergeInfos(order []string, infos map[string]*sema.Info) *sema.Info {
 		maps.Copy(out.TypeParamBounds, in.TypeParamBounds)
 		maps.Copy(out.Idents, in.Idents)
 		maps.Copy(out.CallTypeArgs, in.CallTypeArgs)
+	}
+	if out != nil {
+		// FnScheme must be file-qualified: two files may each define a `pub fn` of
+		// the same name (distinct Go functions), which a bare-name merge collapses —
+		// codegen would then emit one with the other's signature.
+		out.FnScheme = sema.MergeFnSchemes(order, infos)
 	}
 	return out
 }

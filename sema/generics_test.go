@@ -64,9 +64,9 @@ func TestBoundForwarding(t *testing.T) {
 // which gave two occurrences of `a` distinct identities ("expected a, found a").
 func TestFreeTypeVariableIsUndefined(t *testing.T) {
 	cases := []struct{ name, src string }{
-		{"let annotation", "fn f(n: Int) -> Int {\n  let x: a = n\n  x\n}"},
+		{"let annotation", "fn f(n: Int) -> Int {\n  let x: a = n;\n  x\n}"},
 		{"ascription", "fn f() -> Int { (5 : a) }"},
-		{"fn-type annotation", "fn f() -> Int {\n  let g: fn(a) -> a = |x| x\n  0\n}"},
+		{"fn-type annotation", "fn f() -> Int {\n  let g: fn(a) -> a = |x| x;\n  0\n}"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

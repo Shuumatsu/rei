@@ -23,10 +23,10 @@ fn band(x: Byte, y: Byte) -> Byte {
 }
 
 fn main() -> Unit {
-    let _ = add8(1, 2)
-    let _ = mulf(1.0, 2.0)
-    let _ = band(1, 2)
-    let _ = less(1, 2)
-    let _ = eq(1, 2)
+    let _ = add8(1, 2);
+    let _ = mulf(1.0, 2.0);
+    let _ = band(1, 2);
+    let _ = less(1, 2);
+    let _ = eq(1, 2);
     print_int(0)
 }

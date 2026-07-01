@@ -23,6 +23,6 @@ impl Pair {
 }
 
 fn main() -> Unit {
-  let p = Pair::MkPair(3, 9)
+  let p = Pair::MkPair(3, 9);
   print_int(p.larger())
 }

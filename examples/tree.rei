@@ -14,7 +14,7 @@ type Tree<a> = Leaf | Node { left: Tree<a>, value: a, right: Tree<a> }
 // the type arguments — a generic operation over the generic tree.
 fn map_tree(t: Tree<a>, f: fn(a) -> b) -> Tree<b> {
     match t {
-        .Leaf -> Tree::Leaf
+        .Leaf -> Tree::Leaf,
         .Node { left, value, right } ->
             Tree::Node { left: map_tree(left, f), value: f(value), right: map_tree(right, f) }
     }
@@ -23,7 +23,7 @@ fn map_tree(t: Tree<a>, f: fn(a) -> b) -> Tree<b> {
 // `sum` folds a `Tree<Int>` to an Int (its element type is concrete here).
 fn sum(t: Tree<Int>) -> Int {
     match t {
-        .Leaf -> 0
+        .Leaf -> 0,
         .Node { left, value, right } -> sum(left) + value + sum(right)
     }
 }
@@ -34,7 +34,7 @@ fn sum(t: Tree<Int>) -> Int {
 // supplies it as an explicit type argument at each recursive call.
 fn depth(t: Tree<a>) -> Int {
     match t {
-        .Leaf -> 0
+        .Leaf -> 0,
         .Node { left, right } -> 1 + max(depth(left), depth(right))
     }
 }
@@ -57,10 +57,10 @@ fn main() -> Unit {
         node(Tree::Leaf, 5, Tree::Leaf),
         10,
         node(Tree::Leaf, 20, node(Tree::Leaf, 30, Tree::Leaf)),
-    )
-    debug::printf("sum={} depth={}\n", sum(t), depth(t)) // sum=65 depth=3
+    );
+    debug::printf("sum={} depth={}\n", sum(t), depth(t)); // sum=65 depth=3
 
     // Generic map: scale every value by 10, then re-fold.
-    let scaled = map_tree(t, |n| n * 10)
+    let scaled = map_tree(t, |n| n * 10);
     debug::printf("scaled sum={}\n", sum(scaled)) // 650
 }

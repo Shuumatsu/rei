@@ -40,14 +40,14 @@ import "example.com/syntax/syntax"
 
 fn area(s: syntax::Shape) -> Int {
   match s {
-    syntax::Shape::Rect { width, height } -> width * height
+    syntax::Shape::Rect { width, height } -> width * height,
     syntax::Shape::Empty -> 0
   }
 }
 
 fn main() -> Unit {
-  let p = syntax::Point { x: 2, y: 3 }
-  let s = syntax::Shape::Rect { width: p.x, height: p.y }
+  let p = syntax::Point { x: 2, y: 3 };
+  let s = syntax::Shape::Rect { width: p.x, height: p.y };
   print_int(area(s))
 }
 `)

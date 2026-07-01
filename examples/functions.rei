@@ -52,23 +52,23 @@ impl Tagged {
 }
 
 fn main() -> Unit {
-    debug::printf("add={} factorial={}\n", add(2, 3), factorial(5))
-    debug::printf("is_even(10)={} is_odd(10)={}\n", is_even(10), is_odd(10))
+    debug::printf("add={} factorial={}\n", add(2, 3), factorial(5));
+    debug::printf("is_even(10)={} is_odd(10)={}\n", is_even(10), is_odd(10));
 
     // Pass a named function where a function type is expected.
-    debug::printf("apply_twice(factorial,3)={}\n", apply_twice(factorial, 3))
+    debug::printf("apply_twice(factorial,3)={}\n", apply_twice(factorial, 3));
 
     // Use a returned function.
-    let add10 = adder(10)
-    debug::printf("add10(5)={}\n", add10(5))
+    let add10 = adder(10);
+    debug::printf("add10(5)={}\n", add10(5));
 
     // A constructor as a function value: build a list of Tagged from Ints, then a
     // method as a function value to read them back out — no closures written.
-    let tagged = [1, 2, 3] |> slice::map(Tagged::Tag)
-    let values = tagged |> slice::map(Tagged::value)
-    debug::printf("round-trip count={}\n", values |> slice::len)
+    let tagged = [1, 2, 3] |> slice::map(Tagged::Tag);
+    let values = tagged |> slice::map(Tagged::value);
+    debug::printf("round-trip count={}\n", values |> slice::len);
 
     // Store a method value and apply it explicitly (receiver first).
-    let read = Tagged::value
+    let read = Tagged::value;
     debug::printf("read(Tag(42))={}\n", read(Tagged::Tag(42)))
 }

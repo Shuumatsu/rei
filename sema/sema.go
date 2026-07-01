@@ -838,6 +838,10 @@ func (c *checker) coercesToInterface(got, expected types.Type) bool {
 		}
 		return true
 	}
+	// A foreign Go interface: structural satisfaction across the FFI (E-Iface).
+	if ift := c.foreignTypes[exp.Name]; ift != nil && ift.IsInterface {
+		return c.foreignSatisfies(got, ift)
+	}
 	if c.ifaces[exp.Name] == nil {
 		return false
 	}
@@ -950,6 +954,14 @@ func (c *checker) synthField(e *ast.FieldAccess) types.Type {
 	}
 	def, ok := c.records[con.Name]
 	if !ok {
+		if ft := c.foreignTypes[con.Name]; ft != nil && ft.IsStruct {
+			if ff := foreignField(ft, e.Name); ff != nil {
+				return ff.Type
+			}
+			start, _ := e.Span()
+			c.bag.Errorf(start, "%s has no field %q", con.Name, e.Name)
+			return c.fresh()
+		}
 		start, _ := e.Span()
 		c.bag.Errorf(start, "type %s has no fields", con.Name)
 		return c.fresh()
@@ -977,6 +989,9 @@ func (c *checker) synthRecordLit(e *ast.RecordLit) types.Type {
 	key := c.recordKey(e.Type)
 	def, ok := c.records[key]
 	if !ok {
+		if ft := c.foreignStruct(e.Type); ft != nil {
+			return c.synthForeignRecordLit(e, ft)
+		}
 		start, _ := e.Span()
 		c.bag.Errorf(start, "unknown record type %q", key)
 		return c.fresh()
@@ -1194,10 +1209,10 @@ func (c *checker) checkBlock(b *ast.Block, expected types.Type) {
 	c.pushScope()
 	defer c.popScope()
 	last := len(b.Stmts) - 1
-	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	hasValue := b.HasValue
 	for i, s := range b.Stmts {
 		if u, ok := s.(*ast.UseStmt); ok {
-			c.checkUseTail(u, b.Stmts[i+1:], expected) // the use + its continuation is the block's value
+			c.checkUseTail(u, b.Stmts[i+1:], hasValue, expected) // the use + its continuation is the block's value
 			c.record(b, expected)
 			return
 		}
@@ -1220,11 +1235,11 @@ func (c *checker) synthBlock(b *ast.Block) types.Type {
 	c.pushScope()
 	defer c.popScope()
 	last := len(b.Stmts) - 1
-	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	hasValue := b.HasValue
 	var result types.Type = types.Unit
 	for i, s := range b.Stmts {
 		if u, ok := s.(*ast.UseStmt); ok {
-			result = c.synthUseTail(u, b.Stmts[i+1:])
+			result = c.synthUseTail(u, b.Stmts[i+1:], hasValue)
 			return c.record(b, result)
 		}
 		if i == last && hasValue {
@@ -1234,9 +1249,4 @@ func (c *checker) synthBlock(b *ast.Block) types.Type {
 		}
 	}
 	return c.record(b, result)
-}
-
-func isExprStmt(s ast.Stmt) bool {
-	_, ok := s.(*ast.ExprStmt)
-	return ok
 }

@@ -56,16 +56,16 @@ fn show_opt(o: Option<&Int>) -> Int {
 // folds it to a Result, leaving the pointer's own Option intact.
 fn show_res(pair: (Option<&Int>, Option<Error>)) -> Int {
   match result.from_go(pair) {
-    Err(_)  -> -1
+    Err(_)  -> -1,
     Ok(opt) -> match opt { Some(p) -> *p, None -> -2 }
   }
 }
 
 fn main() -> Unit {
-  print_int(show_opt(gop.getPtr(true)))
-  print_int(show_opt(gop.getPtr(false)))
-  print_int(show_res(gop.tryPtr(true)))
-  print_int(show_res(gop.tryPtr(false)))
+  print_int(show_opt(gop.getPtr(true)));
+  print_int(show_opt(gop.getPtr(false)));
+  print_int(show_res(gop.tryPtr(true)));
+  print_int(show_res(gop.tryPtr(false)));
   print_int(show_res(gop.nilNil()))
 }
 `)

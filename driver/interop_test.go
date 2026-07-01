@@ -21,7 +21,7 @@ func TestPreludeTypeSharedAcrossIndependentLibraries(t *testing.T) {
 	libA := buildLib(t, root, "a", "boxa",
 		"pub fn make(n: Int) -> Option<Int> {\n  Some(n)\n}\n")
 	libB := buildLib(t, root, "b", "boxb",
-		"pub fn read(o: Option<Int>) -> Int {\n  match o {\n    .Some(v) -> v\n    .None    -> 0\n  }\n}\n")
+		"pub fn read(o: Option<Int>) -> Int {\n  match o {\n    .Some(v) -> v,\n    .None    -> 0\n  }\n}\n")
 
 	// A consumer that depends on both and moves an Option from A into B.
 	app := filepath.Join(root, "app")

@@ -55,7 +55,7 @@ func TestClosures(t *testing.T) {
 		t.Errorf("closure argument errored: %s", got)
 	}
 	// An annotated closure synthesizes its type.
-	if got := checkSrc(t, "fn g() -> Int { let f = |n: Int| n * 2\n f(21) }"); got != "" {
+	if got := checkSrc(t, "fn g() -> Int { let f = |n: Int| n * 2;\n f(21) }"); got != "" {
 		t.Errorf("annotated closure errored: %s", got)
 	}
 }
@@ -65,7 +65,7 @@ func TestTuples(t *testing.T) {
 		t.Errorf("tuple literal errored: %s", got)
 	}
 	// Destructuring let and tuple projection.
-	if got := checkSrc(t, "fn f(t: (Int, Int)) -> Int { let (a, b) = t\n a + b + t.0 }"); got != "" {
+	if got := checkSrc(t, "fn f(t: (Int, Int)) -> Int { let (a, b) = t;\n a + b + t.0 }"); got != "" {
 		t.Errorf("tuple destructuring errored: %s", got)
 	}
 }

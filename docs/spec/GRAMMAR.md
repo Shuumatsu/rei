@@ -19,9 +19,8 @@ token is written `"|"`.
 ## 1. Source text
 
 - Source text is UTF-8. The source file extension is `.rei`.
-- Whitespace (space, tab) is insignificant except as a token separator.
-- Newlines are significant as statement terminators, subject to the continuation rule of
-  §7c.
+- Whitespace (space, tab, newline) is insignificant except as a token separator.
+- Statements are terminated by `;`; newlines carry no syntactic weight (§7c).
 
 ## 2. Comments
 
@@ -142,26 +141,26 @@ annotations and bounds, and lexed greedily as one token. None is a general opera
   Thus `f(|x| a + b, c)` parses as `f((|x| a + b), c)`.
 - A closure with a declared return type uses a block body: `|x| -> Int { x * x }`.
 
-### 7c. Statement termination (newlines)
+### 7c. Statement termination (`;`)
 
-A newline ends the current statement unless either:
+Newlines are insignificant whitespace. A statement inside a block is terminated by `;`.
+A block's **value** is its final expression, written with **no** trailing `;`; a
+trailing `;` — or a final statement that is not an expression — makes the block evaluate
+to `Unit`. Top-level declarations are **self-delimiting**: each begins with a keyword
+(`pub` / `fn` / `type` / `interface` / `impl` / `using` / `import`), so no separator is
+required between them. `match` arms are separated by `,` (§9.4).
 
-1. the last token on the line cannot end an expression — it is a binary or prefix
-   operator, an opening delimiter `( [ {`, or one of `, : -> <- |> . =`; or
-2. the first token on the next line is an infix or postfix continuation — one of
-   `. ? |>`, a binary operator, or `->`.
-
-An explicit `;` is always a hard separator and may join statements on one line. A
-block's value is its final expression (a trailing expression with no separator after
-it). Every statement that is not the block's final expression must be terminated by a
-separator.
-
-> **Note.** Clause (2) is what lets a leading-`|>` pipeline continue across lines:
+Because a statement runs until its `;` (or the enclosing `}`), an expression spans lines
+freely — there is no line-continuation rule to reason about:
 > ```rei
-> shapes
-> |> slice::filter(|s| visible(s))
-> |> slice::map(|s| area(s))
+> let areas = shapes
+>     |> slice::filter(|s| visible(s))
+>     |> slice::map(|s| area(s));
 > ```
+>
+> **Note.** A leading unary operator therefore always begins its own operand: after a
+> terminated statement, a line starting with `&` (take-reference), `-`, or `*` is a
+> prefix form, never infix continuation of the previous statement.
 
 ### 7d. Paths (`::`) and projection (`.`)
 
@@ -241,8 +240,8 @@ Import     := "import" StringLit ("as" lowerIdent)?     // a cross-package depen
 Decl       := "pub"? (TypeDecl | UsingDecl | InterfaceDecl | ImplDecl | FnDecl)
 
 TypeDecl   := "type" UpperIdent TypeParams? WhereClause? "=" (SumBody | RecordBody | Type) DeriveClause?
-UsingDecl  := "using" UpperIdent TypeParams? "=" Type   // transparent type alias; in package.rei `pub using` re-exports it (MODULES.md §6.2)
-            | "using" lowerIdent "=" Path                // value re-export in package.rei: `pub using area = area::area`
+UsingDecl  := "using" UpperIdent TypeParams? "=" Type   // transparent type alias; `pub using` in package.rei exports it (MODULES.md §6.2)
+            | "using" lowerIdent "=" Path                // value alias; `pub using area = area::area` in package.rei exports it
 TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
 DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
 
@@ -329,8 +328,7 @@ v1.
 ### 9.3 Statements and blocks
 
 ```
-Block      := "{" (Stmt (Sep Stmt)*)? Sep? "}"
-Sep        := NEWLINE | ";"
+Block      := "{" (Stmt ";")* Expr? "}"   // a trailing Expr with no `;` is the block's value; otherwise the block is Unit
 
 Stmt       := LetStmt | UseStmt | AssignStmt | Expr
 LetStmt    := "let" "mut"? Pattern (":" Type)? "=" Expr
@@ -358,7 +356,7 @@ Closure    := ClParams ("->" Type Block | Expr)
 ClParams   := "||" | "|" (ClParam ("," ClParam)*)? "|"
 ClParam    := Pattern (":" Type)?                   // parameter type optional (inferred)
 
-MatchExpr  := "match" Expr "{" (Arm (Sep Arm)*)? Sep? "}"
+MatchExpr  := "match" Expr "{" (Arm ("," Arm)* ","?)? "}"   // arms are comma-separated, trailing comma allowed
 Arm        := Pattern ("if" Expr)? "->" Expr        // optional pattern guard
 
 IfExpr     := "if" Expr Block ("else" (IfExpr | Block))?
@@ -440,7 +438,7 @@ UseStmt := "use" Pattern ("," Pattern)* "<-" Expr
 appending the rest of the block as a trailing closure argument to `CALL`:
 
 ```rei
-use a, b <- f(x)
+use a, b <- f(x);
 rest…
 ```
 is equivalent to
@@ -459,7 +457,7 @@ last statement of its block, and `CALL` is a call whose final parameter is a clo
 
 ```
 Map<k, Slice<v>>          // type: < opens args; trailing >> splits into > >
-xs |> f |> g             // pipe chain, left-assoc; a leading |> continues lines
+xs |> f |> g             // pipe chain, left-assoc; one statement, may span lines until `;`
 |x| x * 2                // leading | ⇒ closure; body `x * 2` (greedy)
 || work()                // leading || ⇒ zero-arg closure
 a | b                    // infix | ⇒ bitwise-or

@@ -14,7 +14,7 @@ fn divmod(a: Int, b: Int) -> (Int, Int) {
 
 // Destructure a tuple parameter with a tuple pattern.
 fn manhattan(p: (Int, Int)) -> Int {
-    let (x, y) = p
+    let (x, y) = p;
     abs(x) + abs(y)
 }
 
@@ -24,24 +24,24 @@ fn abs(n: Int) -> Int {
 
 fn main() -> Unit {
     // Construction and positional projection with `.0` / `.1` / `.2`.
-    let triple = (10, 20, 30)
-    debug::printf("triple .0={} .2={}\n", triple.0, triple.2)
+    let triple = (10, 20, 30);
+    debug::printf("triple .0={} .2={}\n", triple.0, triple.2);
 
     // Destructuring `let`: bind every element at once. `_` ignores a position.
-    let (q, r) = divmod(17, 5)
-    debug::printf("17 / 5 = {} rem {}\n", q, r)
-    let (_, middle, _) = triple
-    debug::printf("middle={}\n", middle)
+    let (q, r) = divmod(17, 5);
+    debug::printf("17 / 5 = {} rem {}\n", q, r);
+    let (_, middle, _) = triple;
+    debug::printf("middle={}\n", middle);
 
     // A 1-tuple needs the trailing comma to distinguish it from grouping.
-    let single = (42,)
-    let (only,) = single
-    debug::printf("single={}\n", only)
+    let single = (42,);
+    let (only,) = single;
+    debug::printf("single={}\n", only);
 
     // Tuples nest and hold mixed types.
-    let mixed = ("origin", (0, 0))
-    let (name, (cx, cy)) = mixed
-    debug::printf("{} at ({},{})\n", name, cx, cy)
+    let mixed = ("origin", (0, 0));
+    let (name, (cx, cy)) = mixed;
+    debug::printf("{} at ({},{})\n", name, cx, cy);
 
     debug::printf("manhattan(-3,4)={}\n", manhattan((-3, 4)))
 }

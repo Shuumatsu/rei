@@ -249,7 +249,15 @@ func blockStr(b *Block) string {
 	for i, s := range b.Stmts {
 		parts[i] = stmtStr(s)
 	}
-	return "(block " + strings.Join(parts, " ") + ")"
+	inner := strings.Join(parts, " ")
+	// A block whose final statement is an expression but which is Unit-valued
+	// (a trailing `;`, GRAMMAR.md §9.3) is tagged so `{ e }` and `{ e; }` differ.
+	if n := len(b.Stmts); n > 0 && !b.HasValue {
+		if _, ok := b.Stmts[n-1].(*ExprStmt); ok {
+			return "(block " + inner + " (unit))"
+		}
+	}
+	return "(block " + inner + ")"
 }
 
 func stmtStr(s Stmt) string {

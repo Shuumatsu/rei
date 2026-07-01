@@ -12,10 +12,10 @@ fn double(x: Int) -> Int { x * 2 }
 fn inc(x: Int) -> Int { x + 1 }
 
 fn main() -> Unit {
-  let mut total = 0
-  total += 5
-  total = total * 2
-  let piped = 3 |> double |> inc
+  let mut total = 0;
+  total += 5;
+  total = total * 2;
+  let piped = 3 |> double |> inc;
   print_int(total + piped)
 }
 
@@ -27,11 +27,11 @@ fn unwrap_or(o: Opt, d: Int) -> Int {
 }
 
 fn set99(r: &mut Int) -> Unit {
-  *r = 99
+  *r = 99;
 }
 
 fn main() -> Unit {
-  let mut n = 10
-  set99(&mut n)
+  let mut n = 10;
+  set99(&mut n);
   print_int(unwrap_or(Opt::Has(7), 0) + n)
 }

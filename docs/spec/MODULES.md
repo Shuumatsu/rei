@@ -128,38 +128,39 @@ plus the role of `package.rei`. There are **three tiers**, all hard-enforced:
 1. **file-private** — a declaration with no `pub`. Visible only within its own file.
 2. **package-internal** — `pub` on a declaration in a **regular** file. Visible to sibling
    files (as `file::item`), but **not** part of the package's external surface.
-3. **external** — a declaration that is `pub` in **`package.rei`**, or re-exported there
-   (§6.2). This is the package's public API: importable by other packages.
+3. **external** — a declaration that is `pub` in **`package.rei`** (including a `pub using`
+   alias, §6.2). This is the package's public API: importable by other packages.
 
 A **regular file cannot make a name external on its own**; the package's external surface
-is exactly what `package.rei` declares or re-exports. Because a Go package is **flat**, the
+is exactly what `package.rei` declares. Because a Go package is **flat**, the
 external surface is flat: regular files are internal namespaces, not externally addressable
 (there is no `geom::shape::pi` from outside `geom`).
 
 ### 6.1 `package.rei` — the package root
 
 `package.rei` is an ordinary module file (§4) with a distinguished role: it is the
-package's **root**, and its `pub` declarations and re-exports form the package's **external
-surface**. It may contain anything a file may — type, function, interface, and `impl`
-declarations, the package doc comment — in addition to re-exports. A package with no
-`package.rei` has no external surface (it is usable only as an entry/`main` package or
-internally).
+package's **root**, and its `pub` declarations form the package's **external surface**. It
+may contain anything a file may — type, `using` alias, function, interface, and `impl`
+declarations, plus the package doc comment. A package with no `package.rei` has no external
+surface (it is usable only as an entry/`main` package or internally).
 
 > **Note.** This is the `lib.rs`/`mod.rs` (Rust) and exposed-modules (Haskell) shape: a
 > curated facade over internal files.
 
-### 6.2 Re-export
+### 6.2 Aliases (`using`)
 
-A re-export lifts a package-internal item into the external surface. It is written in
-`package.rei` with `pub using` (`GRAMMAR.md` §9.1), uniformly for **types and values**:
+A `using` declaration is a **transparent alias** (`GRAMMAR.md` §9.1), for both **types and
+values**, and follows the three tiers like any declaration: `pub using` in a regular file is
+package-internal; in `package.rei` it is external. A type or value defined in a regular file
+thus reaches the external surface by being aliased in `package.rei`:
 
 ```rei
-pub using Shape = shape::Shape     // re-export an internal type
-pub using area  = area::area       // re-export an internal value/function
+pub using Shape = shape::Shape     // export an alias to an internal type
+pub using area  = area::area       // export an alias to an internal value or function
 ```
 
-The re-exported name becomes part of the package's public API; consumers see
-`geom::Shape`, `geom::area`.
+The alias is transparent: `geom::Shape` *is* `shape::Shape` — one identity, with the type's
+constructors and methods reachable through it. Consumers see `geom::Shape`, `geom::area`.
 
 ### 6.3 Module-private packages — `internal/`
 
@@ -211,9 +212,8 @@ A package's **external surface** (§6) — its exported functions, types, interf
 methods, and aliases — is its **interface**. It is produced once and is identical whether a
 dependent reads an in-module sibling package or an external dependency reconstructed from a
 serialized **`.d.rei`** file (the codec is sema's `EmitDRei`/`LoadDRei`). The interface is
-built from `package.rei` (its own `pub` declarations plus re-exports), carrying the Go
-import path and package name so a consumer can type-check and code-generate against it
-without the dependency's source.
+built from `package.rei`'s `pub` declarations, carrying the Go import path and package name
+so a consumer can type-check and code-generate against it without the dependency's source.
 
 ---
 
@@ -234,10 +234,10 @@ without the dependency's source.
   tier. rei source never uses case to mean visibility.
 - **`::`** lowers to the Go qualified form (`pkg.Fn`, a constructor composite literal,
   etc.); **`.`** lowers to Go field/method access (`DYNAMICS.md` §2–§4).
-- **Re-export** (`pub using`): a **same-package** re-export *promotes* the underlying
-  declaration to its exported Go name (no extra Go is emitted); a **cross-package**
-  re-export (e.g. from an `internal/` sub-package) emits a Go alias (`type X = pkg.X`) or a
-  thin forwarding wrapper.
+- **Exported alias** (`pub using`): when the target is in the **same package**, codegen
+  *promotes* the underlying declaration to its exported Go name (no extra Go is emitted);
+  when the target is in **another package** (e.g. an `internal/` sub-package), it emits a Go
+  alias (`type X = pkg.X`) or a thin forwarding wrapper.
 
 ---
 
@@ -278,5 +278,5 @@ fn main() -> Unit { print_float(geom::area(geom::Shape::Circle(2.0))) }
 
 Compiles to one Go `package geom`: exported `Shape`/`Circle`/`Rect` and `Area`; unexported
 `pi`; the colliding private `deg`s become `shape_deg` and `area_deg`. `package.rei` emits no
-Go of its own (its re-exports promote the underlying declarations). The consumer's
+Go of its own (its alias exports promote the underlying declarations). The consumer's
 `geom::area(geom::Shape::Circle(2.0))` lowers to `geom.Area(geom.Circle{F0: 2.0})`.

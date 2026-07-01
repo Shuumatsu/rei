@@ -14,7 +14,7 @@ stdout '^received$'
 import "time"
 
 fn main() -> Unit {
-  let ch = time::after(time::millisecond)
-  let t = chan::recv(ch)
+  let ch = time::after(time::millisecond);
+  let t = chan::recv(ch);
   print_string("received")
 }

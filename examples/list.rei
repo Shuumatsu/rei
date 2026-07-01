@@ -11,13 +11,13 @@ import "rei.dev/std/list"
 
 fn main() -> Unit {
     // Build a List from a Slice literal, then transform it functionally.
-    let xs = list::from_slice([1, 2, 3, 4, 5])
-    let evens = list::filter(xs, |n| n % 2 == 0)
-    let doubled = list::map(xs, |n| n * 2)
-    let total = list::foldl(xs, 0, |acc, x| acc + x)
+    let xs = list::from_slice([1, 2, 3, 4, 5]);
+    let evens = list::filter(xs, |n| n % 2 == 0);
+    let doubled = list::map(xs, |n| n * 2);
+    let total = list::foldl(xs, 0, |acc, x| acc + x);
 
     // O(1) prepend (structural sharing) and head/tail.
-    let bigger = list::cons(0, xs)
+    let bigger = list::cons(0, xs);
 
     debug::printf(
         "len={} evens={} sum={} has3={} doubled_head={} reversed_head={}\n",

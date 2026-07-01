@@ -128,7 +128,7 @@ func TestPreludeNotMutatedAcrossChecks(t *testing.T) {
 func TestExhaustivenessAfterLateUnification(t *testing.T) {
 	src := "fn mk() -> a { mk() }\n" +
 		"fn consume(b: Bool) -> Int { 0 }\n" +
-		"fn f() -> Int { let x = mk()\n let r = match x { _ -> 0 }\n consume(x) }"
+		"fn f() -> Int { let x = mk();\n let r = match x { _ -> 0 };\n consume(x) }"
 	if got := checkSrc(t, src); got != "" {
 		t.Errorf("a wildcard match whose scrutinee is pinned later should type-check, got: %q", got)
 	}
@@ -138,7 +138,7 @@ func TestExhaustivenessAfterLateUnification(t *testing.T) {
 // its constructor set is unknown, so coverage cannot be decided — report it
 // precisely rather than silently accepting a match on an unknown type.
 func TestMatchOnUndeterminedType(t *testing.T) {
-	src := "fn mk() -> a { mk() }\nfn f() -> Int { let x = mk()\n match x { _ -> 0 } }"
+	src := "fn mk() -> a { mk() }\nfn f() -> Int { let x = mk();\n match x { _ -> 0 } }"
 	if got := checkSrc(t, src); !strings.Contains(got, "cannot determine the type") {
 		t.Errorf("expected a 'cannot determine the type' error, got: %q", got)
 	}

@@ -97,14 +97,14 @@ const cleanSrc = `type Color = Red | Green | Blue
 
 fn pick(c: Color) -> Int {
   match c {
-    .Red -> 1
-    .Green -> 2
+    .Red -> 1,
+    .Green -> 2,
     .Blue -> 3
   }
 }
 
 fn main() -> Unit {
-  let chosen = pick(Color::Red)
+  let chosen = pick(Color::Red);
   print_int(chosen)
 }
 `
@@ -155,8 +155,8 @@ func TestSemanticTokens_CleanProgram(t *testing.T) {
 
 func TestSemanticTokens_MutBindingHasNoReadonly(t *testing.T) {
 	const src = `fn count() -> Int {
-  let mut n = 0
-  n = n + 1
+  let mut n = 0;
+  n = n + 1;
   n
 }
 `
@@ -311,7 +311,7 @@ func TestSemanticTokens_ClosureParameterUseSite(t *testing.T) {
 	// A closure parameter (and the binders of a destructuring one) and their uses
 	// are all colored "parameter", not "variable" — exercising the sema inParams
 	// path through checkPattern.
-	const src = "fn apply() -> Int {\n  let f = |x: Int| x + 1\n  let g = |(a, b): (Int, Int)| a + b\n  f(2) + g((3, 4))\n}\n"
+	const src = "fn apply() -> Int {\n  let f = |x: Int| x + 1;\n  let g = |(a, b): (Int, Int)| a + b;\n  f(2) + g((3, 4))\n}\n"
 	doc := workspace.New().Update("file:///cl.rei", src, 1)
 	if doc.Info == nil {
 		t.Fatal("expected the program to type-check")

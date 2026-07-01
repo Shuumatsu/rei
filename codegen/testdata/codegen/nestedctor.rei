@@ -3,8 +3,8 @@
 // a nullary-variant sub-pattern — so each routes through the if-chain emitter.
 fn classify(r: Result<Bool, String>) -> Int {
     match r {
-        .Ok(true) -> 1
-        .Ok(false) -> 2
+        .Ok(true) -> 1,
+        .Ok(false) -> 2,
         .Err(_) -> 3
     }
 }

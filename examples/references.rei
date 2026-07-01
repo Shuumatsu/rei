@@ -11,11 +11,11 @@
 // A function that mutates its argument in place takes a `&mut` and writes through
 // it with `*r = …` (or `*r += …`). The write updates the caller's variable.
 fn set(r: &mut Int, v: Int) -> Unit {
-    *r = v
+    *r = v;
 }
 
 fn increment(r: &mut Int) -> Unit {
-    *r += 1
+    *r += 1;
 }
 
 // A shared reference `&Int` can be read (dereferenced) but not written.
@@ -25,31 +25,31 @@ fn read_doubled(r: &Int) -> Int {
 
 fn main() -> Unit {
     // Take a shared reference and dereference it explicitly with `*`.
-    let n = 21
-    let view = &n
-    debug::printf("*view={} doubled={}\n", *view, read_doubled(&n))
+    let n = 21;
+    let view = &n;
+    debug::printf("*view={} doubled={}\n", *view, read_doubled(&n));
 
     // `&mut` requires a `mut` place. Pass it to a function that writes through it;
     // the write reaches the original `count`.
-    let mut count = 0
-    set(&mut count, 10)
-    increment(&mut count)
-    increment(&mut count)
-    debug::printf("count={}\n", count) // 12
+    let mut count = 0;
+    set(&mut count, 10);
+    increment(&mut count);
+    increment(&mut count);
+    debug::printf("count={}\n", count); // 12
 
     // No exclusivity: two `&mut` to the same cell coexist; both reach `shared`.
-    let mut shared = 0
-    set(&mut shared, 1)
-    set(&mut shared, 2)
-    debug::printf("shared={}\n", shared) // 2
+    let mut shared = 0;
+    set(&mut shared, 1);
+    set(&mut shared, 2);
+    debug::printf("shared={}\n", shared); // 2
 
     // `unsafe { … }` is a block that signals intent to perform low-level or
     // unchecked operations. In v1 it grants no extra power — it simply evaluates to
     // its block's value — but it documents intent and reserves the syntax.
-    let viewed = unsafe { read_doubled(&shared) }
+    let viewed = unsafe { read_doubled(&shared) };
     debug::printf("unsafe view={}\n", viewed) // 4
 
-    // (Note: `*r = e` as a statement is written inside a function body, as above. At
-    // the start of a block line a leading `*` would continue the previous line as a
-    // multiplication — §7c — so reference writes live in small helper functions.)
+    // (Note: `*r = e` writes through a `&mut`, as in the helper above. Statements are
+    // `;`-terminated, so a leading `*` (or `&`) starts a fresh statement — never an
+    // infix continuation of the previous line.)
 }

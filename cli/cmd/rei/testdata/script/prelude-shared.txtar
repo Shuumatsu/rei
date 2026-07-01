@@ -19,7 +19,7 @@ pub fn make(n: Int) -> Option<Int> {
 -- interop/boxb.rei --
 pub fn bump(o: Option<Int>) -> Int {
   match o {
-    .Some(v) -> v + 1
+    .Some(v) -> v + 1,
     .None    -> 0
   }
 }

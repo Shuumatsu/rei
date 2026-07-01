@@ -15,7 +15,7 @@ type Kind int
 const (
 	ILLEGAL Kind = iota
 	EOF
-	NEWLINE // a significant end-of-line; statement termination is decided in the parser (GRAMMAR.md §7c)
+	NEWLINE // retained for tooling stability but NEVER emitted: newlines are insignificant whitespace; statements are terminated by `;` (GRAMMAR.md §1, §7c)
 
 	// Identifiers & literals.
 	IDENT  // lower-case-leading or "_": values, variables, type variables, modules, fields

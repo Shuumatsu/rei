@@ -172,8 +172,8 @@ func TestDeriveGivesCapability(t *testing.T) {
 }
 
 func TestMutSelfNeedsMutableReceiver(t *testing.T) {
-	src := "type C = { n: Int }\nimpl C { fn bump(&mut self) -> Unit { self.n = self.n + 1 } }\n" +
-		"fn f() -> Unit { let c = C { n: 0 }\n c.bump() }"
+	src := "type C = { n: Int }\nimpl C { fn bump(&mut self) -> Unit { self.n = self.n + 1; } }\n" +
+		"fn f() -> Unit { let c = C { n: 0 };\n c.bump() }"
 	if got := checkSrc(t, src); !strings.Contains(got, "mutable place") {
 		t.Errorf("expected a &mut-self receiver error on an immutable binding, got: %q", got)
 	}

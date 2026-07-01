@@ -11,11 +11,11 @@ import (
 // the open-ended forms) type-checks and yields a Slice.
 func TestSliceRangeOK(t *testing.T) {
 	src := "fn f(xs: Slice<Int>) -> Int {\n" +
-		"  let a = xs[1..3]\n" +
-		"  let b = xs[0..=2]\n" +
-		"  let c = xs[2..]\n" +
-		"  let d = xs[..2]\n" +
-		"  let e = xs[..]\n" +
+		"  let a = xs[1..3];\n" +
+		"  let b = xs[0..=2];\n" +
+		"  let c = xs[2..];\n" +
+		"  let d = xs[..2];\n" +
+		"  let e = xs[..];\n" +
 		"  slice::len(a) + slice::len(b) + slice::len(c) + slice::len(d) + slice::len(e)\n" +
 		"}"
 	if got := checkSrc(t, src); got != "" {
@@ -40,7 +40,7 @@ func TestSliceRangeBoundMustBeInt(t *testing.T) {
 // TestSliceRangeNotAssignable checks that a range slice is not an assignable place
 // (rejected at parse time as a non-lvalue chain).
 func TestSliceRangeNotAssignable(t *testing.T) {
-	src := "fn f() -> Unit { let mut xs = [1, 2, 3]\n  xs[0..2] = [9, 9] }"
+	src := "fn f() -> Unit { let mut xs = [1, 2, 3];\n  xs[0..2] = [9, 9] }"
 	_, pbag := parser.Parse(src)
 	var msgs []string
 	for _, d := range pbag.All() {
@@ -54,11 +54,11 @@ func TestSliceRangeNotAssignable(t *testing.T) {
 // TestSliceMutViewNeedsMutablePlace checks that `&mut s[a..b]` requires a mutable
 // receiver, while indexing through it auto-derefs.
 func TestSliceMutViewNeedsMutablePlace(t *testing.T) {
-	mut := "fn f() -> Int { let mut xs = [1, 2, 3]\n  let v = &mut xs[0..2]\n  v[0] }"
+	mut := "fn f() -> Int { let mut xs = [1, 2, 3];\n  let v = &mut xs[0..2];\n  v[0] }"
 	if got := checkSrc(t, mut); got != "" {
 		t.Errorf("`&mut` of a mutable slice place should type-check, got: %q", got)
 	}
-	imm := "fn f(xs: Slice<Int>) -> Int { let v = &mut xs[0..2]\n  v[0] }"
+	imm := "fn f(xs: Slice<Int>) -> Int { let v = &mut xs[0..2];\n  v[0] }"
 	if got := checkSrc(t, imm); !strings.Contains(got, "mutable place") {
 		t.Errorf("`&mut` of an immutable slice should error, got: %q", got)
 	}

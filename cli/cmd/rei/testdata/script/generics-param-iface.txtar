@@ -29,7 +29,7 @@ type Box<a> = Hold(a) | Empty(a)
 impl Box {
   fn get(&self) -> a {
     match self {
-      .Hold(v) -> v
+      .Hold(v) -> v,
       .Empty(d) -> d
     }
   }
@@ -51,8 +51,8 @@ fn unwrap(c: Container<Int>) -> Int {
 }
 
 fn main() -> Unit {
-  print_int(unwrap(Box::Hold(7)))
-  print_int(unwrap(Box::Empty(3)))
+  print_int(unwrap(Box::Hold(7)));
+  print_int(unwrap(Box::Empty(3)));
   print_int(unwrap(IntBox::MkIntBox(42)))
 }
 

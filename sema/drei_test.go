@@ -38,7 +38,7 @@ pub interface Drawable { fn draw(self) -> String }
 impl Shape {
   fn area(self) -> Float {
     match self {
-      .Circle(r) -> r
+      .Circle(r) -> r,
       .Rect { width, height } -> width
     }
   }

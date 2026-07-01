@@ -14,11 +14,11 @@
 fn describe(d: Dynamic) -> String {
     // Recover concrete types by trying each downcast in turn.
     match as<Int>(d) {
-        .Some(n) -> if n < 0 { "negative int" } else { "non-negative int" }
+        .Some(n) -> if n < 0 { "negative int" } else { "non-negative int" },
         .None -> match as<String>(d) {
-            .Some(_) -> "a string"
+            .Some(_) -> "a string",
             .None -> match as<Bool>(d) {
-                .Some(b) -> if b { "true" } else { "false" }
+                .Some(b) -> if b { "true" } else { "false" },
                 .None -> "something else"
             }
         }
@@ -27,21 +27,21 @@ fn describe(d: Dynamic) -> String {
 
 fn main() -> Unit {
     // Every value coerces into Dynamic — no annotation needed at the call site.
-    debug::printf("{}\n", describe(42))
-    debug::printf("{}\n", describe(-7))
-    debug::printf("{}\n", describe("hello"))
-    debug::printf("{}\n", describe(true))
+    debug::printf("{}\n", describe(42));
+    debug::printf("{}\n", describe(-7));
+    debug::printf("{}\n", describe("hello"));
+    debug::printf("{}\n", describe(true));
 
     // A Dynamic binding holds a boxed value; `as<T>` checks at runtime.
-    let boxed: Dynamic = 100
+    let boxed: Dynamic = 100;
     match as<Int>(boxed) {
-        .Some(n) -> debug::printf("recovered Int {}\n", n)
+        .Some(n) -> debug::printf("recovered Int {}\n", n),
         .None -> debug::printf("not an Int\n")
-    }
+    };
 
     // A failed downcast yields None — asking for the wrong type is safe, not a crash.
     match as<String>(boxed) {
-        .Some(s) -> debug::printf("recovered String {}\n", s)
+        .Some(s) -> debug::printf("recovered String {}\n", s),
         .None -> debug::printf("boxed was not a String\n")
     }
 }

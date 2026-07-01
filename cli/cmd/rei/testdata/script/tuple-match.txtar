@@ -32,8 +32,8 @@ fn sum(t: (Int, Int)) -> Int {
 // refutable: literal elements with a catch-all
 fn classify(t: (Int, Int)) -> Int {
   match t {
-    (0, y) -> y
-    (x, 0) -> x
+    (0, y) -> y,
+    (x, 0) -> x,
     (x, y) -> x + y
   }
 }
@@ -41,16 +41,16 @@ fn classify(t: (Int, Int)) -> Int {
 // a Bool element makes the literal cases exhaustive without a wildcard
 fn signed(t: (Int, Bool)) -> Int {
   match t {
-    (x, true) -> x
+    (x, true) -> x,
     (x, false) -> 0 - x
   }
 }
 
 fn main() -> Unit {
-  print_int(first((3, 4)))     // 3
-  print_int(sum((20, 22)))     // 42
-  print_int(classify((0, 9)))  // 9
-  print_int(classify((7, 0)))  // 7
-  print_int(classify((4, 7)))  // 11
+  print_int(first((3, 4)));     // 3
+  print_int(sum((20, 22)));     // 42
+  print_int(classify((0, 9)));  // 9
+  print_int(classify((7, 0)));  // 7
+  print_int(classify((4, 7)));  // 11
   print_int(signed((5, false)))// -5
 }

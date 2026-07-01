@@ -8,20 +8,20 @@ fn safe_div(a: Int, b: Int) -> Result<Int, String> {
 
 fn describe(o: Option<Int>) -> Int {
     match o {
-        Some(x) -> x
+        Some(x) -> x,
         None -> -1
     }
 }
 
 fn main() -> Unit {
-    let xs = [1, 2, 3, 4]
-    let doubled = xs |> slice::map(|n| n * 2)
-    let total = doubled |> slice::filter(|n| n > 4) |> slice::len
-    let r = safe_div(20, 4)
+    let xs = [1, 2, 3, 4];
+    let doubled = xs |> slice::map(|n| n * 2);
+    let total = doubled |> slice::filter(|n| n > 4) |> slice::len;
+    let r = safe_div(20, 4);
     let v = match r {
-        Ok(n) -> n
+        Ok(n) -> n,
         Err(_) -> 0
-    }
-    let opt = Some(100) |> option::map(|n| n + 1)
+    };
+    let opt = Some(100) |> option::map(|n| n + 1);
     print_int(total + v + describe(opt))
 }

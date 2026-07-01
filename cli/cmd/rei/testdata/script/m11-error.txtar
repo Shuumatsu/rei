@@ -27,14 +27,14 @@ impl MyErr {
 
 fn describe(s: String) -> String {
   match result::from_go(strconv::atoi(s)) {
-    Ok(_)  -> "parsed ok"
+    Ok(_)  -> "parsed ok",
     Err(e) -> e.error()
   }
 }
 
 fn main() -> Unit {
-  print_string(describe("42"))
-  print_string(describe("xyz"))
-  let e = MyErr { msg: "boom" }
+  print_string(describe("42"));
+  print_string(describe("xyz"));
+  let e = MyErr { msg: "boom" };
   print_string(e.error())
 }

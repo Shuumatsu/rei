@@ -52,6 +52,10 @@ func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleI
 	// (no siblings surfaced). Fold the re-exported schemes in now, before the package
 	// interface is assembled from these per-file interfaces.
 	resolveValueReexports(stems, files, ifaces)
+	// Likewise a TYPE re-export (`pub using T = sib::T`) must carry the sibling's
+	// record/ADT/interface STRUCTURE into the package surface, not a bare alias —
+	// otherwise an importer sees an opaque name (MODULES.md §6.2 promotion).
+	resolveTypeReexports(files, ifaces)
 
 	// Pass 2 — check each file's bodies with all siblings surfaced under their stems.
 	infos := make(map[string]*Info, len(files))
@@ -121,6 +125,31 @@ func packageInterface(ifaces map[string]*ModuleIface) (*ModuleIface, map[string]
 	return out, external
 }
 
+// FnSchemeKey is the file-qualified key under which a package's merged FnScheme
+// map holds a top-level function's scheme. A package's per-file Infos each key
+// FnScheme by bare name (unique within a file); merging them requires the file
+// stem, because two files may each define a `pub fn` of the same name — distinct
+// Go functions with distinct signatures. Codegen looks a function's scheme up by
+// this same key so it never picks up a same-named sibling's signature.
+func FnSchemeKey(file, name string) string { return file + "\x00" + name }
+
+// MergeFnSchemes assembles a package's function schemes from its per-file Infos,
+// keyed by FnSchemeKey(stem, name), so same-named functions across files stay
+// distinct (they collide under a bare-name merge).
+func MergeFnSchemes(order []string, infos map[string]*Info) map[string]*types.Scheme {
+	out := map[string]*types.Scheme{}
+	for _, stem := range order {
+		in := infos[stem]
+		if in == nil {
+			continue
+		}
+		for name, sch := range in.FnScheme {
+			out[FnSchemeKey(stem, name)] = sch
+		}
+	}
+	return out
+}
+
 // resolveValueReexports folds each file's value re-exports (`pub using f = sib::item`)
 // into that file's interface, now that every sibling interface exists. The re-exported
 // name joins the file's Funcs with the target function's scheme, so the package
@@ -141,6 +170,48 @@ func resolveValueReexports(stems []string, files map[string]*ast.Module, ifaces 
 				ifaces[stem].Funcs[u.Name] = sch
 			}
 		}
+	}
+}
+
+// resolveTypeReexports promotes each `package.rei` type re-export `pub using T =
+// sib::T` from the opaque alias `exportedIface` recorded in pass 1 to the
+// sibling's full record/ADT/interface definition (and its methods), keyed by the
+// external name T. This is what makes a re-exported type structurally usable by
+// an importer (construct/destructure), per MODULES.md §6.2 — the type analogue of
+// resolveValueReexports. A parameterized or structural `using` (e.g.
+// `using Parser<a> = fn(…)`) is a genuine transparent alias and is left untouched.
+func resolveTypeReexports(files map[string]*ast.Module, ifaces map[string]*ModuleIface) {
+	pkg, root := files["package"], ifaces["package"]
+	if pkg == nil || root == nil {
+		return
+	}
+	for _, d := range pkg.Decls {
+		u, ok := d.(*ast.UsingDecl)
+		if !ok || u.Value != nil { // value re-export: resolveValueReexports
+			continue
+		}
+		nt, ok := u.Type.(*ast.NamedType)
+		if !ok || nt.Module == "" || len(nt.Args) > 0 {
+			continue // not a bare `sib::T` — a real transparent alias
+		}
+		src := ifaces[nt.Module]
+		if src == nil {
+			continue // not a sibling file (a re-export of an imported package's type)
+		}
+		switch {
+		case src.ADTs[nt.Name] != nil:
+			root.ADTs[u.Name] = src.ADTs[nt.Name]
+		case src.Records[nt.Name] != nil:
+			root.Records[u.Name] = src.Records[nt.Name]
+		case src.Interfaces[nt.Name] != nil:
+			root.Interfaces[u.Name] = src.Interfaces[nt.Name]
+		default:
+			continue
+		}
+		if m := src.Methods[nt.Name]; m != nil { // a re-exported type carries its methods
+			root.Methods[u.Name] = m
+		}
+		delete(root.Aliases, u.Name) // it was mis-filed as an alias in pass 1
 	}
 }
 

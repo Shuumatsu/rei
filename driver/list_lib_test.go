@@ -20,8 +20,8 @@ func TestListLibraryAutoShipped(t *testing.T) {
 import "rei.dev/std/list"
 
 fn main() -> Unit {
-  let xs = list::from_slice([3, 1, 2])
-  let ys = list::map(xs, |n| n * 10)
+  let xs = list::from_slice([3, 1, 2]);
+  let ys = list::map(xs, |n| n * 10);
   print_int(list::foldl(ys, 0, |a, x| a + x) + list::len(list::reverse(xs)))
 }
 `

@@ -7,8 +7,8 @@ type T = A(Int) | B(Int) | C
 // outer `x`. The .A binding must stay confined to its own arm.
 fn shadow(s: T, x: Int) -> Int {
     match s {
-        .A(x) -> x + x
-        .B(y) -> y + x
+        .A(x) -> x + x,
+        .B(y) -> y + x,
         .C   -> x
     }
 }
@@ -16,8 +16,8 @@ fn shadow(s: T, x: Int) -> Int {
 // siblings: two arms both bind `n`; neither should be renamed to `n__1`.
 fn siblings(s: T) -> Int {
     match s {
-        .A(n) -> n + 1
-        .B(n) -> n + 2
+        .A(n) -> n + 1,
+        .B(n) -> n + 2,
         .C   -> 0
     }
 }
@@ -25,7 +25,7 @@ fn siblings(s: T) -> Int {
 // value-switch arms binding the same name on a Bool scrutinee.
 fn vswitch(b: Bool) -> Int {
     match b {
-        true  -> 1
+        true  -> 1,
         false -> 2
     }
 }

@@ -22,6 +22,8 @@ type Usage struct {
 	usedFFIOption bool            // FFI *T → Option<&T> nil-safety helper
 	usedFFIOptErr bool            // FFI error → Option<Error> nil-safety helper
 	usedFFITuple  map[int]bool    // FFI multi-return → tuple shim helper, by arity
+	usedFFIUnopt  bool            // construction: Option<&T> → Go *T (Some→p, None→nil)
+	usedFFIUnoptS bool            // construction: Slice<Option<&T>> → Go []*T
 }
 
 func newUsage() *Usage {
@@ -44,6 +46,8 @@ func (u *Usage) merge(o *Usage) {
 	u.usedShow = u.usedShow || o.usedShow
 	u.usedFFIOption = u.usedFFIOption || o.usedFFIOption
 	u.usedFFIOptErr = u.usedFFIOptErr || o.usedFFIOptErr
+	u.usedFFIUnopt = u.usedFFIUnopt || o.usedFFIUnopt
+	u.usedFFIUnoptS = u.usedFFIUnoptS || o.usedFFIUnoptS
 	for k := range o.usedTuples {
 		u.usedTuples[k] = true
 	}

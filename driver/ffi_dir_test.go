@@ -130,7 +130,7 @@ func TestRunProjectWithPreexistingStdReplace(t *testing.T) {
 	// modfile de-duplicates.
 	mustWrite(t, filepath.Join(dir, "main.rei"), `fn unwrap(o: Option<Int>) -> Int {
   match o {
-    Some(n) -> n
+    Some(n) -> n,
     None -> -1
   }
 }

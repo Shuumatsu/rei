@@ -24,10 +24,10 @@ fn add1(p: Pos) -> Int { p + 1 }
 type Node = { id: Pos, name: String }
 
 fn main() -> Unit {
-  let p: Pos = 7
-  print_int(add1(p))   // 8 — a Pos flows where an Int is expected
-  print_int(p + 100)   // 107 — arithmetic on a Pos
-  let n = Node { id: 3, name: "x" }
+  let p: Pos = 7;
+  print_int(add1(p));   // 8 — a Pos flows where an Int is expected
+  print_int(p + 100);   // 107 — arithmetic on a Pos
+  let n = Node { id: 3, name: "x" };
   print_int(n.id)      // 3 — alias used as a field type
 }
 

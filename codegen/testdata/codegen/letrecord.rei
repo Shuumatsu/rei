@@ -5,12 +5,12 @@
 type Point = { x: Int, y: Int }
 
 fn fromTuple() -> Int {
-    let (b, { x, y }) = (4, Point { x: 5, y: 6 })
+    let (b, { x, y }) = (4, Point { x: 5, y: 6 });
     b + x + y
 }
 
 fn fromRecord() -> Int {
-    let { x, y } = Point { x: 11, y: 22 }
+    let { x, y } = Point { x: 11, y: 22 };
     x + y
 }
 

@@ -1,10 +1,10 @@
 // Package lexer turns rei source text into a token stream (GRAMMAR.md §1–§6).
 //
-// It does no layout analysis: rei uses braces, and newlines are emitted as
-// token.NEWLINE so the parser can apply the statement-termination rule of
-// GRAMMAR.md §7c. The lexer also never splits a glued ">>" (token.SHR) — that is
-// the type parser's job (GRAMMAR.md §7a). Comments (including "///" doc comments)
-// are treated as trivia in v1; attaching doc comments is deferred.
+// It does no layout analysis: rei uses braces and `;` terminators, and newlines
+// are insignificant whitespace — trivia, like spaces (GRAMMAR.md §1, §7c). The
+// lexer also never splits a glued ">>" (token.SHR) — that is the type parser's
+// job (GRAMMAR.md §7a). Comments (including "///" doc comments) are treated as
+// trivia in v1; attaching doc comments is deferred.
 package lexer
 
 import (
@@ -121,9 +121,6 @@ func (l *Lexer) Next() token.Token {
 
 	c := l.peek()
 	switch {
-	case c == '\n':
-		l.advance()
-		return l.tok(token.NEWLINE, "", start)
 	case isIdentStart(c):
 		return l.scanIdent(start)
 	case isDigit(c):
@@ -142,12 +139,14 @@ func (l *Lexer) tok(k token.Kind, lit string, start token.Pos) token.Token {
 	return token.Token{Kind: k, Lit: lit, Pos: start, End: l.pos()}
 }
 
-// skipTrivia consumes spaces, tabs, carriage returns, and comments — but not
-// newlines, which are significant.
+// skipTrivia consumes whitespace (spaces, tabs, carriage returns, and newlines)
+// and comments. Newlines are insignificant in v1 (GRAMMAR.md §1); statements are
+// terminated by `;` (§7c). advance() still tracks line/col off the `\n` byte, so
+// positions remain accurate for diagnostics and the LSP.
 func (l *Lexer) skipTrivia() {
 	for !l.atEnd() {
 		switch c := l.peek(); c {
-		case ' ', '\t', '\r':
+		case ' ', '\t', '\r', '\n':
 			l.advance()
 		case '/':
 			switch l.peek2() {

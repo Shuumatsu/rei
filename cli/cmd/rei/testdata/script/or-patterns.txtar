@@ -23,7 +23,7 @@ type E = L(Int) | R(Int) | Z
 // both alternatives bind the same name: each lowers to its own case + binding
 fn val(e: E) -> Int {
   match e {
-    .L(n) | .R(n) -> n
+    .L(n) | .R(n) -> n,
     .Z -> 0
   }
 }
@@ -36,8 +36,8 @@ fn leafy(t: Tree) -> Int {
 }
 
 fn main() -> Unit {
-  print_int(val(E::L(7)))
-  print_int(val(E::R(9)))
-  print_int(val(E::Z))
+  print_int(val(E::L(7)));
+  print_int(val(E::R(9)));
+  print_int(val(E::Z));
   print_int(leafy(Tree::Leaf))
 }

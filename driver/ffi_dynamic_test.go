@@ -33,7 +33,7 @@ fn as_int(d: Dynamic) -> Int {
 }
 
 fn main() -> Unit {
-  print_int(as_int(gop.box(true)))
+  print_int(as_int(gop.box(true)));
   print_int(as_int(gop.box(false)))
 }
 `)

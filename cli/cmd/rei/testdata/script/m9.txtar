@@ -23,10 +23,10 @@ fn describe(o: Option<Int>) -> Int {
 }
 
 fn main() -> Unit {
-  let xs = [1, 2, 3, 4]
-  let total = xs |> slice::map(|n| n * 2) |> slice::filter(|n| n > 4) |> slice::len
-  let v = match safe_div(20, 4) { Ok(n) -> n, Err(_) -> 0 }
-  let opt = Some(100) |> option::map(|n| n + 1)
+  let xs = [1, 2, 3, 4];
+  let total = xs |> slice::map(|n| n * 2) |> slice::filter(|n| n > 4) |> slice::len;
+  let v = match safe_div(20, 4) { Ok(n) -> n, Err(_) -> 0 };
+  let opt = Some(100) |> option::map(|n| n + 1);
   print_int(total + v + describe(opt))
 }
 
@@ -36,7 +36,7 @@ fn divmod(a: Int, b: Int) -> (Int, Int) {
 }
 
 fn main() -> Unit {
-  let t = divmod(17, 5)
-  let (q, r) = t
+  let t = divmod(17, 5);
+  let (q, r) = t;
   print_int(q * 100 + r + t.0)
 }

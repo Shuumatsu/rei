@@ -151,7 +151,7 @@ func TestConstructorTyping(t *testing.T) {
 		t.Errorf("contextual constructor errored: %s", got)
 	}
 	// A contextual .C with no expected type is ill-typed.
-	if got := checkSrc(t, colorDecl+"fn f() -> Int { let x = .Green\n 0 }"); !strings.Contains(got, "cannot infer") {
+	if got := checkSrc(t, colorDecl+"fn f() -> Int { let x = .Green;\n 0 }"); !strings.Contains(got, "cannot infer") {
 		t.Errorf("expected an inference error for bare .Green, got: %q", got)
 	}
 }

@@ -54,7 +54,7 @@ pub fn inc(n: Int) -> Int {
 }
 -- proj/main.rei --
 fn main() -> Unit {
-  print_int(mathx::double(21))
+  print_int(mathx::double(21));
   print_int(mathx::inc(mathx::double(20)))
 }
 -- vis/lib.rei --
@@ -76,22 +76,22 @@ pub type Shape = Circle(Int) | Rect(Int, Int)
 
 pub fn area(s: Shape) -> Int {
   match s {
-    .Circle(r)  -> 3 * r * r
+    .Circle(r)  -> 3 * r * r,
     .Rect(w, h) -> w * h
   }
 }
 -- types/main.rei --
 fn describe(s: shapes::Shape) -> Int {
   match s {
-    .Circle(r)  -> r
+    .Circle(r)  -> r,
     .Rect(w, h) -> w * h
   }
 }
 
 fn main() -> Unit {
-  let c: shapes::Shape = .Circle(5)
-  let r: shapes::Shape = .Rect(3, 4)
-  print_int(shapes::area(c))
-  print_int(shapes::area(r))
+  let c: shapes::Shape = .Circle(5);
+  let r: shapes::Shape = .Rect(3, 4);
+  print_int(shapes::area(c));
+  print_int(shapes::area(r));
   print_int(describe(c))
 }

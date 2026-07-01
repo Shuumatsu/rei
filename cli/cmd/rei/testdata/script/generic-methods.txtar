@@ -54,7 +54,7 @@ type Box<t> = Full(t) | Empty
 impl Box {
   fn get_or(&self, fallback: t) -> t {
     match self {
-      .Full(v) -> v
+      .Full(v) -> v,
       .Empty -> fallback
     }
   }

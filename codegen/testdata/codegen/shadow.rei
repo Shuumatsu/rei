@@ -1,7 +1,7 @@
 fn f(x: Int) -> Int {
-    let x = x + 1
-    let x = x * 2
-    let x = x + 100
+    let x = x + 1;
+    let x = x * 2;
+    let x = x + 100;
     x
 }
 

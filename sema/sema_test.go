@@ -47,7 +47,7 @@ func checkWarnings(t *testing.T, src string) string {
 }
 
 func TestChecksValidProgram(t *testing.T) {
-	src := "fn compute() -> Int {\n  let x = 2 + 3\n  x * 7\n}\nfn main() -> Unit { print_int(compute()) }"
+	src := "fn compute() -> Int {\n  let x = 2 + 3;\n  x * 7\n}\nfn main() -> Unit { print_int(compute()) }"
 	if got := checkSrc(t, src); got != "" {
 		t.Fatalf("expected no errors, got:\n%s", got)
 	}
@@ -104,7 +104,7 @@ func TestRedeclaration(t *testing.T) {
 }
 
 func TestArithmeticRequiresNumeric(t *testing.T) {
-	got := checkSrc(t, "fn f() -> Bool { let b = true\n b + b }")
+	got := checkSrc(t, "fn f() -> Bool { let b = true;\n b + b }")
 	if !strings.Contains(got, "arithmetic requires a numeric type") {
 		t.Errorf("expected a numeric-operand error, got: %q", got)
 	}
@@ -130,12 +130,12 @@ func TestDollarIsFunctionApplication(t *testing.T) {
 }
 
 func TestAssignImmutable(t *testing.T) {
-	got := checkSrc(t, "fn f() -> Int { let x = 1\n x = 2\n x }")
+	got := checkSrc(t, "fn f() -> Int { let x = 1;\n x = 2;\n x }")
 	if !strings.Contains(got, "immutable") {
 		t.Errorf("expected an immutability error, got: %q", got)
 	}
 	// `let mut` makes assignment legal.
-	if got := checkSrc(t, "fn f() -> Int { let mut x = 1\n x = 2\n x }"); got != "" {
+	if got := checkSrc(t, "fn f() -> Int { let mut x = 1;\n x = 2;\n x }"); got != "" {
 		t.Errorf("expected no error for mutable assignment, got: %q", got)
 	}
 }
@@ -143,30 +143,30 @@ func TestAssignImmutable(t *testing.T) {
 func TestRecords(t *testing.T) {
 	prog := "type Point = { x: Int, y: Int }\n"
 	// Field access and record literal type correctly.
-	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: 1, y: 2 }\n p.x }"); got != "" {
+	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: 1, y: 2 };\n p.x }"); got != "" {
 		t.Errorf("valid record program errored: %s", got)
 	}
 	// Wrong field type.
-	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: true, y: 2 }\n p.x }"); !strings.Contains(got, "mismatch") {
+	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: true, y: 2 };\n p.x }"); !strings.Contains(got, "mismatch") {
 		t.Errorf("expected a field type mismatch, got: %q", got)
 	}
 	// Missing field.
-	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: 1 }\n p.x }"); !strings.Contains(got, "missing field") {
+	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: 1 };\n p.x }"); !strings.Contains(got, "missing field") {
 		t.Errorf("expected a missing-field error, got: %q", got)
 	}
 	// Unknown field access.
-	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: 1, y: 2 }\n p.z }"); !strings.Contains(got, `no field "z"`) {
+	if got := checkSrc(t, prog+"fn f() -> Int { let p = Point { x: 1, y: 2 };\n p.z }"); !strings.Contains(got, `no field "z"`) {
 		t.Errorf("expected an unknown-field error, got: %q", got)
 	}
 }
 
 func TestGenericRecordInference(t *testing.T) {
-	prog := "type Box<a> = { value: a }\nfn f() -> Int { let b = Box { value: 42 }\n b.value }"
+	prog := "type Box<a> = { value: a }\nfn f() -> Int { let b = Box { value: 42 };\n b.value }"
 	if got := checkSrc(t, prog); got != "" {
 		t.Errorf("generic record inference failed: %s", got)
 	}
 	// The value's type must flow to the field access.
-	bad := "type Box<a> = { value: a }\nfn f() -> Bool { let b = Box { value: 42 }\n b.value }"
+	bad := "type Box<a> = { value: a }\nfn f() -> Bool { let b = Box { value: 42 };\n b.value }"
 	if got := checkSrc(t, bad); !strings.Contains(got, "mismatch") {
 		t.Errorf("expected Int/Bool mismatch via inference, got: %q", got)
 	}
@@ -174,7 +174,7 @@ func TestGenericRecordInference(t *testing.T) {
 
 func TestBlockValueIsTrailingExpr(t *testing.T) {
 	// A block ending in a let has Unit value, so checking it against Int fails.
-	got := checkSrc(t, "fn f() -> Int { let x = 1 }")
+	got := checkSrc(t, "fn f() -> Int { let x = 1; }")
 	if !strings.Contains(got, "Unit") {
 		t.Errorf("expected a Unit/Int mismatch, got: %q", got)
 	}

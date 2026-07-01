@@ -5,11 +5,11 @@ fn unwrap_or(o: Opt, d: Int) -> Int {
 }
 
 fn set99(r: &mut Int) -> Unit {
-    *r = 99
+    *r = 99;
 }
 
 fn main() -> Unit {
-    let mut n = 10
-    set99(&mut n)
+    let mut n = 10;
+    set99(&mut n);
     print_int(unwrap_or(Opt::Has(7), 0) + n)
 }

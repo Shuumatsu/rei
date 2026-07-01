@@ -26,7 +26,7 @@ pub fn sum(p: Point) -> Int { p.x + p.y }
 import "example.com/astlib/ast"
 
 fn main() -> Unit {
-  let p = ast::Point { x: 20, y: 22 }
+  let p = ast::Point { x: 20, y: 22 };
   print_int(ast::sum(p))
 }
 `)

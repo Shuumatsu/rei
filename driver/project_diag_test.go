@@ -12,7 +12,7 @@ import (
 // anchored/global diagnostic split (REVIEW.md L10).
 func TestCleanBuildNoPlaceholderAnchor(t *testing.T) {
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "main.rei"), "fn main() -> Unit { let x: Int = 1 }\n")
+	mustWrite(t, filepath.Join(dir, "main.rei"), "fn main() -> Unit { let x: Int = 1; }\n")
 
 	pr := BuildProject(dir)
 	if ProjectHasErrors(pr) {
@@ -66,7 +66,7 @@ func TestNoMainIsGlobalLine(t *testing.T) {
 // during the build and recorded on the ProjectResult, not re-scanned at run time.
 func TestEntryRecordedAtBuild(t *testing.T) {
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "main.rei"), "fn main() -> Unit { let x: Int = 1 }\n")
+	mustWrite(t, filepath.Join(dir, "main.rei"), "fn main() -> Unit { let x: Int = 1; }\n")
 	mustWrite(t, filepath.Join(dir, "lib.rei"), "pub fn f() -> Int { 1 }\n")
 
 	pr := BuildProject(dir)

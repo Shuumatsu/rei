@@ -15,14 +15,14 @@ impl Point {
 impl Shape {
     fn area(&self) -> Int {
         match self {
-            .Square(s) -> s * s
+            .Square(s) -> s * s,
             .Wide(w, h) -> w * h
         }
     }
 }
 
 fn main() -> Unit {
-    let p = Point { x: 3, y: 4 }
-    let sq = Shape::Square(5)
+    let p = Point { x: 3, y: 4 };
+    let sq = Shape::Square(5);
     print_int(p.manhattan() + sq.area())
 }

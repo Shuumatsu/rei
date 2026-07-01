@@ -69,7 +69,7 @@ func TestGolden(t *testing.T) {
 // TestEmitProperties asserts emitted output is well-formed Go and, since codegen
 // builds a go/ast, carries no //line directives.
 func TestEmitProperties(t *testing.T) {
-	out := emit(t, "p.rei", "fn compute() -> Int {\n  let x = 2 + 3\n  x * 7\n}\nfn main() -> Unit { print_int(compute()) }")
+	out := emit(t, "p.rei", "fn compute() -> Int {\n  let x = 2 + 3;\n  x * 7\n}\nfn main() -> Unit { print_int(compute()) }")
 	if strings.Contains(out, "//line") {
 		t.Errorf("unexpected //line directive:\n%s", out)
 	}
@@ -106,9 +106,9 @@ func TestStringLiteralDecode(t *testing.T) {
 // would be applied to a non-interface value and fail to compile (letDecl).
 func TestDynamicInterfaceWidening(t *testing.T) {
 	out := emit(t, "d.rei", `fn main() -> Unit {
-  let d: Dynamic = 42
+  let d: Dynamic = 42;
   match as<Int>(d) {
-    .Some(n) -> print_int(n)
+    .Some(n) -> print_int(n),
     .None -> print_int(0)
   }
 }`)
@@ -130,7 +130,7 @@ impl Box<a> {
   }
 }
 fn main() -> Unit {
-  let doubled = Box::MkBox(21).map(|n| n * 2)
+  let doubled = Box::MkBox(21).map(|n| n * 2);
   print_int(match doubled { .MkBox(v) -> v })
 }`)
 	wants := []string{
@@ -154,7 +154,7 @@ func TestResultMapExplicitTypeArgs(t *testing.T) {
 	out := emit(t, "rm.rei", `type E = A | B
 fn cd(x: Int) -> Result<Int, E> { Ok(x) }
 fn main() -> Unit {
-  let r = cd(5) |> result.map(|n| n * 2)
+  let r = cd(5) |> result.map(|n| n * 2);
   print_int(match r { .Ok(v) -> v, .Err(_) -> 0 })
 }`)
 	// Type-argument order follows result.map's scheme variables (a, e, b).
@@ -169,7 +169,7 @@ fn main() -> Unit {
 func TestUnsafeBlockTransparent(t *testing.T) {
 	out := emit(t, "u.rei", `fn f() -> Int { unsafe { let a = 4; a * 5 } }
 fn main() -> Unit {
-  let x = unsafe { 7 }
+  let x = unsafe { 7 };
   print_int(x + f())
 }`)
 	if strings.Contains(out, "unsafe") {
@@ -194,7 +194,7 @@ impl P {
   fn make(v: Int) -> P { P { x: v } }
 }
 fn main() -> Unit {
-  let p = P.make(5)
+  let p = P.make(5);
   print_int(p.x)
 }`)
 	if !strings.Contains(out, "func reiassoc_P_make(v int) P") {
@@ -210,8 +210,8 @@ fn main() -> Unit {
 // arguments from the binding's annotation.
 func TestMapConstruction(t *testing.T) {
 	out := emit(t, "m.rei", `fn main() -> Unit {
-  let m: Map<String, Int> = map.empty()
-  let m2 = map.set(m, "a", 1)
+  let m: Map<String, Int> = map.empty();
+  let m2 = map.set(m, "a", 1);
   print_int(map.len(m2))
 }`)
 	for _, want := range []string{
@@ -252,7 +252,7 @@ func TestUFCSStaticMethodCall(t *testing.T) {
 	out := emit(t, "ufcs.rei", `type P = { x: Int, y: Int }
 impl P { fn sum(&self) -> Int { self.x + self.y } }
 fn main() -> Unit {
-  let p = P { x: 3, y: 4 }
+  let p = P { x: 3, y: 4 };
   print_int(P.sum(p))
 }`)
 	if !strings.Contains(out, "p.Sum()") {
@@ -267,7 +267,7 @@ func TestMethodValue(t *testing.T) {
 	out := emit(t, "mv.rei", `type C = { x: Int }
 impl C { fn get(&self) -> Int { self.x } }
 fn main() -> Unit {
-  let g = C.get
+  let g = C.get;
   print_int(g(C { x: 9 }))
 }`)
 	// A closure `func(__a0 C) int { return __a0.Get() }` (receiver-first).
@@ -281,7 +281,7 @@ fn main() -> Unit {
 func TestConstructorValue(t *testing.T) {
 	out := emit(t, "cv.rei", `type Box = Mk(Int)
 fn main() -> Unit {
-  let f = Box::Mk
+  let f = Box::Mk;
   print_int(match f(7) { .Mk(v) -> v })
 }`)
 	if !strings.Contains(out, "func(__a0 int) Box") || !strings.Contains(out, "BoxMk{__a0}") {
@@ -300,8 +300,8 @@ func TestDeriveShowDelegatesToReiShow(t *testing.T) {
 type Shape = Circle(Int) | Rect(Int, Int) derive(Show)
 
 fn main() -> Unit {
-  let _ = Point { x: 1, y: 2 }
-  let _ = Shape::Circle(5)
+  let _ = Point { x: 1, y: 2 };
+  let _ = Shape::Circle(5);
   print_int(0)
 }
 `)
@@ -365,9 +365,9 @@ fn main() -> Unit {
 func TestVariadicFFIEmitsDirectArgs(t *testing.T) {
 	out := emit(t, "v.rei", `import "fmt"
 fn main() -> Unit {
-  let _ = fmt.println("a", "b")
-  let _ = fmt.println(1, "two", true)
-  let _ = fmt.println()
+  let _ = fmt.println("a", "b");
+  let _ = fmt.println(1, "two", true);
+  let _ = fmt.println();
 }
 `)
 	for _, want := range []string{`fmt.Println("a", "b")`, `fmt.Println(1, "two", true)`, `fmt.Println()`} {
@@ -411,7 +411,7 @@ func TestExportedNamePolicy(t *testing.T) {
 pub fn make_cfg() -> Cfg { Cfg { is_record: true, min_bp: 0 } }
 fn use_it(c: Cfg) -> Int { c.min_bp }
 fn main() -> Unit {
-  let c = make_cfg()
+  let c = make_cfg();
   print_int(use_it(c))
 }
 `)
@@ -434,7 +434,7 @@ func TestStatementContextLoweringNoIIFE(t *testing.T) {
 	tail := emit(t, "tail.rei", `type T = A(Int) | B
 fn f(t: T) -> Int {
   match t {
-    .A(n) -> n
+    .A(n) -> n,
     .B   -> 0
   }
 }
@@ -451,9 +451,9 @@ fn main() -> Unit { print_int(f(T::B)) }
 	letbind := emit(t, "let.rei", `type T = A(Int) | B
 fn f(t: T) -> Int {
   let r = match t {
-    .A(n) -> n
+    .A(n) -> n,
     .B   -> 0
-  }
+  };
   r + 1
 }
 fn main() -> Unit { print_int(f(T::B)) }
@@ -473,7 +473,7 @@ fn main() -> Unit { print_int(f(T::B)) }
 fn g(x: Int) -> Int { x }
 fn f(t: T) -> Int {
   g(match t {
-    .A(n) -> n
+    .A(n) -> n,
     .B   -> 0
   })
 }
@@ -491,8 +491,8 @@ func TestIfChainNoTrueWrapper(t *testing.T) {
 	out := emit(t, "guard.rei", `type C = X | Y
 fn classify(c: C, flag: Bool) -> Int {
   match c {
-    .X           -> 1
-    other if flag -> 2
+    .X           -> 1,
+    other if flag -> 2,
     _            -> 3
   }
 }

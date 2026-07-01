@@ -93,27 +93,45 @@ func TestAngleSplitting(t *testing.T) {
 	}
 }
 
-// TestNewlineContinuation exercises GRAMMAR.md §7c.
-func TestNewlineContinuation(t *testing.T) {
-	// Leading |> continues across lines.
-	got := parseOK(t, "fn f() -> Int {\n  x\n  |> g\n  |> h\n}")
-	if !strings.Contains(got, "(pipe (pipe x g) h)") {
-		t.Errorf("leading |> continuation failed: %s", got)
+// TestStatementTermination exercises GRAMMAR.md §7c: `;` terminates statements,
+// newlines are insignificant whitespace, and a block's value is its final
+// expression written with no trailing `;`.
+func TestStatementTermination(t *testing.T) {
+	// `;` separates statements; the block's value is its final expression.
+	if got := parseOK(t, "fn f() -> Int { a; b }"); !strings.Contains(got, "(block a b)") {
+		t.Errorf("`;` should separate statements: %s", got)
 	}
-	// Trailing binary operator continues across lines.
-	got = parseOK(t, "fn f() -> Int {\n  1 +\n  2\n}")
-	if !strings.Contains(got, "(binary + (int 1) (int 2))") {
-		t.Errorf("trailing-operator continuation failed: %s", got)
+	// A pipeline / operator expression spans lines within ONE statement, because a
+	// statement runs until `;` or `}` (no continuation heuristic needed).
+	if got := parseOK(t, "fn f() -> Int {\n  x\n  |> g\n  |> h\n}"); !strings.Contains(got, "(pipe (pipe x g) h)") {
+		t.Errorf("pipeline across lines failed: %s", got)
 	}
-	// A plain newline separates statements.
-	got = parseOK(t, "fn f() -> Int {\n  a\n  b\n}")
-	if !strings.Contains(got, "(block a b)") {
-		t.Errorf("newline should separate statements: %s", got)
+	if got := parseOK(t, "fn f() -> Int {\n  1 +\n  2\n}"); !strings.Contains(got, "(binary + (int 1) (int 2))") {
+		t.Errorf("operator continuation across lines failed: %s", got)
 	}
-	// Leading . continues a method chain.
-	got = parseOK(t, "fn f() -> Int {\n  foo\n  .bar()\n}")
-	if !strings.Contains(got, "(method foo bar)") {
-		t.Errorf("leading-dot continuation failed: %s", got)
+	// A method chain spans lines within one statement.
+	if got := parseOK(t, "fn f() -> Int {\n  foo\n  .bar()\n}"); !strings.Contains(got, "(method foo bar)") {
+		t.Errorf("method chain across lines failed: %s", got)
+	}
+	// THE BUG (FINDINGS.md): a statement beginning with `&` is a fresh unary
+	// reference, NOT infix bitwise-and glued to the previous statement.
+	got := parseOK(t, "fn f() -> Int {\n  let x = a;\n  &b\n}")
+	if strings.Contains(got, "(binary &") || !strings.Contains(got, "(unary & b)") {
+		t.Errorf("leading `&` must start a fresh unary statement, not infix: %s", got)
+	}
+	// Because `;` is mandatory, two adjacent statements without one are a hard
+	// error (newlines no longer separate). Contrast the previous grammar, where a
+	// newline silently ended — or mis-continued — the statement.
+	if _, bag := Parse("fn f() -> Int { let x = 1\n x }"); !bag.HasErrors() {
+		t.Error("a missing `;` between statements must be a parse error")
+	}
+	// A trailing `;` demotes an expression block to Unit.
+	if got := parseOK(t, "fn f() -> Unit { g(); }"); !strings.Contains(got, "(block (call g) (unit))") {
+		t.Errorf("trailing `;` should make the block Unit-valued: %s", got)
+	}
+	// Match arms are comma-separated; a trailing comma is allowed.
+	if got := parseOK(t, "fn f(s: Shape) -> Int {\n  match s {\n    .A -> 1,\n    .B -> 2,\n  }\n}"); strings.Count(got, "(arm ") != 2 {
+		t.Errorf("comma-separated match arms failed: %s", got)
 	}
 }
 
@@ -143,10 +161,10 @@ func TestClosureVsBitwise(t *testing.T) {
 func TestModuleQualifiedConstructionAndPattern(t *testing.T) {
 	got := parseOK(t, `
 fn f(s: geom::Shape) -> geom::Point {
-  let p = geom::Point { x: 1, y: 2 }
-  let r = geom::Shape::Rect { width: 3, height: 4 }
+  let p = geom::Point { x: 1, y: 2 };
+  let r = geom::Shape::Rect { width: 3, height: 4 };
   match s {
-    geom::Shape::Rect { width, height } -> p
+    geom::Shape::Rect { width, height } -> p,
     _ -> p
   }
 }`)
@@ -225,11 +243,11 @@ func TestPatterns(t *testing.T) {
 }
 
 func TestUseAndAssign(t *testing.T) {
-	got := parseOK(t, "fn f()->Int{ use a, b <- pair()\n a }")
+	got := parseOK(t, "fn f()->Int{ use a, b <- pair();\n a }")
 	if !strings.Contains(got, "(use ((bind a) (bind b)) (call pair))") {
 		t.Errorf("use parse failed: %s", got)
 	}
-	got = parseOK(t, "fn f()->Int{ let mut x = 0\n x += 1\n x }")
+	got = parseOK(t, "fn f()->Int{ let mut x = 0;\n x += 1;\n x }")
 	if !strings.Contains(got, "(assign += x (int 1))") {
 		t.Errorf("compound assign parse failed: %s", got)
 	}
@@ -311,7 +329,7 @@ func TestErrorRecoverySingleDiagnostic(t *testing.T) {
 		},
 		{
 			name: "block-statement",
-			src:  "fn f() -> Int {\n  let x = 1\n  @\n  x\n}",
+			src:  "fn f() -> Int {\n  let x = 1;\n  @\n  x\n}",
 			msg:  "expected an expression, found @", line: 3, col: 3,
 		},
 		{
@@ -375,14 +393,14 @@ func TestLValueValidation(t *testing.T) {
 
 	// Accepted: each is a valid place, parses with no diagnostics.
 	good := []struct{ name, src string }{
-		{"ident", "fn f()->Int{ let mut x = 0\n x = 1\n x }"},
-		{"field", "fn f()->Int{ p.x = 1\n 0 }"},
-		{"index", "fn f()->Int{ xs[0] = 1\n 0 }"},
-		{"deref", "fn f()->Int{ *r = 1\n 0 }"},
-		{"field-chain", "fn f()->Int{ p.q.x = 1\n 0 }"},
-		{"index-field", "fn f()->Int{ xs[0].x = 1\n 0 }"},
-		{"deref-field-index", "fn f()->Int{ *p.x[0] = 1\n 0 }"},
-		{"compound-index", "fn f()->Int{ xs[0] += 1\n 0 }"},
+		{"ident", "fn f()->Int{ let mut x = 0;\n x = 1;\n x }"},
+		{"field", "fn f()->Int{ p.x = 1;\n 0 }"},
+		{"index", "fn f()->Int{ xs[0] = 1;\n 0 }"},
+		{"deref", "fn f()->Int{ *r = 1;\n 0 }"},
+		{"field-chain", "fn f()->Int{ p.q.x = 1;\n 0 }"},
+		{"index-field", "fn f()->Int{ xs[0].x = 1;\n 0 }"},
+		{"deref-field-index", "fn f()->Int{ *p.x[0] = 1;\n 0 }"},
+		{"compound-index", "fn f()->Int{ xs[0] += 1;\n 0 }"},
 	}
 	for _, c := range good {
 		t.Run("accept/"+c.name, func(t *testing.T) {

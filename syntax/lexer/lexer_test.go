@@ -38,15 +38,15 @@ func eq(t *testing.T, got, want []token.Kind) {
 }
 
 func TestFunctionDecl(t *testing.T) {
-	src := "fn add(a: Int, b: Int) -> Int {\n  let x = a + b\n  x\n}\n"
+	src := "fn add(a: Int, b: Int) -> Int {\n  let x = a + b;\n  x\n}\n"
 	want := []token.Kind{
 		token.FN, token.IDENT, token.LPAREN,
 		token.IDENT, token.COLON, token.UIDENT, token.COMMA,
 		token.IDENT, token.COLON, token.UIDENT, token.RPAREN,
-		token.ARROW, token.UIDENT, token.LBRACE, token.NEWLINE,
-		token.LET, token.IDENT, token.ASSIGN, token.IDENT, token.PLUS, token.IDENT, token.NEWLINE,
-		token.IDENT, token.NEWLINE,
-		token.RBRACE, token.NEWLINE,
+		token.ARROW, token.UIDENT, token.LBRACE,
+		token.LET, token.IDENT, token.ASSIGN, token.IDENT, token.PLUS, token.IDENT, token.SEMI,
+		token.IDENT,
+		token.RBRACE,
 	}
 	eq(t, kinds(t, src), want)
 }
@@ -130,16 +130,16 @@ func TestStringsAndComments(t *testing.T) {
 	src := `let s = "a\"b\n" // trailing
 /* block /* nested */ done */ let t = r#"raw"#`
 	want := []token.Kind{
-		token.LET, token.IDENT, token.ASSIGN, token.STRING, token.NEWLINE,
+		token.LET, token.IDENT, token.ASSIGN, token.STRING,
 		token.LET, token.IDENT, token.ASSIGN, token.STRING,
 	}
 	eq(t, kinds(t, src), want)
 }
 
 func TestDocCommentIsTrivia(t *testing.T) {
-	// /// doc comments are trivia in v1 (attachment deferred). A line comment
-	// does not consume its trailing newline, so a NEWLINE token follows.
-	eq(t, kinds(t, "/// doc\nfn f"), []token.Kind{token.NEWLINE, token.FN, token.IDENT})
+	// /// doc comments are trivia in v1 (attachment deferred). Newlines are also
+	// trivia (GRAMMAR.md §1), so only the two real tokens remain.
+	eq(t, kinds(t, "/// doc\nfn f"), []token.Kind{token.FN, token.IDENT})
 }
 
 func TestUnitVsTuple(t *testing.T) {
@@ -153,12 +153,13 @@ func TestPositionsAndSpans(t *testing.T) {
 	if toks[0].Pos.Line != 1 || toks[0].Pos.Col != 1 {
 		t.Fatalf("a at %s, want 1:1", toks[0].Pos)
 	}
-	// toks: IDENT(a) NEWLINE IDENT(bb) EOF
-	if toks[2].Kind != token.IDENT || toks[2].Pos.Line != 2 || toks[2].Pos.Col != 3 {
-		t.Fatalf("bb at %s (%s), want 2:3", toks[2].Pos, toks[2].Kind)
+	// toks: IDENT(a) IDENT(bb) EOF — newlines are trivia, but advance() still
+	// tracks line/col off the `\n`, so bb reports line 2.
+	if toks[1].Kind != token.IDENT || toks[1].Pos.Line != 2 || toks[1].Pos.Col != 3 {
+		t.Fatalf("bb at %s (%s), want 2:3", toks[1].Pos, toks[1].Kind)
 	}
-	if toks[2].End.Col != 5 { // "bb" spans cols 3..5
-		t.Fatalf("bb end col %d, want 5", toks[2].End.Col)
+	if toks[1].End.Col != 5 { // "bb" spans cols 3..5
+		t.Fatalf("bb end col %d, want 5", toks[1].End.Col)
 	}
 }
 

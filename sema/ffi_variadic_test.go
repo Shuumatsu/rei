@@ -15,10 +15,10 @@ import (
 func TestFFIVariadicTypeChecks(t *testing.T) {
 	src := "import \"fmt\"\n" +
 		"fn f() -> Unit {\n" +
-		"  let _ = fmt::println(\"hello\")\n" +
-		"  let _ = fmt::println(\"a\", \"b\")\n" +
-		"  let _ = fmt::println(1, \"two\", true)\n" +
-		"  let _ = fmt::println()\n" +
+		"  let _ = fmt::println(\"hello\");\n" +
+		"  let _ = fmt::println(\"a\", \"b\");\n" +
+		"  let _ = fmt::println(1, \"two\", true);\n" +
+		"  let _ = fmt::println();\n" +
 		"  let _ = fmt::printf(\"n=%d\\n\", 7)\n" +
 		"}"
 	if got := checkSrc(t, src); got != "" {
@@ -32,7 +32,7 @@ func TestFFIVariadicTypeChecks(t *testing.T) {
 // arity error naming the minimum.
 func TestFFIVariadicArity(t *testing.T) {
 	src := "import \"fmt\"\n" +
-		"fn f() -> Unit { let _ = fmt::printf() }"
+		"fn f() -> Unit { let _ = fmt::printf(); }"
 	if got := checkSrc(t, src); !strings.Contains(got, "expects at least 1 argument") {
 		t.Errorf("expected an at-least-1 arity error for variadic printf, got: %q", got)
 	}
@@ -44,17 +44,17 @@ func TestFFIVariadicArity(t *testing.T) {
 // position. The reverse (Dynamic → T) is NOT implicit; that still needs `as<T>`.
 func TestDynamicIsUniversalCoercionTarget(t *testing.T) {
 	// Assignment position: an Int and a String both coerce into a Dynamic binding.
-	if got := checkSrc(t, "fn f() -> Unit { let _: Dynamic = 5 }"); got != "" {
+	if got := checkSrc(t, "fn f() -> Unit { let _: Dynamic = 5; }"); got != "" {
 		t.Errorf("Int should coerce to a Dynamic binding, got: %s", got)
 	}
-	if got := checkSrc(t, "fn f() -> Unit { let _: Dynamic = \"hi\" }"); got != "" {
+	if got := checkSrc(t, "fn f() -> Unit { let _: Dynamic = \"hi\"; }"); got != "" {
 		t.Errorf("String should coerce to a Dynamic binding, got: %s", got)
 	}
 	// Argument position: a fn(Dynamic) accepts an Int, a String, and a Bool.
-	src := "fn want(d: Dynamic) -> Unit { let _ = d }\n" +
+	src := "fn want(d: Dynamic) -> Unit { let _ = d; }\n" +
 		"fn f() -> Unit {\n" +
-		"  want(5)\n" +
-		"  want(\"hi\")\n" +
+		"  want(5);\n" +
+		"  want(\"hi\");\n" +
 		"  want(true)\n" +
 		"}"
 	if got := checkSrc(t, src); got != "" {
@@ -62,7 +62,7 @@ func TestDynamicIsUniversalCoercionTarget(t *testing.T) {
 	}
 	// Soundness guard: the reverse direction is NOT implicit — a Dynamic value does
 	// not silently flow into a concrete Int parameter.
-	rev := "fn want(n: Int) -> Unit { let _ = n }\n" +
+	rev := "fn want(n: Int) -> Unit { let _ = n; }\n" +
 		"fn f(d: Dynamic) -> Unit { want(d) }"
 	if got := checkSrc(t, rev); got == "" {
 		t.Error("Dynamic should NOT implicitly coerce to a concrete Int (needs as<T>)")
@@ -84,7 +84,7 @@ func TestFFIOpaqueImportSucceeds(t *testing.T) {
 // function names the offending result/type precisely, and is NOT the misleading
 // "has no exported function" (runtime.Caller's result 1 is a uintptr).
 func TestFFIOpaqueCallPreciseDiagnostic(t *testing.T) {
-	src := "import \"runtime\"\nfn f() -> Int { let _ = runtime.caller(0)\n  0 }"
+	src := "import \"runtime\"\nfn f() -> Int { let _ = runtime.caller(0);\n  0 }"
 	got := checkSrc(t, src)
 	if !strings.Contains(got, "cannot call runtime.caller") {
 		t.Fatalf("expected a precise 'cannot call runtime.caller' diagnostic, got: %q", got)

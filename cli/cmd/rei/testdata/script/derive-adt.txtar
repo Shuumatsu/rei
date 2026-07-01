@@ -9,9 +9,9 @@ stdout '^0$'
 type Shape = Circle(Int) | Rect { width: Int, height: Int } derive(Eq, Show, Clone)
 
 fn main() -> Unit {
-  let a = Shape::Circle(5)
-  let b = Shape::Circle(5)
-  let c = Shape::Rect { width: 3, height: 4 }
-  if a == b { print_int(1) } else { print_int(0) }   // same variant + payload
+  let a = Shape::Circle(5);
+  let b = Shape::Circle(5);
+  let c = Shape::Rect { width: 3, height: 4 };
+  if a == b { print_int(1) } else { print_int(0) };   // same variant + payload
   if a == c { print_int(1) } else { print_int(0) }   // different variant
 }

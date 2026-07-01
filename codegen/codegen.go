@@ -221,7 +221,9 @@ func generateFile(pkg *Package, stem string, f *ast.Module) ([]goast.Decl, *Usag
 		case *ast.TypeDecl:
 			decls = append(decls, c.typeDecl(d)...)
 		case *ast.UsingDecl:
-			decls = append(decls, c.usingDecl(d))
+			if dd := c.usingDecl(d); dd != nil {
+				decls = append(decls, dd)
+			}
 		case *ast.InterfaceDecl:
 			decls = append(decls, c.interfaceDecl(d))
 		case *ast.ImplDecl:
@@ -446,6 +448,25 @@ func (e *bodyCtx) usingDecl(u *ast.UsingDecl) goast.Decl {
 			Names:  []*goast.Ident{ident(name)},
 			Values: []goast.Expr{e.reexportTarget(u.Value)},
 		}}}
+	}
+	// A `pub using T = sib::T` alias to a SAME-PACKAGE sibling type promotes the
+	// underlying declaration to its exported Go name (MODULES.md §9): the sibling's
+	// own type decl already emits the Go type, so emit nothing here — a `type T = T`
+	// would be self-recursive. (A cross-package target still emits a Go alias below.)
+	if nt, ok := u.Type.(*ast.NamedType); ok && len(u.Params) == 0 && len(nt.Args) == 0 && nt.Module != "" {
+		if mod := e.info.ReiModules[nt.Module]; mod != nil && mod.SamePackage {
+			underlying := e.goTypeName(nt.Module, nt.Name)
+			ext := u.Name
+			if g, ok := e.topName(e.curStem, u.Name); ok {
+				ext = g
+			}
+			if ext == underlying {
+				return nil // promotion: the names coincide, no Go decl needed
+			}
+			return &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
+				Name: ident(ext), Assign: 1, Type: ident(underlying),
+			}}}
+		}
 	}
 	return &goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
 		Name:       ident(u.Name),
@@ -795,7 +816,7 @@ func recvType(r ast.Receiver, owner string, params []string) goast.Expr {
 // parameter+body scope.
 func (e *bodyCtx) blockAST(b *ast.Block, result ast.Type, place placement) []goast.Stmt {
 	last := len(b.Stmts) - 1
-	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	hasValue := b.HasValue
 	var out []goast.Stmt
 	for i, s := range b.Stmts {
 		if i == last && hasValue {
@@ -1140,6 +1161,62 @@ func (e *bodyCtx) foreignMethod(x *ast.MethodCall) *ffi.FnSig {
 	return nil
 }
 
+// foreignStructType returns the surfaced Go struct for t (a foreign record type),
+// looking through a reference, or nil if t is not a foreign struct.
+func (e *bodyCtx) foreignStructType(t types.Type) *ffi.ForeignType {
+	if t == nil {
+		return nil
+	}
+	if ref, ok := types.Force(t).(*types.Ref); ok {
+		t = ref.Elem
+	}
+	con, ok := types.Force(t).(*types.Con)
+	if !ok {
+		return nil
+	}
+	if ft := e.info.ForeignTypes[con.Name]; ft != nil && ft.IsStruct {
+		return ft
+	}
+	return nil
+}
+
+// foreignFieldGoName maps a rei field name to the Go field name to emit, "" if
+// the foreign struct has no such field.
+func foreignFieldGoName(ft *ffi.ForeignType, reiName string) string {
+	for i := range ft.Fields {
+		if ft.Fields[i].ReiName == reiName {
+			return ft.Fields[i].GoName
+		}
+	}
+	return ""
+}
+
+// marshalToForeignField wraps a value written into a foreign struct field whose
+// Go type is a pointer (or pointer-slice): the rei `Option<&T>` / `Slice<Option<&T>>`
+// is unwrapped to the `*T` / `[]*T` the field expects (None → nil) — the reverse of
+// the read-side nil-safety (DYNAMICS.md §6). Other field types pass through.
+func (e *bodyCtx) marshalToForeignField(reiType types.Type, val goast.Expr) goast.Expr {
+	con, ok := types.Force(reiType).(*types.Con)
+	if !ok {
+		return val
+	}
+	switch con.Name {
+	case "Option":
+		if ref, ok := types.Force(con.Args[0]).(*types.Ref); ok {
+			e.usedFFIUnopt, e.usedOption = true, true
+			return call(instantiate(ident("reiUnopt"), []goast.Expr{e.goType(ref.Elem)}), val)
+		}
+	case "Slice":
+		if inner, ok := types.Force(con.Args[0]).(*types.Con); ok && inner.Name == "Option" && len(inner.Args) == 1 {
+			if ref, ok := types.Force(inner.Args[0]).(*types.Ref); ok {
+				e.usedFFIUnoptS, e.usedOption = true, true
+				return call(instantiate(ident("reiUnoptSlice"), []goast.Expr{e.goType(ref.Elem)}), val)
+			}
+		}
+	}
+	return val
+}
+
 // goInterfaceIdent renders an implemented interface name as a Go type. The
 // prelude Error interface is Go's builtin `error`; every other interface is a
 // generated Go type of the same name.
@@ -1323,7 +1400,14 @@ func typeParamClause(params []string) *goast.FieldList {
 }
 
 func (e *bodyCtx) fn(fn *ast.FnDecl) goast.Decl {
-	sch := e.info.FnScheme[fn.Name]
+	// File-qualified: a same-named `pub fn` in a sibling file is a distinct function
+	// with its own signature. A merged multi-file package keys FnScheme by
+	// (file, name); a single unmerged module keys it bare (no intra-file collision
+	// is possible), so fall back to the bare name there.
+	sch := e.info.FnScheme[sema.FnSchemeKey(e.curStem, fn.Name)]
+	if sch == nil {
+		sch = e.info.FnScheme[fn.Name]
+	}
 	result := sch.Type.(*types.Fn)
 
 	e.pushScope()
@@ -1356,7 +1440,7 @@ func (e *bodyCtx) block(b *ast.Block, expected types.Type, place placement) []go
 // type is Unit), per result-placement (DYNAMICS.md §4).
 func (e *bodyCtx) blockStmts(b *ast.Block, expected types.Type, place placement) []goast.Stmt {
 	last := len(b.Stmts) - 1
-	hasValue := last >= 0 && isExprStmt(b.Stmts[last])
+	hasValue := b.HasValue
 	var out []goast.Stmt
 	for i, s := range b.Stmts {
 		if u, ok := s.(*ast.UseStmt); ok {
@@ -1839,6 +1923,12 @@ func (e *bodyCtx) expr(x ast.Expr) goast.Expr {
 				}
 			}
 		}
+		// A field of a foreign Go struct uses the field's surfaced Go name.
+		if ft := e.foreignStructType(e.info.Types[x.Recv]); ft != nil {
+			if gn := foreignFieldGoName(ft, x.Name); gn != "" {
+				return sel(e.expr(x.Recv), gn)
+			}
+		}
 		return sel(e.expr(x.Recv), exported(x.Name))
 	case *ast.RecordLit:
 		return e.recordLit(x)
@@ -1920,6 +2010,24 @@ func (e *bodyCtx) hasDerivedEq(t types.Type) bool {
 // recordLit emits `D[args]{ Field: v, … }` (DYNAMICS.md §3); type arguments come
 // from the type the checker inferred for the literal.
 func (e *bodyCtx) recordLit(x *ast.RecordLit) goast.Expr {
+	// A foreign Go struct: emit `pkg.T{GoField: v, …}` with the surfaced Go field
+	// names, registering the package import (DYNAMICS.md §6).
+	if ft := e.foreignStructType(e.info.Types[x]); ft != nil {
+		e.imports[ft.ImportPath] = true
+		lit := &goast.CompositeLit{Type: qualified(ft.PkgName, x.Type.Name)}
+		for _, fi := range x.Fields {
+			gn, val := exported(fi.Name), e.fieldValue(fi)
+			for i := range ft.Fields {
+				if ft.Fields[i].ReiName == fi.Name {
+					gn = ft.Fields[i].GoName
+					val = e.marshalToForeignField(ft.Fields[i].Type, val)
+					break
+				}
+			}
+			lit.Elts = append(lit.Elts, &goast.KeyValueExpr{Key: ident(gn), Value: val})
+		}
+		return lit
+	}
 	var base goast.Expr = ident(e.goTypeName(e.curStem, x.Type.Name))
 	if x.Type.Module != "" {
 		if mod := e.info.ReiModules[x.Type.Module]; mod != nil {
@@ -2182,11 +2290,6 @@ func (e *bodyCtx) builtinCall(name string, reiArgs []ast.Expr) (goast.Expr, bool
 	return nil, false
 }
 
-func isExprStmt(s ast.Stmt) bool {
-	_, ok := s.(*ast.ExprStmt)
-	return ok
-}
-
 // fnDeclName is the Go name for a top-level function *declaration*: the package-wide
 // table entry for the file currently being emitted (e.curStem), which already
 // accounts for export level and file-qualification. It falls back to goFuncName for
@@ -2383,6 +2486,12 @@ func (e *bodyCtx) foreignType(name string, args []goast.Expr) goast.Expr {
 			// so a file-qualified type stays consistent with its declaration.
 			return instantiate(ident(e.goTypeName(name[:i], name[i+1:])), args)
 		}
+		// A type from an imported rei package: register that package's Go import so
+		// the reference (`pkg.T`) resolves. (noteForeign covers Go FFI packages; a
+		// rei dependency's import path lives in ReiTypeModules.)
+		if mod := e.info.ReiTypeModules[name[:i]]; mod != nil && mod.GoImportPath != "" {
+			e.imports[mod.GoImportPath] = true
+		}
 		e.noteForeign(name)
 		return instantiate(qualified(name[:i], name[i+1:]), args)
 	}
@@ -2453,7 +2562,16 @@ func (e *bodyCtx) goTypeAST(t ast.Type) goast.Expr {
 		var base goast.Expr
 		switch {
 		case t.Module != "" && !e.samePkg[t.Module]:
-			base = qualified(t.Module, t.Name) // another Go package
+			// Another package — register its Go import so `pkg.T` resolves. A type used
+			// only in type position (a struct field, a signature) still needs its
+			// package imported, just like a called function does.
+			if mod := e.info.ReiModules[t.Module]; mod != nil {
+				e.imports[mod.GoImportPath] = true
+				base = qualified(mod.GoPkgName, t.Name) // an imported rei package
+			} else {
+				e.noteForeign(t.Module + "." + t.Name)
+				base = qualified(t.Module, t.Name) // a Go (FFI) package
+			}
 		case t.Module != "":
 			base = ident(e.goTypeName(t.Module, t.Name)) // same-package sibling file
 		default:

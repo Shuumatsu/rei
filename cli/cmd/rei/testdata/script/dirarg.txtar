@@ -1,5 +1,5 @@
-# Unified directory-arg policy across the six commands (REVIEW.md L14).
-# check/build/run accept a project directory; lex/parse/fmt operate on a single
+# Unified directory-arg policy across the five commands (REVIEW.md L14).
+# check/build/run accept a project directory; lex/parse operate on a single
 # file and reject a directory with a clear message (exit 2).
 
 # check accepts a project directory.
@@ -19,19 +19,13 @@ stderr 'rei lex: .* is a directory'
 ! exec rei parse proj
 stderr 'rei parse: .* is a directory'
 
-# fmt on a directory is rejected the same way.
-! exec rei fmt proj
-stderr 'rei fmt: .* is a directory'
-
-# All six still give a usage error (exit 2) on a missing argument.
+# The file commands still give a usage error (exit 2) on a missing argument.
 ! exec rei lex
 stderr 'usage: rei lex'
 ! exec rei parse
 stderr 'usage: rei parse'
-! exec rei fmt
-stderr 'usage: rei fmt'
 
 -- proj/main.rei --
 fn main() -> Unit {
-  let x: Int = 1
+  let x: Int = 1;
 }

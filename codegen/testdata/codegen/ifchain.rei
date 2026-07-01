@@ -9,10 +9,10 @@ type Color = Red | Green | Blue
 // in `if true { … }`.
 fn classify(c: Color, flag: Bool) -> Int {
     match c {
-        .Red               -> 1
-        .Green if flag     -> 2
-        .Green             -> 3
-        other if flag      -> 4
+        .Red               -> 1,
+        .Green if flag     -> 2,
+        .Green             -> 3,
+        other if flag      -> 4,
         _                  -> 5
     }
 }
@@ -22,7 +22,7 @@ fn classify(c: Color, flag: Bool) -> Int {
 // that `if`'s block, so no outer `if true` or no-op block is emitted.
 fn sum_head(xs: Slice<Int>) -> Int {
     match xs {
-        [h, ..t]    -> h
+        [h, ..t]    -> h,
         _           -> 0
     }
 }
@@ -32,8 +32,8 @@ type Flag = On | Off
 
 fn nested(o: Option<Flag>) -> Int {
     match o {
-        Some(.On)   -> 1
-        Some(_)     -> 2
+        Some(.On)   -> 1,
+        Some(_)     -> 2,
         None        -> 0
     }
 }

@@ -14,7 +14,7 @@ import (
 // observable proof.
 func TestSharedLoaderCachesAcrossModules(t *testing.T) {
 	loader := ffi.NewLoader()
-	src := "import \"fmt\"\nfn use_it() -> Unit { let _ = fmt::println(\"hi\") }\n"
+	src := "import \"fmt\"\nfn use_it() -> Unit { let _ = fmt::println(\"hi\"); }\n"
 
 	load := func() *ffi.Package {
 		mod, pbag := parser.Parse(src)
@@ -42,7 +42,7 @@ func TestSharedLoaderCachesAcrossModules(t *testing.T) {
 // TestNoLoaderStillWorks checks the uncached path (Loader nil): a module importing
 // a Go package still checks successfully, just without the cross-module cache.
 func TestNoLoaderStillWorks(t *testing.T) {
-	mod, pbag := parser.Parse("import \"fmt\"\nfn use_it() -> Unit { let _ = fmt::println(\"hi\") }\n")
+	mod, pbag := parser.Parse("import \"fmt\"\nfn use_it() -> Unit { let _ = fmt::println(\"hi\"); }\n")
 	if pbag.HasErrors() {
 		t.Fatalf("parse errors: %v", pbag.All())
 	}

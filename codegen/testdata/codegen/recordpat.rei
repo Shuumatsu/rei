@@ -15,6 +15,6 @@ fn first(p: Point) -> Int {
 }
 
 fn main() -> Unit {
-    let p = Point { x: 3, y: 4 }
+    let p = Point { x: 3, y: 4 };
     print_int(sum(p) + first(p))
 }

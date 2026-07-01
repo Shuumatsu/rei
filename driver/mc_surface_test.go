@@ -29,7 +29,7 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 			"impl Shape {\n"+
 			"  fn area(self) -> Int {\n"+
 			"    match self {\n"+
-			"      .Circle(r) -> r * r\n"+
+			"      .Circle(r) -> r * r,\n"+
 			"      .Square(s) -> s * s\n"+
 			"    }\n"+
 			"  }\n"+
@@ -70,11 +70,11 @@ func TestProjectConsumesReiLibraryFullSurface(t *testing.T) {
 		"import \"example.com/geomlib/geomkit\"\n\n"+
 			"fn describe(x: geomkit::Sized) -> Int { x.area() }\n\n"+
 			"fn main() -> Unit {\n"+
-			"  let c: geomkit::Shape = .Circle(5)\n"+
-			"  let s: geomkit::Shape = .Square(3)\n"+
-			"  let b: geomkit::Shape = geomkit::bigger(c, s)\n"+
-			"  print_int(b.area())\n"+
-			"  print_int(describe(c))\n"+ // concrete Shape used where the imported Sized interface is expected
+			"  let c: geomkit::Shape = .Circle(5);\n"+
+			"  let s: geomkit::Shape = .Square(3);\n"+
+			"  let b: geomkit::Shape = geomkit::bigger(c, s);\n"+
+			"  print_int(b.area());\n"+
+			"  print_int(describe(c));\n"+ // concrete Shape used where the imported Sized interface is expected
 			"  print_int(geomkit::echo(7))\n"+
 			"}\n")
 
@@ -187,8 +187,8 @@ func TestProjectConsumesTransitiveType(t *testing.T) {
 	mustWrite(t, filepath.Join(app, "main.rei"),
 		"import \"example.com/lib/box\"\n\n"+
 			"fn main() -> Unit {\n"+
-			"  let w = box::wrap()\n"+
-			"  print_int(w.inner.value)\n"+ // field access on a transitively-known type
+			"  let w = box::wrap();\n"+
+			"  print_int(w.inner.value);\n"+ // field access on a transitively-known type
 			"  print_int(w.inner.doubled())\n"+ // method call on a transitively-known type
 			"}\n")
 	appPR := BuildProject(app)

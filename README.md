@@ -67,7 +67,6 @@ hello, rei
 | `rei check <file.rei>` | Type-check only; prints diagnostics, exits non-zero on error. |
 | `rei build <file.rei>` | Compile and print the generated, `gofmt`-clean Go to stdout. |
 | `rei run <file.rei>` | Compile and run the program, forwarding stdout and the exit code. |
-| `rei fmt <file.rei>` | Format the source to stdout; `-w` rewrites the file in place. |
 
 A program is runnable (`rei run`) when it defines `fn main() -> Unit`. A file
 without a `main` still type-checks and `build`s — it emits a Go library package.
@@ -197,9 +196,8 @@ joined by `go.work`:
 ```
 shared/      rei.dev/shared    token kinds & positions, loaded source + line index,
                                diagnostics + caret rendering
-syntax/      rei.dev/syntax    surface AST + S-expression printer + `rei fmt`
-                               formatter, hand-written lexer, recursive-descent +
-                               Pratt parser
+syntax/      rei.dev/syntax    surface AST + S-expression printer, hand-written
+                               lexer, recursive-descent + Pratt parser
 typesys/     rei.dev/typesys   type representation + first-order unification
 ffi/         rei.dev/ffi       Go package introspection via go/packages + go/types
 stdlib/      rei.dev/stdlib    embedded rei prelude/stdlib sources + prelude parsing

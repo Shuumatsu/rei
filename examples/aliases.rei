@@ -29,14 +29,14 @@ fn how_many(s: Scores) -> Int {
 
 // Pair<Int> is literally (Int, Int): a tuple flows in, tuple patterns destructure.
 fn swap(p: Pair<Int>) -> Pair<Int> {
-    let (a, b) = p
+    let (a, b) = p;
     (b, a)
 }
 
 fn main() -> Unit {
-    let t: Celsius = 20            // an Int literal is accepted as a Celsius
-    print_int(warmer(t, 25))       // 25 — a Celsius flows where an Int is expected
-    print_int(how_many([90, 80]))  // 2  — a Slice<Int> literal is accepted as Scores
-    let (x, y) = swap((1, 2))      // a Pair<Int> is just a tuple
+    let t: Celsius = 20;            // an Int literal is accepted as a Celsius
+    print_int(warmer(t, 25));       // 25 — a Celsius flows where an Int is expected
+    print_int(how_many([90, 80]));  // 2  — a Slice<Int> literal is accepted as Scores
+    let (x, y) = swap((1, 2));      // a Pair<Int> is just a tuple
     print_int(x * 10 + y)          // 21
 }

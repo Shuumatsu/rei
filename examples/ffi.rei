@@ -18,8 +18,8 @@ import "fmt"
 // `(Int, Option<Error>)`; `result.from_go` folds that value-XOR-error tuple into a
 // `Result`, so `use`/`result.try` can chain it (see option_result.rei).
 fn parse_and_sum(a: String, b: String) -> Result<Int, Error> {
-    use x <- result::try(result::from_go(strconv::atoi(a)))
-    use y <- result::try(result::from_go(strconv::atoi(b)))
+    use x <- result::try(result::from_go(strconv::atoi(a)));
+    use y <- result::try(result::from_go(strconv::atoi(b)));
     Ok(x + y)
 }
 
@@ -27,24 +27,24 @@ fn main() -> Unit {
     // Direct Go calls. `strconv.itoa` returns a plain String; `strings.toUpper`,
     // `strings.repeat`, and `strings.join` are ordinary string helpers (rei has no
     // `+` on String, so join/concatenate through the `strings` package).
-    let n = strconv::itoa(7)
-    let shout = strings::toUpper("rei") |> strings::repeat(2)
-    let csv = strings::join(["a", "b", "c"], ",")
-    debug::printf("itoa={} shout={} csv={}\n", n, shout, csv)
+    let n = strconv::itoa(7);
+    let shout = strings::toUpper("rei") |> strings::repeat(2);
+    let csv = strings::join(["a", "b", "c"], ",");
+    debug::printf("itoa={} shout={} csv={}\n", n, shout, csv);
 
     // The folded (Int, error) path: success and failure.
     match parse_and_sum("20", "22") {
-        .Ok(total) -> debug::printf("parsed sum={}\n", total) // 42
+        .Ok(total) -> debug::printf("parsed sum={}\n", total), // 42
         .Err(_) -> debug::printf("parse failed\n")
-    }
+    };
     match parse_and_sum("20", "oops") {
-        .Ok(total) -> debug::printf("sum={}\n", total)
+        .Ok(total) -> debug::printf("sum={}\n", total),
         .Err(_) -> debug::printf("second arg did not parse\n")
-    }
+    };
 
     // Variadic Go calls: `fmt.println`/`fmt.printf` take zero or more trailing args,
     // each coerced to `Dynamic`, emitted directly into the native Go call. They
     // return `(Int, Option<Error>)`, so discard the result with `let _`.
-    let _ = fmt::println("mixed types:", 1, true, "ok")
-    let _ = fmt::printf("formatted: n=%d s=%s\n", 7, "hi")
+    let _ = fmt::println("mixed types:", 1, true, "ok");
+    let _ = fmt::printf("formatted: n=%d s=%s\n", 7, "hi");
 }

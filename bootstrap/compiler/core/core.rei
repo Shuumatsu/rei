@@ -15,7 +15,7 @@
 // Core nodes carry no source span: diagnostics are emitted during elaboration
 // against the surface tree, which keeps the positions (DYNAMICS.md §7).
 
-import "rei.bootstrap/typeslib" as types
+import "rei.bootstrap/compiler/types" as types
 
 // --- resolved names ------------------------------------------------------------
 

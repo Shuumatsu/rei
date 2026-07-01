@@ -25,10 +25,10 @@ fn rune_len(r: Int32) -> Int { utf8::runeLen(r) }
 fn f32_bits(x: Float32) -> Uint32 { math::float32bits(x) }
 
 fn main() -> Unit {
-  let n: Uint64 = 255
-  print_int(count_bits(n))
-  print_int(rune_len(233))
-  let x: Float32 = 1.0
-  let b = f32_bits(x)
+  let n: Uint64 = 255;
+  print_int(count_bits(n));
+  print_int(rune_len(233));
+  let x: Float32 = 1.0;
+  let b = f32_bits(x);
   print_int(rune_len(97))
 }

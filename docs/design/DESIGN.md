@@ -248,9 +248,9 @@ expression:
 
 ```rei
 fn area(s: Shape) -> Float {
-  let r  = radius(s)        // sequential statements, never nested lets
-  let pi = 3.14159
-  pi * r * r                // the block's value
+  let r  = radius(s);       // sequential statements, never nested lets
+  let pi = 3.14159;
+  pi * r * r                // the block's value (no trailing `;`)
 }
 ```
 
@@ -258,10 +258,19 @@ A scoped sub-computation inline is just a block expression — still no `in`:
 
 ```rei
 let label = {
-  let n = count(xs)
+  let n = count(xs);
   int::to_string(n)
-}
-```
+};
+
+Statements are terminated by `;`, Rust-style; newlines are insignificant whitespace.
+An earlier design made newlines significant with a line-continuation rule, but that rule
+had to *guess* statement boundaries — and it mis-guessed a line that begins with a
+prefix-capable operator, silently gluing `&record` (take-reference) to the previous line
+as infix bitwise-and. Making `;` the terminator removes the guessing entirely: an
+expression simply runs until its `;` or the enclosing `}`, so multi-line pipelines and
+method chains need no special continuation rule, and a leading `&`/`-`/`*` after a
+terminated statement is unambiguously a prefix. With no layout to normalize, rei ships no
+formatter (`rei fmt` was removed).
 
 `use` is the monadic counterpart of this same flat style — that is precisely why it
 exists, and it is the let-chaining answer for the `Option`/`Result` case.
@@ -571,8 +580,8 @@ It generalizes over any "takes a continuation" function: `Result` chaining,
 
 ```rei
 pub fn get_email(id: Int) -> Result<String, Error> {
-  use user  <- result::try(find_user(id))
-  use email <- result::try(primary_email(user))
+  use user  <- result::try(find_user(id));
+  use email <- result::try(primary_email(user));
   Ok(email)
 }
 ```
@@ -800,11 +809,11 @@ fn find(id: Int) -> Result<User, LookupError> {
 }
 
 pub fn lookup(s: String) -> Result<String, LookupError> {
-  use id   <- result::try(parse_id(s))
-  use user <- result::try(find(id))
+  use id   <- result::try(parse_id(s));
+  use user <- result::try(find(id));
   match user {
-    Member(_, nm) -> Ok(nm)
-    Guest         -> Ok("guest")
+    Member(_, nm) -> Ok(nm),
+    Guest         -> Ok("guest"),
   }
 }
 ```

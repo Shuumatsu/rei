@@ -4,9 +4,9 @@
 // list.len).
 fn classify(xs: Slice<Int>) -> Int {
     match xs {
-        [] -> 0
-        [x] -> x
-        [x, y, ..rest] -> x + y + slice::len(rest)
+        [] -> 0,
+        [x] -> x,
+        [x, y, ..rest] -> x + y + slice::len(rest),
         _ -> 99
     }
 }

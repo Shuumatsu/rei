@@ -52,7 +52,6 @@ func main() {
 			checkCommand(),
 			buildCommand(),
 			runCommand(),
-			fmtCommand(),
 		},
 	}
 	if err := cmd.Run(ctx, os.Args); err != nil {
@@ -226,43 +225,6 @@ func runCommand() *cli.Command {
 			if code != 0 {
 				return cli.Exit("", code)
 			}
-			return nil
-		},
-	}
-}
-
-func fmtCommand() *cli.Command {
-	return &cli.Command{
-		Name: "fmt",
-		Usage: "format a .rei file (prints to stdout, or rewrites with -w); comments are " +
-			"preserved, with one anchored to a construct it sits inside printed multi-line",
-		ArgsUsage: "<file.rei>",
-		Flags: []cli.Flag{
-			&cli.BoolFlag{Name: "w", Usage: "rewrite the file in place"},
-		},
-		Action: func(_ context.Context, cmd *cli.Command) error {
-			path, err := oneSourceFileArg(cmd, "fmt")
-			if err != nil {
-				return err
-			}
-			src, err := os.ReadFile(path)
-			if err != nil {
-				return cli.Exit(err.Error(), 1)
-			}
-			file := source.New(path, string(src))
-			mod, comments, bag := parser.ParseWithComments(file.Src)
-			if bag.HasErrors() {
-				fmt.Fprint(os.Stderr, diag.RenderAll(file, bag))
-				return cli.Exit("", 1)
-			}
-			out := ast.FormatWithComments(mod, comments)
-			if cmd.Bool("w") {
-				if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
-					return cli.Exit(err.Error(), 1)
-				}
-				return nil
-			}
-			fmt.Print(out)
 			return nil
 		},
 	}

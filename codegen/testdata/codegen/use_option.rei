@@ -3,8 +3,8 @@ fn half(n: Int) -> Option<Int> {
 }
 
 fn chain(n: Int) -> Option<Int> {
-    use a <- option::then(half(n))
-    use b <- option::then(half(a))
+    use a <- option::then(half(n));
+    use b <- option::then(half(a));
     Some(b + 1)
 }
 
@@ -13,11 +13,11 @@ fn with_cb(x: Int, k: fn(Int) -> Int) -> Int {
 }
 
 fn general(n: Int) -> Int {
-    use v <- with_cb(n)
+    use v <- with_cb(n);
     v * 2
 }
 
 fn main() -> Unit {
-    let r = match chain(8) { Some(v) -> v, None -> -1 }
+    let r = match chain(8) { Some(v) -> v, None -> -1 };
     print_int(r + general(5))
 }

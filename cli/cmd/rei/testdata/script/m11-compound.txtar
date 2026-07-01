@@ -21,14 +21,14 @@ import "os"
 fn count(m: Map<String, Int>) -> Int { 0 }
 
 fn main() -> Unit {
-  let parts = strings::split("a,b,c", ",")
-  print_string(strings::join(parts, "-"))
+  let parts = strings::split("a,b,c", ",");
+  print_string(strings::join(parts, "-"));
 
-  let (r, size) = utf8::decodeRuneInString("élan")
-  print_int(size)
+  let (r, size) = utf8::decodeRuneInString("élan");
+  print_int(size);
 
   match result::from_err(os::setenv("REI_TEST_VAR", "1")) {
-    Ok(_)  -> print_string("set ok")
+    Ok(_)  -> print_string("set ok"),
     Err(_) -> print_string("set failed")
   }
 }

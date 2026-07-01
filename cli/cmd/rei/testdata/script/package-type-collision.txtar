@@ -20,15 +20,15 @@ type Shape = Circle(Int) | Pair derive(Eq)
 impl Shape {
   fn size(self) -> Int {
     match self {
-      .Circle(n) -> n
+      .Circle(n) -> n,
       .Pair -> 2
     }
   }
 }
 
 pub fn a() -> Int {
-  let b = Box { v: 10 }
-  let s = Shape::Circle(5)
+  let b = Box { v: 10 };
+  let s = Shape::Circle(5);
   b.v + s.size()
 }
 -- b.rei --
@@ -39,15 +39,15 @@ type Shape = Pair | Tri(Int) derive(Ord)
 impl Shape {
   fn rank(self) -> Int {
     match self {
-      .Pair -> 100
+      .Pair -> 100,
       .Tri(n) -> n
     }
   }
 }
 
 pub fn b() -> Int {
-  let x = Box { w: 200 }
-  let s = Shape::Tri(7)
+  let x = Box { w: 200 };
+  let s = Shape::Tri(7);
   x.w + s.rank()
 }
 -- main.rei --

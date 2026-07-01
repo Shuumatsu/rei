@@ -21,10 +21,10 @@ Each representation has exactly one job, and shrinks the language it speaks:
 | **core** | `syntax/core` (bootstrap: `bootstrap/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its `types.Type` |
 | **Go AST** | `go/ast`, built by `codegen` | **target** | Go |
 
-The surface tree exists because the **formatter and the LSP** must round-trip and reason
-about source exactly as written. A pretty-printer that renders `xs |> f |> g` as `g(f(xs))`
-is broken; go-to-definition on `pkg::item` must know it was a path. So sugar and the
-surface namespacing **must** survive into the tree the front-end tooling consumes.
+The surface tree exists because the **LSP** must reason about source exactly as written:
+go-to-definition on `pkg::item` must know it was a path, and hover/semantic tokens must
+see the sugar (`|>`, `use`, contextual constructors) rather than its desugaring. So sugar
+and the surface namespacing **must** survive into the tree the front-end tooling consumes.
 
 The core tree exists because **everything past type-checking wants the smallest language
 it can get**. Type-checking, exhaustiveness, code generation, and any future analysis each

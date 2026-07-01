@@ -39,7 +39,7 @@ fn who(g: Greeter) -> String {
 }
 
 fn main() -> Unit {
-  let p = Person::MkPerson("Ada")
-  print_string(announce(p))
+  let p = Person::MkPerson("Ada");
+  print_string(announce(p));
   print_string(who(p))
 }

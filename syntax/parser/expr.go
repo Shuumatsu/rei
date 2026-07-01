@@ -45,28 +45,10 @@ func isComparison(k token.Kind) bool {
 	return false
 }
 
-// isLeadingContinuation reports whether a line beginning with k continues the
-// previous line's expression (GRAMMAR.md §7c clause 2).
-func isLeadingContinuation(k token.Kind) bool {
-	if k == token.DOT || k == token.PIPEGT || k == token.ARROW {
-		return true
-	}
-	return infixBP(k) != 0
-}
-
 func (p *parser) parseBP(rbp int) ast.Expr {
 	left := p.parseNud()
 	wasComparison := false
 	for {
-		// §7c clause 2: a NEWLINE here continues the expression only if the next
-		// line opens with a continuation token (and we are not in a match arm).
-		if p.is(token.NEWLINE) {
-			if p.newlineEndsExpr || !isLeadingContinuation(p.nextAfterNewlines().Kind) {
-				break
-			}
-			p.skipNewlines()
-		}
-
 		op := p.at().Kind
 		lbp := infixBP(op)
 		if lbp == 0 || lbp <= rbp {
@@ -77,7 +59,6 @@ func (p *parser) parseBP(rbp int) ast.Expr {
 		}
 
 		p.advance()
-		p.skipNewlines() // operand position (§7c clause 1)
 		// The right operand is parsed at lbp so a same-precedence operator stops it
 		// and re-associates left; a right-associative operator instead parses its
 		// right operand at lbp-1 so it re-consumes same-precedence ops (`a $ b $ c`
@@ -132,17 +113,12 @@ func (p *parser) parseNud() ast.Expr {
 }
 
 // parsePostfix applies call, index, field, method, and tuple-field operators
-// (GRAMMAR.md §8 level 2), threading the §7c leading-`.` continuation.
+// (GRAMMAR.md §8 level 2). A method/field chain may span lines: newlines are
+// insignificant, so a `.` on the next line continues the chain until a `;` ends
+// the statement.
 func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 	s, _ := e.Span()
 	for {
-		// A leading `.` on the next line continues a method/field chain.
-		if p.is(token.NEWLINE) {
-			if p.newlineEndsExpr || p.nextAfterNewlines().Kind != token.DOT {
-				break
-			}
-			p.skipNewlines()
-		}
 		switch p.at().Kind {
 		case token.DOT:
 			p.advance()
@@ -214,7 +190,7 @@ func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 			e = n
 		case token.LBRACK:
 			p.advance()
-			p.pushSuppress(true)
+			p.pushSuppress()
 			// `recv[lo]` (element index) vs `recv[lo..hi]` / `recv[lo..=hi]` (range
 			// slice). Either bound may be omitted: `[..hi]`, `[lo..]`, `[..]`.
 			var low ast.Expr
@@ -244,13 +220,12 @@ func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
 			return e
 		}
 	}
-	return e
 }
 
 // parseArgs parses `( e, … )`.
 func (p *parser) parseArgs() []ast.Expr {
 	p.expect(token.LPAREN)
-	p.pushSuppress(true)
+	p.pushSuppress()
 	defer p.popSuppress()
 	var args []ast.Expr
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
@@ -431,7 +406,7 @@ func (p *parser) finishConstructor(start token.Pos, con ast.ConPath) ast.Expr {
 func (p *parser) parseConFieldInits() []*ast.FieldInit {
 	var fields []*ast.FieldInit
 	p.expect(token.LBRACE)
-	p.pushSuppress(true)
+	p.pushSuppress()
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		fields = append(fields, p.parseFieldInit())
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -446,7 +421,7 @@ func (p *parser) parseConFieldInits() []*ast.FieldInit {
 func (p *parser) parseRecordLit(start token.Pos, tn ast.TypeName) ast.Expr {
 	n := &ast.RecordLit{Type: tn}
 	p.expect(token.LBRACE)
-	p.pushSuppress(true)
+	p.pushSuppress()
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		n.Fields = append(n.Fields, p.parseFieldInit())
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -474,7 +449,7 @@ func (p *parser) parseFieldInit() *ast.FieldInit {
 // `(e1, e2, …)` tuples (GRAMMAR.md §9.4).
 func (p *parser) parseParenExpr(start token.Pos) ast.Expr {
 	p.expect(token.LPAREN)
-	p.pushSuppress(true)
+	p.pushSuppress()
 	defer p.popSuppress()
 
 	if tok, ok := p.accept(token.RPAREN); ok {
@@ -515,7 +490,7 @@ func (p *parser) parseParenExpr(start token.Pos) ast.Expr {
 
 func (p *parser) parseListExpr(start token.Pos) ast.Expr {
 	p.expect(token.LBRACK)
-	p.pushSuppress(true)
+	p.pushSuppress()
 	defer p.popSuppress()
 	n := &ast.SliceLit{}
 	for !p.is(token.RBRACK) && !p.is(token.EOF) {
@@ -544,7 +519,7 @@ func (p *parser) parseBraceExpr(start token.Pos) ast.Expr {
 
 func (p *parser) parseRecordUpd(start token.Pos) ast.Expr {
 	p.expect(token.LBRACE)
-	p.pushSuppress(true)
+	p.pushSuppress()
 	p.expect(token.DOTDOT)
 	n := &ast.RecordUpd{Base: p.parseExpr()}
 	for {
@@ -588,8 +563,7 @@ func (p *parser) parseMatch(start token.Pos) ast.Expr {
 	p.expect(token.MATCH)
 	n := &ast.MatchExpr{Scrutinee: p.parseExprNoStruct()}
 	p.expect(token.LBRACE)
-	p.pushSuppress(false)
-	p.skipNewlines()
+	p.pushSuppress()
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		before := p.pos
 		n.Arms = append(n.Arms, p.parseArm())
@@ -601,13 +575,13 @@ func (p *parser) parseMatch(start token.Pos) ast.Expr {
 		if p.is(token.RBRACE) {
 			break
 		}
-		// Arms are separated by NEWLINE, ';', or ','.
-		if p.is(token.NEWLINE) || p.is(token.SEMI) || p.is(token.COMMA) {
+		// Arms are comma-separated; a trailing comma is allowed (GRAMMAR.md §9.4).
+		if _, ok := p.accept(token.COMMA); ok {
 			p.panicking = false
+			continue
 		}
-		for p.is(token.NEWLINE) || p.is(token.SEMI) || p.is(token.COMMA) {
-			p.advance()
-		}
+		p.expect(token.COMMA)
+		p.sync(token.RBRACE)
 		if p.pos == before {
 			p.advance()
 		}
@@ -625,11 +599,9 @@ func (p *parser) parseArm() *ast.MatchArm {
 		arm.Guard = p.parseExprNoStruct()
 	}
 	p.expect(token.ARROW)
-	p.skipNewlines()
-	save := p.newlineEndsExpr
-	p.newlineEndsExpr = true // the next arm's leading `.C` is not a continuation
+	// The body is parsed at the lowest binding power; the separating `,` (or the
+	// closing `}`) ends it, so the next arm's leading `.C` starts a fresh arm.
 	arm.Body = p.parseExpr()
-	p.newlineEndsExpr = save
 	arm.NewSpanInto(start, p.prevEnd())
 	return arm
 }
@@ -638,7 +610,7 @@ func (p *parser) parseClosure(start token.Pos) ast.Expr {
 	n := &ast.Closure{}
 	if _, ok := p.accept(token.OROR); !ok {
 		p.expect(token.PIPE)
-		p.pushSuppress(true)
+		p.pushSuppress()
 		for !p.is(token.PIPE) && !p.is(token.EOF) {
 			cps := p.at().Pos
 			// A closure parameter is a non-or pattern (the `|` closes the list).
@@ -701,17 +673,11 @@ func splitTupleFloat(t token.Token) (lo, hi token.Token, ok bool) {
 	return lo, hi, true
 }
 
-// raw returns the token n positions ahead of the cursor, skipping suppressed
-// NEWLINEs from the current position but otherwise reading the raw stream. It is
-// used for fixed lookahead in disambiguation.
+// raw returns the token n positions ahead of the cursor, reading the raw stream
+// (no closeAngle split handling). It is used for fixed lookahead in
+// disambiguation.
 func (p *parser) raw(n int) token.Token {
-	i := p.pos
-	if p.suppressed() {
-		for i < len(p.toks) && p.toks[i].Kind == token.NEWLINE {
-			i++
-		}
-	}
-	i += n
+	i := p.pos + n
 	if i >= len(p.toks) {
 		return p.toks[len(p.toks)-1] // EOF
 	}
