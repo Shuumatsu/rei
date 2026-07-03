@@ -7,10 +7,10 @@ import (
 
 	"go.lsp.dev/protocol"
 
+	"rei.dev/compiler/ast"
+	"rei.dev/compiler/token"
+	"rei.dev/compiler/typecheck"
 	"rei.dev/lsp/internal/workspace"
-	"rei.dev/sema"
-	"rei.dev/shared/token"
-	"rei.dev/syntax/ast"
 )
 
 // Semantic-token highlighting reuses the compiler front end as the single source
@@ -93,7 +93,7 @@ type stBuilder struct {
 	text     string
 	toks     []token.Token
 	comments []token.Comment
-	info     *sema.Info // nil when the file did not type-check
+	info     *typecheck.Info // nil when the file did not type-check
 
 	// byName indexes IDENT/UIDENT token offsets by their literal (each list is
 	// ascending), so a role can be bound to the right name occurrence.
@@ -258,7 +258,7 @@ func endOf(n ast.Node) int   { _, e := n.Span(); return e.Offset }
 // isModuleName reports whether name denotes an importable module (prelude, an
 // imported rei module, or a Go FFI package) rather than a value receiver.
 func (b *stBuilder) isModuleName(name string) bool {
-	if sema.IsPreludeModule(name) {
+	if typecheck.IsPreludeModule(name) {
 		return true
 	}
 	if b.info == nil {
@@ -619,7 +619,7 @@ func (b *stBuilder) walkConPath(cp ast.ConPath) {
 		}
 	}
 	mods := uint32(0)
-	if sema.IsPreludeConstructor(cp.Name) {
+	if typecheck.IsPreludeConstructor(cp.Name) {
 		mods |= modDefaultLibrary
 	}
 	b.setRole(cp.Name, nameFrom, stEnumMember, mods)
@@ -812,13 +812,13 @@ func (b *stBuilder) classifyIdent(e *ast.Ident) {
 		return
 	}
 	switch ii.Kind {
-	case sema.IdentFunc:
+	case typecheck.IdentFunc:
 		b.setRoleAt(startOf(e), stFunction, 0)
-	case sema.IdentBuiltin:
+	case typecheck.IdentBuiltin:
 		b.setRoleAt(startOf(e), stFunction, modDefaultLibrary)
-	case sema.IdentParam:
+	case typecheck.IdentParam:
 		b.setRoleAt(startOf(e), stParameter, modReadonly)
-	case sema.IdentLocal:
+	case typecheck.IdentLocal:
 		mods := uint32(0)
 		if !ii.Mut {
 			mods = modReadonly
@@ -829,7 +829,7 @@ func (b *stBuilder) classifyIdent(e *ast.Ident) {
 
 func (b *stBuilder) markModule(id *ast.Ident) {
 	mods := uint32(0)
-	if sema.IsPreludeModule(id.Name) {
+	if typecheck.IsPreludeModule(id.Name) {
 		mods = modDefaultLibrary
 	}
 	b.setRoleAt(startOf(id), stNamespace, mods)

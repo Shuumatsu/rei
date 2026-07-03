@@ -1,0 +1,62 @@
+# Regression guard for a family of codegen pattern-lowering bugs, all of which
+# crashed or mis-lowered before and none of which was covered (the e2e harness
+# asserts exit codes, not output, so a silent-truncation bug passed it):
+#   - byte literal patterns (`'A'`) crashed — the pattern literal builder was a
+#     drifted copy of the expression one, missing LitByte (now one shared litValue).
+#   - as-patterns (`x @ _`) crashed in the switch/irrefutable paths — now every
+#     as-pattern routes to the if-chain, and bindIrrefutable binds them.
+#   - a chain-lowered (guarded) match in a `let` used `return` to break its arm
+#     chain, escaping the enclosing function and skipping every later statement —
+#     now a non-return-placement chain-match lowers to a value IIFE.
+#   - nested or-patterns (`.Some(1 | 2)`, `(1 | 2, y)`) were only flattened at the
+#     top level, so a nested one reached a path that couldn't handle it — now
+#     or-patterns are fully distributed before any lowering.
+#   - `let` destructuring a single-variant constructor (`let .C(a, b) = e`) crashed
+#     — bindIrrefutable now handles ConPat (asserting to the variant struct).
+#   - binders nested under a constructor arg (`.W((a, b))`) made the type-switch
+#     emit the blank form while the case body referenced an undefined temp — the
+#     "does this bind" predicate is now the recursive one the binder uses.
+#   - matching an inline-constructed value (`match .C(x) { … }`) type-switched on a
+#     concrete struct (invalid Go) — the scrutinee is now presented as the ADT
+#     interface.
+exec rei run prog.rei
+cmp stdout expect.txt
+! stderr .
+
+-- prog.rei --
+type Box = Box(Int, Int)
+type Wrap = W((Int, Int)) | Empty
+
+fn main() -> Unit {
+    let c: Byte = 'A';
+    print_int(match c { 'A' -> 1, _ -> 0 });
+
+    let n = 7;
+    print_int(match n { 0 -> 0, x @ _ -> x });
+
+    let whole @ (a, b) = (3, 4);
+    print_int(a + b);
+
+    let sign = match n { g if g > 0 -> 1, _ -> 0 };
+    print_int(sign);
+    print_int(n);
+
+    print_int(match Option::Some(2) { .Some(1 | 2) -> 10, .Some(_) -> 20, .None -> 0 });
+    print_int(match (2, 5) { (1 | 2, y) -> y, (_, y) -> y + 100 });
+
+    let Box::Box(p, q) = Box::Box(3, 4);
+    print_int(p + q);
+
+    print_int(match Wrap::W((1, 2)) { .W((i, j)) -> i + j, .Empty -> 0 });
+}
+
+-- expect.txt --
+1
+7
+7
+1
+7
+10
+5
+7
+3

@@ -3,13 +3,13 @@ package workspace
 import (
 	"sync"
 
-	"rei.dev/sema"
-	"rei.dev/shared/diag"
-	"rei.dev/shared/source"
-	"rei.dev/shared/token"
-	"rei.dev/syntax/ast"
-	"rei.dev/syntax/lexer"
-	"rei.dev/syntax/parser"
+	"rei.dev/compiler/ast"
+	"rei.dev/compiler/diag"
+	"rei.dev/compiler/lexer"
+	"rei.dev/compiler/parser"
+	"rei.dev/compiler/source"
+	"rei.dev/compiler/token"
+	"rei.dev/compiler/typecheck"
 )
 
 type Document struct {
@@ -17,7 +17,7 @@ type Document struct {
 	Text    string
 	File    *source.File
 	Module  *ast.Module
-	Info    *sema.Info
+	Info    *typecheck.Info
 	DiagBag *diag.Bag
 
 	// Version is the LSP document version of Text (the version carried by the
@@ -66,7 +66,7 @@ func New() *Workspace {
 	}
 }
 
-// checkMu serializes sema.Check across the whole process. The type checker uses
+// checkMu serializes typecheck.Check across the whole process. The type checker uses
 // process-global mutable state for speculative (trial) unification
 // (typesys.activeTrial), so it is NOT safe to run two checks concurrently — doing
 // so races on, and cross-contaminates, that global. The Workspace runs at most
@@ -99,7 +99,7 @@ func check(uri string, text string, version int32) *Document {
 
 	if mod != nil && !bag.HasErrors() {
 		checkMu.Lock()
-		info, sbag := sema.Check(mod)
+		info, sbag := typecheck.Check(mod)
 		checkMu.Unlock()
 		doc.Info = info
 		bag.Merge(sbag)

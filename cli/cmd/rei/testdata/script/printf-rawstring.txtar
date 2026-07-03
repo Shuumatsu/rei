@@ -1,0 +1,23 @@
+# Regression guard: debug::printf with a raw-string format. Format parsing used
+# Go's strconv.Unquote, which fails on a rei raw string (r"…"), so codegen fell back
+# to emitting the surface literal verbatim (`r"…"`) — invalid Go — and the type
+# checker skipped hole-count validation for raw strings. Both now decode through the
+# single shared strlit.FormatSegments, so a raw-string format emits valid Go and is
+# hole-checked exactly like an interpreted one.
+exec rei run good.rei
+stderr 'val=42'
+! stdout .
+
+# A hole-count mismatch in a raw-string format is now rejected by the type checker.
+! exec rei check bad.rei
+stderr 'placeholder'
+
+-- good.rei --
+fn main() -> Unit {
+    debug::printf(r"val={}", 42);
+}
+
+-- bad.rei --
+fn main() -> Unit {
+    debug::printf(r"a {} b {}", 1);
+}

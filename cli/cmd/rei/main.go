@@ -12,13 +12,13 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"rei.dev/driver"
-	"rei.dev/shared/diag"
-	"rei.dev/shared/source"
-	"rei.dev/shared/token"
-	"rei.dev/syntax/ast"
-	"rei.dev/syntax/lexer"
-	"rei.dev/syntax/parser"
+	"rei.dev/compiler"
+	"rei.dev/compiler/ast"
+	"rei.dev/compiler/diag"
+	"rei.dev/compiler/lexer"
+	"rei.dev/compiler/parser"
+	"rei.dev/compiler/source"
+	"rei.dev/compiler/token"
 )
 
 func main() {
@@ -96,7 +96,7 @@ func lexCommand() *cli.Command {
 
 // exitOr returns code if it is a meaningful (non-zero) exit status, else def.
 // A run setup/internal error carries a reserved code (e.g. the generated-Go
-// compile failure's driver.InternalCompileExitCode) that must reach the shell
+// compile failure's compiler.InternalCompileExitCode) that must reach the shell
 // rather than being flattened to a generic 1.
 func exitOr(code, def int) int {
 	if code != 0 {
@@ -107,7 +107,7 @@ func exitOr(code, def int) int {
 
 // oneFileArg returns the single path argument or a usage error (exit 2). It is the
 // shared argument-parsing helper for every command (REVIEW.md L14): check/build/run
-// accept either a file or a project directory and dispatch on driver.IsDir; the
+// accept either a file or a project directory and dispatch on compiler.IsDir; the
 // file-only commands (lex/parse/fmt) call oneSourceFileArg, which additionally
 // rejects a directory with a clear message.
 func oneFileArg(cmd *cli.Command, name string) (string, error) {
@@ -127,7 +127,7 @@ func oneSourceFileArg(cmd *cli.Command, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if driver.IsDir(path) {
+	if compiler.IsDir(path) {
 		return "", cli.Exit("rei "+name+": "+path+" is a directory; "+name+" operates on a single .rei file", 2)
 	}
 	return path, nil
@@ -143,16 +143,16 @@ func checkCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if driver.IsDir(path) {
-				pr := driver.BuildProject(path)
-				fmt.Fprint(os.Stderr, driver.RenderProjectDiagnostics(pr))
-				if driver.ProjectHasErrors(pr) {
+			if compiler.IsDir(path) {
+				pr := compiler.BuildProject(path)
+				fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
+				if compiler.ProjectHasErrors(pr) {
 					return cli.Exit("", 1)
 				}
 				return nil
 			}
-			res := driver.Check(path)
-			fmt.Fprint(os.Stderr, driver.RenderDiagnostics(res))
+			res := compiler.Check(path)
+			fmt.Fprint(os.Stderr, compiler.RenderDiagnostics(res))
 			if res.Bag.HasErrors() {
 				return cli.Exit("", 1)
 			}
@@ -171,10 +171,10 @@ func buildCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if driver.IsDir(path) {
-				pr := driver.BuildProject(path)
-				fmt.Fprint(os.Stderr, driver.RenderProjectDiagnostics(pr))
-				if driver.ProjectHasErrors(pr) {
+			if compiler.IsDir(path) {
+				pr := compiler.BuildProject(path)
+				fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
+				if compiler.ProjectHasErrors(pr) {
 					return cli.Exit("", 1)
 				}
 				for _, m := range pr.Modules {
@@ -185,8 +185,8 @@ func buildCommand() *cli.Command {
 				}
 				return nil
 			}
-			res := driver.Build(path)
-			fmt.Fprint(os.Stderr, driver.RenderDiagnostics(res))
+			res := compiler.Build(path)
+			fmt.Fprint(os.Stderr, compiler.RenderDiagnostics(res))
 			if res.Bag.HasErrors() {
 				return cli.Exit("", 1)
 			}
@@ -206,9 +206,9 @@ func runCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if driver.IsDir(path) {
-				code, pr, runErr := driver.RunProject(ctx, path)
-				fmt.Fprint(os.Stderr, driver.RenderProjectDiagnostics(pr))
+			if compiler.IsDir(path) {
+				code, pr, runErr := compiler.RunProject(ctx, path)
+				fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
 				if runErr != nil {
 					return cli.Exit(runErr.Error(), exitOr(code, 1))
 				}
@@ -217,8 +217,8 @@ func runCommand() *cli.Command {
 				}
 				return nil
 			}
-			code, res, runErr := driver.Run(ctx, path)
-			fmt.Fprint(os.Stderr, driver.RenderDiagnostics(res))
+			code, res, runErr := compiler.Run(ctx, path)
+			fmt.Fprint(os.Stderr, compiler.RenderDiagnostics(res))
 			if runErr != nil {
 				return cli.Exit(runErr.Error(), exitOr(code, 1))
 			}

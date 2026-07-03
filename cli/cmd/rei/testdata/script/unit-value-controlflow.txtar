@@ -1,0 +1,24 @@
+# Regression guard: Unit-typed control flow used in value position (a let RHS, an
+# argument) lowered to a no-result `func(){…}()` consumed as a value, which Go
+# rejects; the `if`/`block` value sites also `return`ed the branch expression, so a
+# Unit-returning call became `return call()` with a mismatched result. The value
+# IIFE now always declares a result (Unit's is struct{}{}), and a Unit control-flow
+# value runs its arms for effect and yields the unit value. Each branch below runs
+# a side effect (print_int) and continues past the binding.
+exec rei run prog.rei
+cmp stdout expect.txt
+! stderr .
+
+-- prog.rei --
+fn main() -> Unit {
+    let _a = if 1 > 0 { print_int(1) } else { print_int(2) };
+    let _b = match 3 { 0 -> print_int(30), _ -> print_int(31) };
+    let _c = match 5 { g if g > 0 -> print_int(50), _ -> print_int(51) };
+    print_int(99);
+}
+
+-- expect.txt --
+1
+31
+50
+99

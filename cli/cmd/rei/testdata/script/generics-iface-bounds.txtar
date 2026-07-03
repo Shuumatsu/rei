@@ -6,7 +6,7 @@ exec rei build iface.rei
 stdout 'func total\[T Area\]'
 stdout 'type Holder\[T Area\] interface'
 stdout 'type HolderHold\[T Area\] struct'
-stdout 'func reimethod_Holder_total\[T Area\]'
+stdout 'func reiM_Holder_total\[T Area\]'
 ! stderr .
 
 exec rei run iface.rei

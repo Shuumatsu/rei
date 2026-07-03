@@ -6,7 +6,7 @@
 exec rei build err.rei
 stdout 'func describe\(s string\) string'
 stdout 'e\.Error\(\)'
-stdout 'func \(self \*MyErr\) Error\(\) string'
+stdout 'func \(self MyErr\) Error\(\) string'
 stdout 'reilib_result_from_go'
 ! stderr .
 

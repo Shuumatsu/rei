@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"go.lsp.dev/protocol"
+	"rei.dev/compiler/ast"
+	"rei.dev/compiler/token"
 	"rei.dev/lsp/internal/workspace"
-	"rei.dev/shared/token"
-	"rei.dev/syntax/ast"
 )
 
 func posToProtocol(text string, pos token.Pos) protocol.Position {

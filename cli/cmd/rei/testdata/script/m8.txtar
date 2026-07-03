@@ -1,9 +1,12 @@
 # Interfaces, impls (inherent + on an ADT), methods, and derive compile and run.
+# The user interface Area and the ADT Shape both lower to Go interfaces; a Shape
+# method lowers to a shared reiM_ function. derive(Show, Eq) needs no emitted method:
+# Show renders by reflection (reiShow) and Eq lowers `==` to a Go comparison, so the
+# derived capability is present without a per-type method.
 exec rei build m8.rei
 stdout 'type Area interface'
 stdout 'type Shape interface'
-stdout 'func reimethod_Shape_area'
-stdout 'func \(self Point\) Show\(\) string'
+stdout 'func reiM_Shape_area'
 ! stderr .
 
 exec rei run m8.rei

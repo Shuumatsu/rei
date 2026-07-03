@@ -1,0 +1,82 @@
+package main
+
+import (
+	"fmt"
+	"rei.dev/std/option"
+	"rei.dev/std/result"
+)
+
+type Option[A any] = option.Option[A]
+type OptionSome[A any] = option.OptionSome[A]
+type OptionNone[A any] = option.OptionNone[A]
+
+type Result[A any, E any] = result.Result[A, E]
+type ResultOk[A any, E any] = result.ResultOk[A, E]
+type ResultErr[A any, E any] = result.ResultErr[A, E]
+
+func reilib_slice_filter[A any](xs []A, f func(A) bool) []A {
+	var out []A
+	for _, x := range xs {
+		if f(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func reilib_slice_len[A any](xs []A) int { return len(xs) }
+
+func reilib_slice_map[A any, B any](xs []A, f func(A) B) []B {
+	out := make([]B, len(xs))
+	for i, x := range xs {
+		out[i] = f(x)
+	}
+	return out
+}
+
+func safe_div(a int, b int) Result[int, string] {
+	if b == 0 {
+		return ResultErr[int, string]{"divide by zero"}
+	} else {
+		return ResultOk[int, string]{a / b}
+	}
+}
+
+func describe(o Option[int]) int {
+	switch __m1 := o.(type) {
+	case OptionSome[int]:
+		x := __m1.F0
+		_ = x
+		return x
+	case OptionNone[int]:
+		return -1
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
+}
+
+func main() {
+	xs := []int{1, 2, 3, 4}
+	doubled := reilib_slice_map[int, int](xs, func(n int) int {
+		return n * 2
+	})
+	total := reilib_slice_len[int](reilib_slice_filter[int](doubled, func(n int) bool {
+		return n > 4
+	}))
+	var r Result[int, string] = safe_div(20, 4)
+	var v int
+	switch __m2 := r.(type) {
+	case ResultOk[int, string]:
+		n := __m2.F0
+		_ = n
+		v = n
+	case ResultErr[int, string]:
+		v = 0
+	default:
+		panic("unreachable: non-exhaustive match")
+	}
+	var opt Option[int] = option.Map[int, int](OptionSome[int]{100}, func(n int) int {
+		return n + 1
+	})
+	fmt.Println(total + v + describe(opt))
+}

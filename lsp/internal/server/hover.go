@@ -6,10 +6,10 @@ import (
 
 	"go.lsp.dev/protocol"
 
+	"rei.dev/compiler/ast"
+	"rei.dev/compiler/token"
+	types "rei.dev/compiler/types"
 	"rei.dev/lsp/internal/workspace"
-	"rei.dev/shared/token"
-	"rei.dev/syntax/ast"
-	types "rei.dev/typesys"
 )
 
 // tokenAt returns the lexer token whose span covers byte offset, if any.

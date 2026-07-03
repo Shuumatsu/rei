@@ -141,7 +141,7 @@ func TestAudit_NoPanicHoverAndSymbols(t *testing.T) {
 }
 
 // FuzzSemanticTokens asserts the builder never panics and always emits a
-// spec-valid stream on arbitrary input (matches the lexer/parser/sema fuzzers).
+// spec-valid stream on arbitrary input (matches the lexer/parser/typecheck fuzzers).
 func FuzzSemanticTokens(f *testing.F) {
 	seeds := []string{
 		"", "   ", "\n\n\n", "// only a comment\n", "/* unclosed", `"unterminated`,

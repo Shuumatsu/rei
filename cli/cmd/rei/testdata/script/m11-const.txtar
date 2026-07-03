@@ -3,7 +3,7 @@
 # constants take their default rei type (math.MaxInt32: Int, math.Pi: Float).
 exec rei build c.rei
 stdout 'math\.MaxInt32'
-stdout 'var p float64 = math\.Pi'
+stdout 'p := math\.Pi'
 ! stderr .
 
 exec rei run c.rei

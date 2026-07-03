@@ -1,7 +1,8 @@
-# `use` with the recognized result.try compiles to early-return Go and runs.
+# `use x <- result::try(e); rest` lowers to a result.Try combinator call whose
+# continuation is the rest of the block (DYNAMICS.md §5); it short-circuits on Err
+# and runs. (The result type flows through as explicit Go type arguments.)
 exec rei build use_result.rei
-stdout '__is :='
-stdout 'return ResultErr'
+stdout 'result.Try\[int, string, int\]'
 ! stderr .
 
 exec rei run use_result.rei

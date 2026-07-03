@@ -11,8 +11,8 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"rei.dev/compiler/diag"
 	"rei.dev/lsp/internal/workspace"
-	"rei.dev/shared/diag"
 )
 
 // NewLogger builds the server's structured logger. LSP servers communicate

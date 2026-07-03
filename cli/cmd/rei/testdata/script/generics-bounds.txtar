@@ -4,7 +4,7 @@
 exec rei build bounds.rei
 stdout 'type Pair\[T cmp.Ordered\] interface'
 stdout 'type PairMkPair\[T cmp.Ordered\] struct'
-stdout 'func reimethod_Pair_larger\[T cmp.Ordered\]'
+stdout 'func reiM_Pair_larger\[T cmp.Ordered\]'
 ! stderr .
 
 exec rei run bounds.rei

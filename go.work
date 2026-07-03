@@ -1,28 +1,7 @@
-go 1.26
+go 1.27
 
 use (
-	./bootstrap/ast
-	./bootstrap/compiler
-	./bootstrap/parser
+	./compiler
 	./cli
-	./codegen
-	./driver
-	./ffi
 	./lsp
-	./sema
-	./shared
-	./stdlib
-	./syntax
-	./typesys
-)
-
-replace (
-	rei.dev/codegen v0.0.0 => ./codegen
-	rei.dev/driver v0.0.0 => ./driver
-	rei.dev/ffi v0.0.0 => ./ffi
-	rei.dev/sema v0.0.0 => ./sema
-	rei.dev/shared v0.0.0 => ./shared
-	rei.dev/stdlib v0.0.0 => ./stdlib
-	rei.dev/syntax v0.0.0 => ./syntax
-	rei.dev/typesys v0.0.0 => ./typesys
 )
