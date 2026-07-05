@@ -708,16 +708,14 @@ func (p *parser) parseInterfaceDecl(pub bool, start token.Pos, doc string) *ast.
 	return id
 }
 
+// parseReceiver parses a mandatory method receiver (`self` / `&self` / `&mut self`),
+// reporting an error when one is absent. It is parseReceiverOpt with absence turned
+// into an error, so the `&`/`&mut`/`self` decoding lives in exactly one place.
 func (p *parser) parseReceiver() ast.Receiver {
-	if _, ok := p.accept(token.AMP); ok {
-		if _, ok := p.accept(token.MUT); ok {
-			p.expect(token.SELF)
-			return ast.RecvRefMut
-		}
-		p.expect(token.SELF)
-		return ast.RecvRef
+	if r := p.parseReceiverOpt(); r != ast.RecvNone {
+		return r
 	}
-	p.expect(token.SELF)
+	p.expect(token.SELF) // mandatory receiver missing — report it
 	return ast.RecvValue
 }
 

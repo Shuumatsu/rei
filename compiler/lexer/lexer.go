@@ -360,18 +360,22 @@ func (l *Lexer) checkDigits(body string, valid func(byte) bool, radix string, st
 	return true
 }
 
-func (l *Lexer) scanString(start token.Pos) token.Token {
+// scanQuoted scans a `quote`-delimited literal — a string "…" or a byte '…' — from
+// its opening quote through the closing one, consuming a `\`-escape as two bytes and
+// reporting an unterminated literal (a bare newline or EOF ends it). It returns the
+// verbatim source text (quotes included) and whether the literal closed; escape and
+// content validity are the caller's concern.
+func (l *Lexer) scanQuoted(start token.Pos, quote byte, what string) (lit string, closed bool) {
 	begin := l.off
-	l.advance() // opening "
+	l.advance() // opening quote
 	for !l.atEnd() {
-		c := l.peek()
-		switch c {
-		case '"':
+		switch l.peek() {
+		case quote:
 			l.advance()
-			return l.tok(token.STRING, l.src[begin:l.off], start)
+			return l.src[begin:l.off], true
 		case '\n':
-			l.errorf(start, "unterminated string literal")
-			return l.tok(token.STRING, l.src[begin:l.off], start)
+			l.errorf(start, "unterminated %s", what)
+			return l.src[begin:l.off], false
 		case '\\':
 			l.advance() // backslash
 			if !l.atEnd() {
@@ -381,8 +385,13 @@ func (l *Lexer) scanString(start token.Pos) token.Token {
 			l.advance()
 		}
 	}
-	l.errorf(start, "unterminated string literal")
-	return l.tok(token.STRING, l.src[begin:l.off], start)
+	l.errorf(start, "unterminated %s", what)
+	return l.src[begin:l.off], false
+}
+
+func (l *Lexer) scanString(start token.Pos) token.Token {
+	lit, _ := l.scanQuoted(start, '"', "string literal")
+	return l.tok(token.STRING, lit, start)
 }
 
 func (l *Lexer) scanRawString(start token.Pos) token.Token {
@@ -412,31 +421,14 @@ func (l *Lexer) scanRawString(start token.Pos) token.Token {
 	return l.tok(token.STRING, l.src[begin:l.off], start)
 }
 
+// scanByte scans a byte literal '…'; when it closes properly, validateByte checks it
+// holds a single character (§5). Escape decoding is deferred to strlit.
 func (l *Lexer) scanByte(start token.Pos) token.Token {
-	begin := l.off
-	l.advance() // opening '
-	for !l.atEnd() {
-		c := l.peek()
-		switch c {
-		case '\'':
-			l.advance()
-			lit := l.src[begin:l.off]
-			l.validateByte(lit, start)
-			return l.tok(token.BYTE, lit, start)
-		case '\n':
-			l.errorf(start, "unterminated byte literal")
-			return l.tok(token.BYTE, l.src[begin:l.off], start)
-		case '\\':
-			l.advance()
-			if !l.atEnd() {
-				l.advance()
-			}
-		default:
-			l.advance()
-		}
+	lit, closed := l.scanQuoted(start, '\'', "byte literal")
+	if closed {
+		l.validateByte(lit, start)
 	}
-	l.errorf(start, "unterminated byte literal")
-	return l.tok(token.BYTE, l.src[begin:l.off], start)
+	return l.tok(token.BYTE, lit, start)
 }
 
 // validateByte checks that a (properly closed) byte literal holds exactly one
