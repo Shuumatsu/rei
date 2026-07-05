@@ -89,7 +89,7 @@ mutability is `let mut` together with `&` / `&mut` (§9.3, `STATICS.md` §10).
 ## 5. Literals
 
 ```
-IntLit    := dec | "0x" hex+ | "0o" oct+ | "0b" bin+       // underscores allowed: 1_000_000
+IntLit    := dec | ("0x"|"0X") hex+ | ("0o"|"0O") oct+ | ("0b"|"0B") bin+   // radix prefix case-insensitive; underscores between digits: 1_000_000; a leading-zero decimal (e.g. 0755) is illegal — write 0o755
 FloatLit  := dec "." dec exp? | dec exp                    // 3.14, 1e9, 6.02e23
 exp       := ("e" | "E") ("+" | "-")? dec
 StringLit := '"' (char | escape)* '"'                      // escapes: \n \t \\ \" \u{...}
@@ -360,7 +360,7 @@ MatchExpr  := "match" Expr "{" (Arm ("," Arm)* ","?)? "}"   // arms are comma-se
 Arm        := Pattern ("if" Expr)? "->" Expr        // optional pattern guard
 
 IfExpr     := "if" Expr Block ("else" (IfExpr | Block))?
-            | "if" "let" Pattern "=" Expr Block ("else" Block)?   // sugar (§10, DYNAMICS.md §1)
+            | "if" "let" Pattern "=" Expr Block ("else" (IfExpr | Block))?   // sugar (§10, DYNAMICS.md §1)
 
 UnsafeExpr := "unsafe" Block
 Downcast   := "as" "<" Type ">" "(" Expr ")"        // checked downcast of a Dynamic → Option<T>

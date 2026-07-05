@@ -248,3 +248,68 @@ func TestInvalidUTF8Resyncs(t *testing.T) {
 		t.Fatalf("got %v, want one invalid-UTF-8 diagnostic", ds)
 	}
 }
+
+// hasLexError reports whether Tokenize(src) produced any diagnostic.
+func hasLexError(src string) bool {
+	_, bag := Tokenize(src)
+	return bag.HasErrors()
+}
+
+// TestNumericLiteralValidation pins GRAMMAR.md §5: the lexer — not the Go backend,
+// which sees the literal text verbatim — is the authority on numeric-literal
+// well-formedness. Bad radix digits, a missing exponent, a stray `_`, and an
+// octal-looking leading zero (which Go would silently read as octal) are rejected;
+// well-formed literals lex cleanly.
+func TestNumericLiteralValidation(t *testing.T) {
+	good := []string{
+		"0", "42", "1_000", "1_000_000", "0xFF", "0XFF", "0o755", "0b1010",
+		"0x0", "3.14", "6.02e23", "1e9", "1E9", "1.5e-3", "1.5e+3", "0.5", "0.0",
+		"1_0.0_1", "0xdead_beef",
+	}
+	for _, s := range good {
+		if hasLexError(s) {
+			_, bag := Tokenize(s)
+			t.Errorf("Tokenize(%q) reported errors, want none: %v", s, bag.All())
+		}
+	}
+	bad := []string{
+		"0755",   // a leading-zero decimal would silently become a Go octal constant
+		"00",     // ditto
+		"0b1234", // 2,3,4 are not binary digits
+		"0o999",  // 8,9 are not octal digits
+		"0o8",    // 8 is not an octal digit
+		"0x",     // no hexadecimal digits
+		"0o",     // no octal digits
+		"0b",     // no binary digits
+		"0x_",    // `_` with no surrounding digits
+		"1e",     // missing exponent digits
+		"1e+",    // ditto
+		"1_",     // trailing underscore
+		"1__0",   // doubled underscore
+		"1_.0",   // underscore not between digits
+	}
+	for _, s := range bad {
+		if !hasLexError(s) {
+			t.Errorf("Tokenize(%q) reported no error, want a malformed-literal diagnostic", s)
+		}
+	}
+}
+
+// TestByteLiteralValidation pins GRAMMAR.md §5: a byte literal holds exactly one
+// character or escape. An empty or multi-character literal is a rei error, not a
+// deferred Go error on the verbatim-emitted literal.
+func TestByteLiteralValidation(t *testing.T) {
+	good := []string{`'a'`, `'Z'`, `'0'`, `' '`, `'\n'`, `'\t'`, `'\\'`, `'\''`, `'\0'`}
+	for _, s := range good {
+		if hasLexError(s) {
+			_, bag := Tokenize(s)
+			t.Errorf("Tokenize(%q) reported errors, want none: %v", s, bag.All())
+		}
+	}
+	bad := []string{`''`, `'ab'`, `'abc'`}
+	for _, s := range bad {
+		if !hasLexError(s) {
+			t.Errorf("Tokenize(%q) reported no error, want a byte-literal diagnostic", s)
+		}
+	}
+}

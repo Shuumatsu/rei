@@ -48,6 +48,28 @@ func TestInherentMethod(t *testing.T) {
 	}
 }
 
+// TestImplTypeParamRename pins that an impl may rename the owner's type parameters
+// positionally (like a Go method receiver `func (x Box[B])`): the names need not
+// match the type declaration, only the arity.
+func TestImplTypeParamRename(t *testing.T) {
+	// Box is declared <a>; the impl names it <b> and returns the element type b.
+	if got := checkSrc(t, "type Box<a> = { value: a }\nimpl Box<b> { fn get(&self) -> b { self.value } }"); got != "" {
+		t.Errorf("renamed impl parameter should check cleanly, got: %s", got)
+	}
+	// A matching name is of course still fine.
+	if got := checkSrc(t, "type Box<a> = { value: a }\nimpl Box<a> { fn get(&self) -> a { self.value } }"); got != "" {
+		t.Errorf("baseline impl should check cleanly, got: %s", got)
+	}
+	// Wrong arity: Box has one parameter, the impl names two — reported exactly once.
+	got := checkSrc(t, "type Box<a> = { value: a }\nimpl Box<a, b> { fn get(&self) -> a { self.value } }")
+	if !strings.Contains(got, "declares 2 type parameter(s), but Box declares 1") {
+		t.Errorf("arity mismatch not reported, got: %s", got)
+	}
+	if strings.Count(got, "declares 2 type parameter") != 1 {
+		t.Errorf("arity mismatch should be reported exactly once, got: %s", got)
+	}
+}
+
 func TestUnknownMethod(t *testing.T) {
 	src := "type P = { x: Int }\nfn f(p: P) -> Int { p.nope() }"
 	if got := checkSrc(t, src); !strings.Contains(got, `no method "nope"`) {

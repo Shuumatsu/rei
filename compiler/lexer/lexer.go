@@ -5,6 +5,12 @@
 // lexer also never splits a glued ">>" (token.SHR) — that is the type parser's
 // job (GRAMMAR.md §7a). Comments (including "///" doc comments) are treated as
 // trivia in v1; attaching doc comments is deferred.
+//
+// The lexer is the single authority on literal well-formedness (§5): it validates
+// numeric radix/exponent digits, `_` placement, and byte-literal length, and
+// reports a rei-anchored diagnostic for a malformed literal. That matters because
+// codegen emits a numeric/byte literal's text verbatim into Go — an unchecked
+// leading-zero decimal such as `0755` would otherwise become a Go octal constant.
 package lexer
 
 import (
@@ -13,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"rei.dev/compiler/diag"
+	"rei.dev/compiler/strlit"
 	"rei.dev/compiler/token"
 )
 
@@ -217,41 +224,140 @@ func (l *Lexer) scanNumber(start token.Pos) token.Token {
 	begin := l.off
 	kind := token.INT
 
-	// Hex / octal / binary integer.
 	if l.peek() == '0' && (l.peek2() == 'x' || l.peek2() == 'X' ||
 		l.peek2() == 'o' || l.peek2() == 'O' || l.peek2() == 'b' || l.peek2() == 'B') {
+		// Hex / octal / binary integer. The digit run is scanned loosely (isHex
+		// covers every radix); validateNumber then rejects a digit that does not
+		// belong to the actual base (GRAMMAR.md §5), keeping the whole malformed
+		// span in one token for a clean diagnostic and recovery.
 		l.advance() // 0
 		l.advance() // x/o/b
 		for !l.atEnd() && (isHex(l.peek()) || l.peek() == '_') {
 			l.advance()
 		}
-		return l.tok(token.INT, l.src[begin:l.off], start)
+	} else {
+		for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
+			l.advance()
+		}
+		// Fractional part: only when '.' is directly followed by a digit, so "1..5"
+		// is INT DOTDOT INT and tuple access "t.0" stays INT DOT INT.
+		if l.peek() == '.' && isDigit(l.peek2()) {
+			kind = token.FLOAT
+			l.advance() // .
+			for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
+				l.advance()
+			}
+		}
+		// Exponent.
+		if c := l.peek(); c == 'e' || c == 'E' {
+			kind = token.FLOAT
+			l.advance()
+			if c := l.peek(); c == '+' || c == '-' {
+				l.advance()
+			}
+			for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
+				l.advance()
+			}
+		}
 	}
+	lit := l.src[begin:l.off]
+	l.validateNumber(kind, lit, start)
+	return l.tok(kind, lit, start)
+}
 
-	for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
-		l.advance()
+// validateNumber reports a diagnostic when a scanned numeric literal is not
+// well-formed per GRAMMAR.md §5 — a radix prefix with wrong or missing digits, a
+// missing exponent, a misplaced `_`, or an octal-looking leading zero. The token
+// keeps its INT/FLOAT kind so the parser recovers; reporting here (rather than
+// leaving it to the Go backend, which sees the literal text verbatim) makes the
+// rei front end the single authority on literal validity.
+func (l *Lexer) validateNumber(kind token.Kind, lit string, start token.Pos) {
+	if kind == token.FLOAT {
+		l.validateFloat(lit, start)
+		return
 	}
-	// Fractional part: only when '.' is directly followed by a digit, so "1..5"
-	// is INT DOTDOT INT and tuple access "t.0" stays INT DOT INT.
-	if l.peek() == '.' && isDigit(l.peek2()) {
-		kind = token.FLOAT
-		l.advance() // .
-		for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
-			l.advance()
+	// Radix-prefixed integer: 0x / 0o / 0b (case-insensitive), each with its digits.
+	if len(lit) >= 2 && lit[0] == '0' {
+		switch lit[1] {
+		case 'x', 'X':
+			l.checkDigits(lit[2:], isHex, "hexadecimal", start)
+			return
+		case 'o', 'O':
+			l.checkDigits(lit[2:], isOctal, "octal", start)
+			return
+		case 'b', 'B':
+			l.checkDigits(lit[2:], isBinary, "binary", start)
+			return
 		}
 	}
-	// Exponent.
-	if c := l.peek(); c == 'e' || c == 'E' {
-		kind = token.FLOAT
-		l.advance()
-		if c := l.peek(); c == '+' || c == '-' {
-			l.advance()
+	// Plain decimal. A leading zero has no v1 production (§5 spells octal `0o…`), and
+	// Go would read it as an octal constant, so reject it rather than let codegen
+	// emit a silently different value.
+	if len(lit) > 1 && lit[0] == '0' {
+		l.errorf(start, "leading zeros are not allowed in a decimal integer literal; write 0o%s for octal", lit[1:])
+		return
+	}
+	l.checkDigits(lit, isDigit, "decimal", start)
+}
+
+// validateFloat checks a float literal's mantissa and exponent (GRAMMAR.md §5:
+// dec "." dec exp? | dec exp). A leading zero is harmless in a float, so only the
+// digit runs and a present-but-empty exponent are checked.
+func (l *Lexer) validateFloat(lit string, start token.Pos) {
+	mantissa := lit
+	if i := strings.IndexAny(lit, "eE"); i >= 0 {
+		mantissa = lit[:i]
+		exp := lit[i+1:]
+		if len(exp) > 0 && (exp[0] == '+' || exp[0] == '-') {
+			exp = exp[1:]
 		}
-		for !l.atEnd() && (isDigit(l.peek()) || l.peek() == '_') {
-			l.advance()
+		if exp == "" {
+			l.errorf(start, "missing digits in the exponent of a float literal")
+			return
+		}
+		if !l.checkDigits(exp, isDigit, "decimal", start) {
+			return
 		}
 	}
-	return l.tok(kind, l.src[begin:l.off], start)
+	if dot := strings.IndexByte(mantissa, '.'); dot >= 0 {
+		if !l.checkDigits(mantissa[:dot], isDigit, "decimal", start) {
+			return
+		}
+		l.checkDigits(mantissa[dot+1:], isDigit, "decimal", start)
+		return
+	}
+	l.checkDigits(mantissa, isDigit, "decimal", start)
+}
+
+// checkDigits reports the first malformed element of a digit run: no digits at
+// all, a digit outside the radix, or a `_` not sitting between two digits
+// (GRAMMAR.md §5: `1_000_000`). It returns false when it reported an error.
+func (l *Lexer) checkDigits(body string, valid func(byte) bool, radix string, start token.Pos) bool {
+	if body == "" {
+		l.errorf(start, "%s literal has no digits", radix)
+		return false
+	}
+	sawDigit := false
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if c == '_' {
+			if i == 0 || i == len(body)-1 || body[i-1] == '_' {
+				l.errorf(start, "'_' may appear only between digits in a numeric literal")
+				return false
+			}
+			continue
+		}
+		if !valid(c) {
+			l.errorf(start, "invalid digit %q in a %s literal", string(c), radix)
+			return false
+		}
+		sawDigit = true
+	}
+	if !sawDigit {
+		l.errorf(start, "%s literal has no digits", radix)
+		return false
+	}
+	return true
 }
 
 func (l *Lexer) scanString(start token.Pos) token.Token {
@@ -314,7 +420,9 @@ func (l *Lexer) scanByte(start token.Pos) token.Token {
 		switch c {
 		case '\'':
 			l.advance()
-			return l.tok(token.BYTE, l.src[begin:l.off], start)
+			lit := l.src[begin:l.off]
+			l.validateByte(lit, start)
+			return l.tok(token.BYTE, lit, start)
 		case '\n':
 			l.errorf(start, "unterminated byte literal")
 			return l.tok(token.BYTE, l.src[begin:l.off], start)
@@ -329,6 +437,22 @@ func (l *Lexer) scanByte(start token.Pos) token.Token {
 	}
 	l.errorf(start, "unterminated byte literal")
 	return l.tok(token.BYTE, l.src[begin:l.off], start)
+}
+
+// validateByte checks that a (properly closed) byte literal holds exactly one
+// character or escape — GRAMMAR.md §5: ByteLit := "'" (char | escape) "'". It
+// decodes via strlit, the single source of truth for rei escapes, so an escape
+// such as \n counts as one character, and a zero- or multi-character literal is
+// rejected here rather than surfacing later as a Go error on the verbatim literal.
+func (l *Lexer) validateByte(lit string, start token.Pos) {
+	switch utf8.RuneCountInString(strlit.Decode(lit)) {
+	case 1:
+		// well-formed: exactly one character or escape
+	case 0:
+		l.errorf(start, "empty byte literal")
+	default:
+		l.errorf(start, "a byte literal must contain a single character")
+	}
 }
 
 // scanOperator does maximal munch over 3-, 2-, then 1-character operators.
@@ -441,6 +565,8 @@ func (l *Lexer) op(k token.Kind, n int, start token.Pos) token.Token {
 // Should a future version admit Unicode identifiers, isIdentStart/Part would
 // switch to unicode.IsLetter/IsDigit and the scanIdent loop would decode runes.
 func isDigit(c byte) bool      { return c >= '0' && c <= '9' }
+func isOctal(c byte) bool      { return c >= '0' && c <= '7' }
+func isBinary(c byte) bool     { return c == '0' || c == '1' }
 func isHex(c byte) bool        { return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
 func isIdentStart(c byte) bool { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 func isIdentPart(c byte) bool  { return isIdentStart(c) || isDigit(c) }

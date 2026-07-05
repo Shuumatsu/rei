@@ -78,6 +78,7 @@ type Param struct {
 // are mandatory by the grammar.
 type FnDecl struct {
 	span
+	Doc    string // `///` doc comment attached to this declaration (GRAMMAR.md §2); "" if none
 	Pub    bool
 	Name   string
 	Params []*Param
@@ -91,6 +92,7 @@ func (*FnDecl) isDecl() {}
 // TypeDecl is `type Name<params> where … = body derive(…)`.
 type TypeDecl struct {
 	span
+	Doc     string // `///` doc comment (GRAMMAR.md §2); "" if none
 	Pub     bool
 	Name    string
 	Params  []string // type parameter names (lowerIdent)
@@ -108,6 +110,7 @@ func (*TypeDecl) isDecl() {}
 // `type Name[Ā any] = T`.
 type UsingDecl struct {
 	span
+	Doc    string // `///` doc comment (GRAMMAR.md §2); "" if none
 	Pub    bool
 	Name   string
 	Params []string // type parameter names (lowerIdent); nil for a monomorphic alias
@@ -181,6 +184,7 @@ const (
 // included in this one.
 type InterfaceDecl struct {
 	span
+	Doc     string // `///` doc comment (GRAMMAR.md §2); "" if none
 	Pub     bool
 	Name    string
 	Params  []string
@@ -204,7 +208,9 @@ type MethodSig struct {
 // covers), so there is no `impl I for T` form.
 type ImplDecl struct {
 	span
+	Doc     string    // `///` doc comment (GRAMMAR.md §2); "" if none
 	Type    *TypeName // the type the methods are defined on
+	Params  []string  // impl-header type-parameter names (lowerIdent), positional: they rename the owner's parameters, e.g. `impl Box<b>` binds b to Box's first parameter (GRAMMAR.md §9.1). nil for a non-generic owner
 	Methods []*Method
 }
 

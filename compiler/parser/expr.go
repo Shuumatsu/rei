@@ -268,7 +268,10 @@ func (p *parser) parseAtom() ast.Expr {
 		return n
 	case token.IDENT:
 		if p.raw(1).Kind == token.COLONCOLON && p.raw(2).Kind == token.UIDENT {
-			return p.parseModuleQualifiedUpperAtom(start)
+			module := p.advance() // package / module qualifier
+			p.advance()           // ::
+			name := p.advance()   // UpperIdent
+			return p.parseConstructorAtom(start, module.Lit, name)
 		}
 		t := p.advance()
 		n := &ast.Ident{Name: t.Lit}
@@ -280,7 +283,7 @@ func (p *parser) parseAtom() ast.Expr {
 		n.NewSpanInto(start, t.End)
 		return n
 	case token.UIDENT:
-		return p.parseUpperAtom(start)
+		return p.parseConstructorAtom(start, "", p.advance())
 	case token.DOT:
 		return p.parseDotConstructor(start)
 	case token.LPAREN:
@@ -325,56 +328,46 @@ func (p *parser) parseAtom() ast.Expr {
 	}
 }
 
-// parseModuleQualifiedUpperAtom handles `pkg::Type { … }` record literals and
-// `pkg::Type::Variant(…)` / `pkg::Type::Variant { … }` constructors. Uppercase
-// fields do not exist, so `lowerIdent :: UpperIdent` is unambiguous in expression
-// position.
-func (p *parser) parseModuleQualifiedUpperAtom(start token.Pos) ast.Expr {
-	module := p.expect(token.IDENT)
-	p.expect(token.COLONCOLON)
-	name := p.expect(token.UIDENT)
-	tn := ast.TypeName{Module: module.Lit, Name: name.Lit}
+// parseConstructorAtom parses an upper-case-led atom, shared by the unqualified
+// (Type…) and module-qualified (mod::Type…) forms so the two never drift apart
+// (GRAMMAR.md §7d, §9.4). name is the already-consumed UpperIdent and module its
+// qualifier ("" when unqualified). A trailing "{" makes it a record literal; a
+// trailing "::UpperIdent" a qualified constructor; otherwise an unqualified name is
+// a bare/prelude constructor that a following payload or postfix "::member" (a
+// static member) completes. A module-qualified name with neither tail denotes a
+// type, not a value — including the static-member form mod::Type::method, which rei
+// v1 does not support (an imported type has no value-position reference and no
+// static member). That is reported once, accurately, below, rather than as the
+// misleading "expected UpperIdent" that greedily consuming the "::" produced.
+func (p *parser) parseConstructorAtom(start token.Pos, module string, name token.Token) ast.Expr {
+	tn := ast.TypeName{Module: module, Name: name.Lit}
 	tn.NewSpanInto(start, name.End)
 
-	if p.is(token.LBRACE) && !p.noStruct {
+	if p.raw(0).Kind == token.LBRACE && !p.noStruct {
 		return p.parseRecordLit(start, tn)
 	}
-	if _, ok := p.accept(token.COLONCOLON); ok {
-		variant := p.expect(token.UIDENT)
-		con := ast.ConPath{Type: &tn, Name: variant.Lit}
-		con.NewSpanInto(start, variant.End)
-		return p.finishConstructor(start, con)
-	}
-
-	p.errorf(name.Pos, "module-qualified type %s::%s is not a value; construct a record or variant", module.Lit, name.Lit)
-	n := &ast.Ident{Name: "?"}
-	n.NewSpanInto(start, name.End)
-	return n
-}
-
-// parseUpperAtom handles a leading UpperIdent: a record literal `T { … }`, a
-// qualified constructor `T.C(…)`, or a bare type/constructor reference (which
-// postfix `.member` may turn into an associated-function access).
-func (p *parser) parseUpperAtom(start token.Pos) ast.Expr {
-	name := p.advance() // UIDENT
-
-	if p.raw(0).Kind == token.LBRACE && !p.noStruct {
-		return p.parseRecordLit(start, ast.TypeName{Name: name.Lit})
-	}
-	// Qualified constructor T::C — only when `::UIDENT` follows immediately.
+	// Qualified constructor `Type::Variant` — only when `::UpperIdent` follows. A
+	// `::lowerIdent` is a static member, left for the postfix layer (unqualified),
+	// or diagnosed below (module-qualified).
 	if p.raw(0).Kind == token.COLONCOLON && p.raw(1).Kind == token.UIDENT {
 		p.advance() // ::
 		variant := p.advance()
-		tn := ast.TypeName{Name: name.Lit}
-		tn.NewSpanInto(name.Pos, name.End)
 		con := ast.ConPath{Type: &tn, Name: variant.Lit}
 		con.NewSpanInto(start, variant.End)
 		return p.finishConstructor(start, con)
 	}
-	// Bare constructor / type reference.
-	con := ast.ConPath{Name: name.Lit}
-	con.NewSpanInto(start, name.End)
-	return p.finishConstructor(start, con)
+	if module == "" {
+		// Bare/prelude constructor or a local type reference; a following `(`/`{` is
+		// its payload, and a trailing postfix `::member` a static-member access.
+		con := ast.ConPath{Name: name.Lit}
+		con.NewSpanInto(start, name.End)
+		return p.finishConstructor(start, con)
+	}
+	p.errorf(name.Pos, "`%s::%s` names a type, not a value; construct it with `%s::%s { … }` or `%s::%s::Variant` (an imported type has no value-position reference or static member in v1)",
+		module, name.Lit, module, name.Lit, module, name.Lit)
+	n := &ast.Ident{Name: "?"}
+	n.NewSpanInto(start, name.End)
+	return n
 }
 
 func (p *parser) parseDotConstructor(start token.Pos) ast.Expr {

@@ -16,6 +16,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	"rei.dev/compiler/ast"
 	"rei.dev/compiler/diag"
@@ -27,8 +28,10 @@ type parser struct {
 	toks          []token.Token
 	pos           int
 	bag           *diag.Bag
-	savedNoStruct []bool // noStruct stack saved/restored by pushSuppress/popSuppress
-	noStruct      bool   // when set, a bare `T { … }` record literal is not started
+	comments      []token.Comment // `///` doc-comment trivia in source order (GRAMMAR.md §2)
+	commentCursor int             // advanced monotonically as declarations are parsed, so each comment is considered once
+	savedNoStruct []bool          // noStruct stack saved/restored by pushSuppress/popSuppress
+	noStruct      bool            // when set, a bare `T { … }` record literal is not started
 	// (GRAMMAR.md §9.4: record literals must be parenthesized in if/match heads;
 	// entering any bracket/block scope re-enables them, so pushSuppress clears noStruct)
 	panicking bool // panic-mode recovery: an expect failed in the current
@@ -49,8 +52,8 @@ type parser struct {
 // Parse lexes and parses src into a Module, returning the bag of diagnostics
 // (lexical and syntactic). A non-nil Module is always returned, possibly partial.
 func Parse(src string) (*ast.Module, *diag.Bag) {
-	toks, bag := lexer.Tokenize(src)
-	p := &parser{toks: toks, bag: bag, splitPos: -1}
+	toks, comments, bag := lexer.TokenizeWithComments(src)
+	p := &parser{toks: toks, comments: comments, bag: bag, splitPos: -1}
 	return p.parseModule(), bag
 }
 
@@ -263,23 +266,57 @@ func (p *parser) parseImport() *ast.Import {
 	return imp
 }
 
+// docFor returns the doc comment attached to a declaration whose first token is at
+// declStart: the run of consecutive `///` line comments ending on the line directly
+// above the declaration (GRAMMAR.md §2). A blank line or a non-doc comment between
+// the run and the declaration detaches it, matching Rust. Comments before declStart
+// are consumed from the monotonic cursor, so each is considered exactly once — a
+// `///` sitting deeper inside a preceding block is skipped, never mis-attached.
+func (p *parser) docFor(declStart token.Pos) string {
+	for p.commentCursor < len(p.comments) && p.comments[p.commentCursor].Pos.Offset < declStart.Offset {
+		p.commentCursor++
+	}
+	end := p.commentCursor
+	if end == 0 || !p.comments[end-1].IsDoc() || p.comments[end-1].Pos.Line != declStart.Line-1 {
+		return ""
+	}
+	begin := end - 1
+	for begin > 0 && p.comments[begin-1].IsDoc() &&
+		p.comments[begin-1].Pos.Line == p.comments[begin].Pos.Line-1 {
+		begin--
+	}
+	lines := make([]string, 0, end-begin)
+	for i := begin; i < end; i++ {
+		lines = append(lines, docLine(p.comments[i].Text))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// docLine strips the `///` marker and one optional leading space from one doc line.
+func docLine(text string) string {
+	s := strings.TrimPrefix(text, "///")
+	s = strings.TrimPrefix(s, " ")
+	return strings.TrimRight(s, " \t\r")
+}
+
 func (p *parser) parseDecl() ast.Decl {
 	start := p.at().Pos
+	doc := p.docFor(start)
 	pub := false
 	if _, ok := p.accept(token.PUB); ok {
 		pub = true
 	}
 	switch p.at().Kind {
 	case token.FN:
-		return p.parseFnDecl(pub, start)
+		return p.parseFnDecl(pub, start, doc)
 	case token.TYPE:
-		return p.parseTypeDecl(pub, start)
+		return p.parseTypeDecl(pub, start, doc)
 	case token.USING:
-		return p.parseUsingDecl(pub, start)
+		return p.parseUsingDecl(pub, start, doc)
 	case token.INTERFACE:
-		return p.parseInterfaceDecl(pub, start)
+		return p.parseInterfaceDecl(pub, start, doc)
 	case token.IMPL:
-		return p.parseImplDecl(pub, start)
+		return p.parseImplDecl(pub, start, doc)
 	default:
 		t := p.at()
 		if t.Kind.IsReserved() {
@@ -292,11 +329,11 @@ func (p *parser) parseDecl() ast.Decl {
 	}
 }
 
-func (p *parser) parseFnDecl(pub bool, start token.Pos) *ast.FnDecl {
+func (p *parser) parseFnDecl(pub bool, start token.Pos, doc string) *ast.FnDecl {
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
-	fn := &ast.FnDecl{Pub: pub, Name: name.Lit}
-	fn.Params = p.parseParamList()
+	fn := &ast.FnDecl{Doc: doc, Pub: pub, Name: name.Lit}
+	_, fn.Params = p.parseParams(noReceiver)
 	p.expect(token.ARROW)
 	fn.Result = p.parseType()
 	fn.Where = p.parseOptWhere()
@@ -305,26 +342,58 @@ func (p *parser) parseFnDecl(pub bool, start token.Pos) *ast.FnDecl {
 	return fn
 }
 
-// parseParamList parses `( name: T, … )`.
-func (p *parser) parseParamList() []*ast.Param {
+// receiverMode says whether a parameter list may begin with a `self` receiver.
+type receiverMode int
+
+const (
+	noReceiver       receiverMode = iota // free function: parameters only (FnDecl)
+	optionalReceiver                     // impl method: a receiver, else an associated function
+	requiredReceiver                     // interface method: a receiver is mandatory
+)
+
+// parseParams parses a parenthesized parameter list `( [receiver ,] name: T, … )`,
+// trailing comma allowed. It is the single parser for every parameter list — free
+// function, interface method, and impl method — so the `name: Type` grammar, the
+// receiver placement, and the bracket/recovery handling live in exactly one place
+// (GRAMMAR.md §9.1). The returned receiver is RecvNone unless one was parsed.
+func (p *parser) parseParams(mode receiverMode) (ast.Receiver, []*ast.Param) {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
+	recv := ast.RecvNone
+	switch mode {
+	case requiredReceiver:
+		recv = p.parseReceiver()
+	case optionalReceiver:
+		recv = p.parseReceiverOpt()
+	}
 	var params []*ast.Param
+	needComma := recv != ast.RecvNone // a receiver already occupies the first slot
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
-		ps := p.at().Pos
-		name := p.expect(token.IDENT)
-		p.expect(token.COLON)
-		ty := p.parseType()
-		prm := &ast.Param{Name: name.Lit, Type: ty}
-		prm.NewSpanInto(ps, p.prevEnd())
-		params = append(params, prm)
-		if _, ok := p.accept(token.COMMA); !ok {
-			break
+		if needComma {
+			if _, ok := p.accept(token.COMMA); !ok {
+				break
+			}
+			if p.is(token.RPAREN) {
+				break // trailing comma
+			}
 		}
+		needComma = true
+		params = append(params, p.parseParam())
 	}
 	p.expect(token.RPAREN)
-	return params
+	return recv, params
+}
+
+// parseParam parses one annotated parameter `name: Type` (GRAMMAR.md §9.1).
+func (p *parser) parseParam() *ast.Param {
+	ps := p.at().Pos
+	name := p.expect(token.IDENT)
+	p.expect(token.COLON)
+	ty := p.parseType()
+	prm := &ast.Param{Name: name.Lit, Type: ty}
+	prm.NewSpanInto(ps, p.prevEnd())
+	return prm
 }
 
 func (p *parser) parseOptWhere() []*ast.Bound {
@@ -356,7 +425,7 @@ func (p *parser) parseOptWhere() []*ast.Bound {
 // parseUsingDecl parses a transparent type alias `using Name<params> = Type`.
 // Like `type`, the name may take type parameters; unlike `type` it has no
 // `where` or `derive`.
-func (p *parser) parseUsingDecl(pub bool, start token.Pos) *ast.UsingDecl {
+func (p *parser) parseUsingDecl(pub bool, start token.Pos, doc string) *ast.UsingDecl {
 	p.expect(token.USING)
 	// A lower-case name re-exports a value/function (`using name = path::item`); an
 	// upper-case name is a transparent type alias (`using Name<ā> = T`). Case marks
@@ -364,22 +433,22 @@ func (p *parser) parseUsingDecl(pub bool, start token.Pos) *ast.UsingDecl {
 	if p.is(token.IDENT) {
 		name := p.expect(token.IDENT)
 		p.expect(token.ASSIGN)
-		u := &ast.UsingDecl{Pub: pub, Name: name.Lit, Value: p.parseExpr()}
+		u := &ast.UsingDecl{Doc: doc, Pub: pub, Name: name.Lit, Value: p.parseExpr()}
 		u.NewSpanInto(start, p.prevEnd())
 		return u
 	}
 	name := p.expect(token.UIDENT)
 	params := p.parseOptTypeParams()
 	p.expect(token.ASSIGN)
-	u := &ast.UsingDecl{Pub: pub, Name: name.Lit, Params: params, Type: p.parseType()}
+	u := &ast.UsingDecl{Doc: doc, Pub: pub, Name: name.Lit, Params: params, Type: p.parseType()}
 	u.NewSpanInto(start, p.prevEnd())
 	return u
 }
 
-func (p *parser) parseTypeDecl(pub bool, start token.Pos) *ast.TypeDecl {
+func (p *parser) parseTypeDecl(pub bool, start token.Pos, doc string) *ast.TypeDecl {
 	p.expect(token.TYPE)
 	name := p.expect(token.UIDENT)
-	td := &ast.TypeDecl{Pub: pub, Name: name.Lit}
+	td := &ast.TypeDecl{Doc: doc, Pub: pub, Name: name.Lit}
 	td.Params = p.parseOptTypeParams()
 	td.Where = p.parseOptWhere()
 	p.expect(token.ASSIGN)
@@ -400,13 +469,28 @@ func (p *parser) parseTypeDecl(pub bool, start token.Pos) *ast.TypeDecl {
 	return td
 }
 
+// parseOptTypeParams parses a type-parameter list `<a, b, …>` — the single parser
+// shared by `type`, `using`, and `impl` headers (GRAMMAR.md §9.1). Parameters are
+// the lowercase type variables a declaration introduces; a concrete type
+// (UpperIdent) is not a parameter — it would be a specialization, which rei, like
+// Go, has no form for — so it is reported and skipped, and the rest of the header
+// still parses. Returns nil when no `<` is present.
 func (p *parser) parseOptTypeParams() []string {
 	if _, ok := p.accept(token.LT); !ok {
 		return nil
 	}
 	var params []string
-	for {
-		params = append(params, p.expect(token.IDENT).Lit)
+	for !p.is(token.GT) && !p.is(token.SHR) && !p.is(token.EOF) {
+		switch {
+		case p.is(token.IDENT):
+			params = append(params, p.advance().Lit)
+		case p.is(token.UIDENT):
+			t := p.advance()
+			p.errorf(t.Pos, "a type parameter must be a type variable (lowercase); %q is a concrete type", t.Lit)
+		default:
+			p.expected("a type parameter (a lowercase type variable)")
+			return params
+		}
 		if _, ok := p.accept(token.COMMA); !ok {
 			break
 		}
@@ -483,8 +567,10 @@ func (p *parser) looksLikeSum() bool {
 		switch k {
 		case token.LPAREN, token.LBRACK, token.LT, token.LBRACE:
 			depth++
-		case token.RPAREN, token.RBRACK, token.GT, token.SHR:
+		case token.RPAREN, token.RBRACK, token.GT:
 			depth--
+		case token.SHR:
+			depth -= 2 // a glued `>>` closes two type-argument lists (GRAMMAR.md §7a)
 		case token.RBRACE:
 			// A `}` closing a record-variant payload we opened drops depth; a `}`
 			// at the top level ends the type body (so this is not a sum).
@@ -494,7 +580,10 @@ func (p *parser) looksLikeSum() bool {
 				return false
 			}
 		case token.PIPE:
-			if depth == 0 {
+			// depth <= 0 (not == 0) so a glued `>>` that over-closes on malformed
+			// input still treats a following top-level `|` as a variant separator,
+			// consistently with the fn/`;` cases below.
+			if depth <= 0 {
 				return true
 			}
 		case token.FN, token.TYPE, token.INTERFACE, token.IMPL, token.USING, token.IMPORT, token.PUB:
@@ -510,7 +599,7 @@ func (p *parser) looksLikeSum() bool {
 				return false
 			}
 		case token.COLONCOLON:
-			if depth == 0 {
+			if depth <= 0 {
 				return false // qualified alias like json::Value
 			}
 		}
@@ -593,10 +682,10 @@ func (p *parser) parseVariantTypes() []*ast.Field {
 	return fields
 }
 
-func (p *parser) parseInterfaceDecl(pub bool, start token.Pos) *ast.InterfaceDecl {
+func (p *parser) parseInterfaceDecl(pub bool, start token.Pos, doc string) *ast.InterfaceDecl {
 	p.expect(token.INTERFACE)
 	name := p.expect(token.UIDENT)
-	id := &ast.InterfaceDecl{Pub: pub, Name: name.Lit}
+	id := &ast.InterfaceDecl{Doc: doc, Pub: pub, Name: name.Lit}
 	id.Params = p.parseOptTypeParams()
 	if _, ok := p.accept(token.COLON); ok {
 		id.Embeds = append(id.Embeds, p.parseConstraintRef())
@@ -662,26 +751,7 @@ func (p *parser) parseMethodSig() *ast.MethodSig {
 		sig.NewSpanInto(start, p.prevEnd())
 		return sig
 	}
-	p.expect(token.LPAREN)
-	p.pushSuppress()
-	sig.Recv = p.parseReceiver()
-	for {
-		if _, ok := p.accept(token.COMMA); !ok {
-			break
-		}
-		if p.is(token.RPAREN) {
-			break
-		}
-		ps := p.at().Pos
-		pname := p.expect(token.IDENT)
-		p.expect(token.COLON)
-		ty := p.parseType()
-		prm := &ast.Param{Name: pname.Lit, Type: ty}
-		prm.NewSpanInto(ps, p.prevEnd())
-		sig.Params = append(sig.Params, prm)
-	}
-	p.popSuppress()
-	p.expect(token.RPAREN)
+	sig.Recv, sig.Params = p.parseParams(requiredReceiver)
 	p.expect(token.ARROW)
 	sig.Result = p.parseType()
 	sig.NewSpanInto(start, p.prevEnd())
@@ -690,11 +760,11 @@ func (p *parser) parseMethodSig() *ast.MethodSig {
 
 // parseImplDecl parses an `impl` block. The pub flag is accepted by the grammar
 // (`pub impl`) but carries no meaning, so the parameter is intentionally unnamed.
-func (p *parser) parseImplDecl(_ bool, start token.Pos) *ast.ImplDecl {
+func (p *parser) parseImplDecl(_ bool, start token.Pos, doc string) *ast.ImplDecl {
 	p.expect(token.IMPL)
-	id := &ast.ImplDecl{}
+	id := &ast.ImplDecl{Doc: doc}
 	tn := p.parseTypeName()
-	p.parseOptTypeArgs() // the type's parameters come from its declaration (bound positionally)
+	id.Params = p.parseOptTypeParams() // lowerIdent parameters that rename the owner's, bound positionally
 	id.Type = &tn
 	p.expect(token.LBRACE)
 	p.pushSuppress()
@@ -723,33 +793,10 @@ func (p *parser) parseMethod() *ast.Method {
 		m.NewSpanInto(start, p.prevEnd())
 		return m
 	}
-	p.expect(token.LPAREN)
-	p.pushSuppress()
-	// A method's first parameter may be a receiver (`self`/`&self`/`&mut self`); if
-	// it is not, this is an *associated function* (no receiver, RecvNone), and the
-	// first item in the list is an ordinary parameter with no leading comma.
-	m.Recv = p.parseReceiverOpt()
-	needComma := m.Recv != ast.RecvNone
-	for !p.is(token.RPAREN) {
-		if needComma {
-			if _, ok := p.accept(token.COMMA); !ok {
-				break
-			}
-			if p.is(token.RPAREN) {
-				break // trailing comma
-			}
-		}
-		needComma = true
-		ps := p.at().Pos
-		pname := p.expect(token.IDENT)
-		p.expect(token.COLON)
-		ty := p.parseType()
-		prm := &ast.Param{Name: pname.Lit, Type: ty}
-		prm.NewSpanInto(ps, p.prevEnd())
-		m.Params = append(m.Params, prm)
-	}
-	p.popSuppress()
-	p.expect(token.RPAREN)
+	// A method's first parameter may be a receiver (`self`/`&self`/`&mut self`); if it
+	// is not, this is an associated function (RecvNone) whose first list item is an
+	// ordinary parameter with no leading comma — parseParams handles both.
+	m.Recv, m.Params = p.parseParams(optionalReceiver)
 	p.expect(token.ARROW)
 	m.Result = p.parseType()
 	m.Body = p.parseBlock()

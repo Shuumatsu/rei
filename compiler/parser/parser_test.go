@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +33,12 @@ func TestDeclarations(t *testing.T) {
 		{
 			"type Id = Int",
 			"(type Id (alias Int))",
+		},
+		{
+			// A generic alias whose body ends in a glued `>>` is an alias, not a sum
+			// (exercises looksLikeSum's glued-closer depth counting, GRAMMAR.md §7a).
+			"type Dict = Map<k, Slice<v>>",
+			"(type Dict (alias (Map k (Slice v))))",
 		},
 		{
 			"using Pos = Int",
@@ -179,6 +186,45 @@ fn f(s: geom::Shape) -> geom::Point {
 	}
 }
 
+// TestModuleQualifiedTypeInValuePosition pins the fix for the upper-atom
+// split-brain (#2): a module-qualified type used in value position — a bare
+// `pkg::Type`, a static-member call `pkg::Type::method()`, or positional
+// `pkg::Type(args)` — is reported once with an accurate "names a type, not a value"
+// message. The old greedy `::`-consume produced a misleading "expected UpperIdent,
+// found IDENT" instead. The supported qualified construction forms still parse.
+func TestModuleQualifiedTypeInValuePosition(t *testing.T) {
+	unsupported := []string{
+		"fn f()->Int{ http::Client::connect(addr) }", // static member on imported type
+		"fn f()->Int{ geom::Shape::area }",           // unapplied static member (function value)
+		"fn f()->Int{ geom::Point }",                 // bare type reference
+		"fn f()->Int{ pkg::Wrapper(5) }",             // positional construction of a qualified type
+	}
+	for _, src := range unsupported {
+		_, bag := Parse(src)
+		ds := bag.All()
+		if len(ds) != 1 {
+			t.Errorf("Parse(%q): got %d diagnostics, want exactly 1:\n%v", src, len(ds), ds)
+			continue
+		}
+		if !strings.Contains(ds[0].Msg, "names a type, not a value") {
+			t.Errorf("Parse(%q): message = %q, want the accurate not-a-value message", src, ds[0].Msg)
+		}
+		if strings.Contains(ds[0].Msg, "expected") {
+			t.Errorf("Parse(%q): message = %q, must not be the misleading `expected …` cascade", src, ds[0].Msg)
+		}
+	}
+	supported := []string{
+		"fn f()->Int{ geom::Shape::Circle }",          // qualified niladic constructor
+		"fn f()->Int{ geom::Shape::Rect(3, 4) }",      // qualified positional constructor
+		"fn f()->Point{ geom::Point { x: 1, y: 2 } }", // qualified record literal
+	}
+	for _, src := range supported {
+		if _, bag := Parse(src); bag.HasErrors() {
+			t.Errorf("Parse(%q): unexpected errors: %v", src, bag.All())
+		}
+	}
+}
+
 // TestPathVsProjection checks that `::` (a compile-time path member) and `.` (a
 // runtime value projection) parse to distinct nodes, so a package/file and a value
 // of the same name never collide (MODULES.md §5).
@@ -194,6 +240,22 @@ func TestPathVsProjection(t *testing.T) {
 		got := parseOK(t, c.src)
 		if !strings.Contains(got, c.want) {
 			t.Errorf("parse(%q)\n got: %s\nwant substring: %s", c.src, got, c.want)
+		}
+	}
+}
+
+// TestIfLetElseChains pins the Rust-like behavior (GRAMMAR.md §9.4): an `if let`
+// may be followed by `else if`, `else if let`, or `else { }`, exactly like a plain
+// `if`. All parse with no diagnostics.
+func TestIfLetElseChains(t *testing.T) {
+	cases := []string{
+		"fn f()->Int{ if let Some(x)=o { x } else { 0 } }",
+		"fn f()->Int{ if let Some(x)=o { x } else if c { 1 } else { 0 } }",
+		"fn f()->Int{ if let Some(x)=o { x } else if let Ok(y)=r { y } else { 0 } }",
+	}
+	for _, src := range cases {
+		if _, bag := Parse(src); bag.HasErrors() {
+			t.Errorf("Parse(%q): unexpected errors: %v", src, bag.All())
 		}
 	}
 }
@@ -274,6 +336,107 @@ func TestRecordLiterals(t *testing.T) {
 	got = parseOK(t, "fn f()->Int{ if (Foo { ok: true }).ok { 1 } else { 0 } }")
 	if !strings.Contains(got, "(field (paren (record-lit Foo (ok (lit true)))) ok)") {
 		t.Errorf("parenthesized record in if-head failed: %s", got)
+	}
+}
+
+// TestDocComments pins the Rust-like `///` doc-comment attachment (GRAMMAR.md §2):
+// a run of `///` lines directly above a declaration attaches to it; a blank line,
+// a plain `//`, or `////` detaches; and a `///` deeper in a preceding block is not
+// mis-attached to the following declaration.
+func TestDocComments(t *testing.T) {
+	docOf := func(t *testing.T, src string) string {
+		t.Helper()
+		mod, bag := Parse(src)
+		if bag.HasErrors() {
+			t.Fatalf("parse errors for %q: %v", src, bag.All())
+		}
+		if len(mod.Decls) == 0 {
+			t.Fatalf("no declarations parsed from %q", src)
+		}
+		switch d := mod.Decls[0].(type) {
+		case *ast.FnDecl:
+			return d.Doc
+		case *ast.TypeDecl:
+			return d.Doc
+		case *ast.ImplDecl:
+			return d.Doc
+		case *ast.InterfaceDecl:
+			return d.Doc
+		case *ast.UsingDecl:
+			return d.Doc
+		default:
+			t.Fatalf("unexpected decl type %T", d)
+			return ""
+		}
+	}
+	eqDoc := func(name, src, want string) {
+		if got := docOf(t, src); got != want {
+			t.Errorf("%s: doc = %q, want %q", name, got, want)
+		}
+	}
+	eqDoc("single-line", "/// Adds two ints.\nfn add(a: Int, b: Int) -> Int { a + b }", "Adds two ints.")
+	eqDoc("multi-line", "/// line one\n/// line two\ntype T = Int", "line one\nline two")
+	eqDoc("across-pub", "/// exported\npub fn f() -> Int { 0 }", "exported")
+	eqDoc("on-impl", "/// documented impl\nimpl Point { fn x(&self) -> Int { 0 } }", "documented impl")
+	eqDoc("blank-line-detaches", "/// orphan\n\nfn f() -> Int { 0 }", "")
+	eqDoc("four-slashes-not-doc", "//// not a doc\nfn f() -> Int { 0 }", "")
+	eqDoc("plain-comment-not-doc", "// plain\nfn f() -> Int { 0 }", "")
+
+	// A `///` inside a preceding block must not leak onto the next declaration.
+	mod, bag := Parse("impl Foo {\n  /// inner\n  fn bar(&self) -> Int { 0 }\n}\n/// outer\ntype T = Int")
+	if bag.HasErrors() {
+		t.Fatalf("parse errors: %v", bag.All())
+	}
+	if impl, ok := mod.Decls[0].(*ast.ImplDecl); !ok || impl.Doc != "" {
+		t.Errorf("impl should have no doc, got %#v", mod.Decls[0])
+	}
+	if td, ok := mod.Decls[1].(*ast.TypeDecl); !ok || td.Doc != "outer" {
+		t.Errorf("type T doc = %q, want %q", td.Doc, "outer")
+	}
+}
+
+// TestImplTypeParams pins impl-header type-parameter handling (GRAMMAR.md §9.1,
+// matching Go): the parameters are lowercase type variables, captured on the AST
+// (positional, so typecheck can rename them onto the owner's); a concrete type
+// (UpperIdent) is a specialization, which is rejected with one clear diagnostic
+// while the impl body still parses.
+func TestImplTypeParams(t *testing.T) {
+	implOf := func(t *testing.T, mod *ast.Module) *ast.ImplDecl {
+		t.Helper()
+		for _, d := range mod.Decls {
+			if impl, ok := d.(*ast.ImplDecl); ok {
+				return impl
+			}
+		}
+		t.Fatal("no impl decl parsed")
+		return nil
+	}
+	for _, tc := range []struct {
+		src  string
+		want []string
+	}{
+		{"impl Box<a> { fn g(&self) -> a { self.value } }", []string{"a"}},
+		{"impl Box<b> { fn g(&self) -> b { self.value } }", []string{"b"}},
+		{"impl Box<k, v> { fn g(&self) -> k { self.key } }", []string{"k", "v"}},
+		{"impl Point { fn g(&self) -> Int { self.x } }", nil},
+	} {
+		mod, bag := Parse(tc.src)
+		if bag.HasErrors() {
+			t.Errorf("Parse(%q): unexpected errors: %v", tc.src, bag.All())
+		}
+		if impl := implOf(t, mod); !slices.Equal(impl.Params, tc.want) {
+			t.Errorf("Parse(%q): Params = %v, want %v", tc.src, impl.Params, tc.want)
+		}
+	}
+	// A concrete type in the header is a rejected specialization: one clear error,
+	// and the impl body still parses (recovery does not eat the `{ … }`).
+	_, bag := Parse("impl Box<Int> { fn g(&self) -> Int { self.value } }")
+	ds := bag.All()
+	if len(ds) != 1 {
+		t.Fatalf("impl Box<Int>: got %d diagnostics, want 1: %v", len(ds), ds)
+	}
+	if !strings.Contains(ds[0].Msg, "concrete type") {
+		t.Errorf("impl Box<Int>: message = %q, want it to flag the concrete type", ds[0].Msg)
 	}
 }
 

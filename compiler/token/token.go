@@ -7,7 +7,10 @@
 // the parser never has to re-inspect spelling.
 package token
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Kind classifies a token.
 type Kind int
@@ -211,6 +214,13 @@ type Comment struct {
 	Text string
 	Pos  Pos // start (the leading `/`)
 	End  Pos // one past the last byte
+}
+
+// IsDoc reports whether this is a `///` doc comment — the kind the parser attaches
+// to the following declaration (GRAMMAR.md §2). As in Rust, a run of four or more
+// slashes (`////…`) is an ordinary comment, not documentation.
+func (c Comment) IsDoc() bool {
+	return strings.HasPrefix(c.Text, "///") && !strings.HasPrefix(c.Text, "////")
 }
 
 // Token is a single lexed token.

@@ -76,7 +76,13 @@ func (c *checker) collectImpl(id *ast.ImplDecl) {
 	if c.records[owner] == nil && c.adts[owner] == nil {
 		c.bag.Errorf(posOf(id), "cannot define methods on %s: methods may be added only to a record or sum type declared in this module", owner)
 	}
-	_, byName, bounds := c.ownerParams(owner)
+	vars, byName, bounds := c.implTVars(id)
+	// Arity: an impl that names type parameters must name exactly the owner's, like a
+	// Go method receiver `func (x Box[A, B])`. Reported here (the single collection
+	// pass) so it fires once, not again from checkImpl's implTVars call.
+	if n := len(id.Params); n != 0 && n != len(vars) {
+		c.bag.Errorf(posOf(id), "impl of %s declares %d type parameter(s), but %s declares %d", owner, n, owner, len(vars))
+	}
 	c.tvars = byName
 	c.xi = bounds
 	defer func() { c.tvars = nil; c.xi = nil }()
@@ -208,6 +214,29 @@ func (c *checker) ownerParams(name string) (vars []*types.Var, byName map[string
 	return params, byName, bounds
 }
 
+// implTVars is ownerParams for an impl block, but the name index is keyed by the
+// impl header's chosen parameter names rather than the owner's own — so `impl Box<b>`
+// renames Box's parameter to b, bound positionally exactly as a Go method receiver
+// (`func (x Box[B])`) renames the type's parameter. The positional `vars` (used to
+// build the self type) and `bounds` (keyed by those same vars) stay the owner's, so
+// only the string→var mapping changes. An impl with no header parameters keeps the
+// owner's own names, so a non-generic `impl Point` and the parameter-less form still
+// resolve. It is pure — the arity check is reported once by collectImpl (both
+// collectImpl and checkImpl call this, so reporting here would double the error).
+func (c *checker) implTVars(id *ast.ImplDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]*types.Con) {
+	vars, byName, bounds = c.ownerParams(id.Type.Name)
+	if len(id.Params) == 0 {
+		return vars, byName, bounds
+	}
+	renamed := make(map[string]*types.Var, len(id.Params))
+	for i, name := range id.Params {
+		if i < len(vars) {
+			renamed[name] = vars[i]
+		}
+	}
+	return vars, renamed, bounds
+}
+
 func varsOf(names []string) ([]*types.Var, map[string]*types.Var) {
 	vars := make([]*types.Var, len(names))
 	byName := map[string]*types.Var{}
@@ -295,7 +324,7 @@ func (c *checker) recordDerives(td *ast.TypeDecl) {
 
 func (c *checker) checkImpl(id *ast.ImplDecl) {
 	owner := id.Type.Name
-	params, byName, bounds := c.ownerParams(owner)
+	params, byName, bounds := c.implTVars(id)
 	c.tvars = byName
 	c.xi = bounds
 	defer func() { c.tvars = nil; c.xi = nil }()
