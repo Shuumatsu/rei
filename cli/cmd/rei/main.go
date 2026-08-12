@@ -13,12 +13,12 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"rei.dev/compiler"
-	"rei.dev/compiler/ast"
-	"rei.dev/compiler/diag"
-	"rei.dev/compiler/lexer"
-	"rei.dev/compiler/parser"
-	"rei.dev/compiler/source"
-	"rei.dev/compiler/token"
+	"rei.dev/compiler/base/diag"
+	"rei.dev/compiler/base/source"
+	"rei.dev/compiler/base/token"
+	"rei.dev/compiler/syntax/ast"
+	"rei.dev/compiler/syntax/lexer"
+	"rei.dev/compiler/syntax/parser"
 )
 
 func main() {

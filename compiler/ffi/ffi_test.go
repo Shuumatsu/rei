@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/compiler/types"
+	"rei.dev/compiler/typing/types"
 )
 
 // TestVariadicFmtSurfaces proves REVIEW.md #18: a variadic Go function is no

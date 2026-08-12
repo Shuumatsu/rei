@@ -18,8 +18,8 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
-	reitok "rei.dev/compiler/token"
-	"rei.dev/compiler/types"
+	reitok "rei.dev/compiler/base/token"
+	"rei.dev/compiler/typing/types"
 )
 
 // FnSig is an imported function or method surfaced as a rei signature. All

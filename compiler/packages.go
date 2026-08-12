@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"rei.dev/compiler/ast"
-	"rei.dev/compiler/diag"
-	"rei.dev/compiler/source"
+	"rei.dev/compiler/base/diag"
+	"rei.dev/compiler/base/source"
+	"rei.dev/compiler/syntax/ast"
 )
 
 // packageSources is the parsed contents of one directory treated as a single

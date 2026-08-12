@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"go.lsp.dev/protocol"
-	"rei.dev/compiler/ast"
-	"rei.dev/compiler/token"
+	"rei.dev/compiler/base/token"
+	"rei.dev/compiler/syntax/ast"
 	"rei.dev/lsp/internal/workspace"
 )
 

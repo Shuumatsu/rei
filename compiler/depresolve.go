@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
-	"rei.dev/compiler/typecheck"
+	"rei.dev/compiler/typing/typecheck"
 )
 
 // depError is a dependency-resolution error that remembers the import path it

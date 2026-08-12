@@ -13,7 +13,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/typecheck"
+	"rei.dev/compiler/typing/typecheck"
 )
 
 // workspaceTarget is one rei package provided by a Go workspace module.

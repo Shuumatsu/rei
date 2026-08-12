@@ -11,7 +11,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
-	"rei.dev/compiler/diag"
+	"rei.dev/compiler/base/diag"
 	"rei.dev/lsp/internal/workspace"
 )
 

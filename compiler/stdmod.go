@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/mod/modfile"
 
-	"rei.dev/compiler/codegen"
-	"rei.dev/compiler/elaborate"
+	"rei.dev/compiler/backend/codegen"
+	"rei.dev/compiler/ir/elaborate"
 	"rei.dev/compiler/stdlib"
 )
 

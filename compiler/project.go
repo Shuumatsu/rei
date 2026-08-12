@@ -17,13 +17,13 @@ import (
 
 	"golang.org/x/mod/modfile"
 
-	"rei.dev/compiler/ast"
-	"rei.dev/compiler/codegen"
-	"rei.dev/compiler/diag"
-	"rei.dev/compiler/elaborate"
-	"rei.dev/compiler/source"
-	"rei.dev/compiler/token"
-	"rei.dev/compiler/typecheck"
+	"rei.dev/compiler/backend/codegen"
+	"rei.dev/compiler/base/diag"
+	"rei.dev/compiler/base/source"
+	"rei.dev/compiler/base/token"
+	"rei.dev/compiler/ir/elaborate"
+	"rei.dev/compiler/syntax/ast"
+	"rei.dev/compiler/typing/typecheck"
 )
 
 // projModulePath is the default Go module path for a project with no go.mod;

@@ -1,0 +1,1359 @@
+// Package elaborate is the surface→core half of the pipeline (DYNAMICS.md §1): it
+// lowers a type-checked surface AST to the reified typed core IR. It consumes the
+// checker's resolved model only through the typecheck.Resolver interface and the
+// elaboration side-table (typecheck.Info) — never the checker's internals — so the
+// typecheck ↔ elaborate boundary is a single, explicit contract.
+package elaborate
+
+import (
+	"fmt"
+
+	"rei.dev/compiler/base/diag"
+	"rei.dev/compiler/base/token"
+	"rei.dev/compiler/ir/core"
+	"rei.dev/compiler/syntax/ast"
+	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/compiler/typing/types"
+)
+
+// Elaborate is the surface→core half of the pipeline (docs/spec/DYNAMICS.md §1):
+// it type-checks a module and lowers it to the reified typed core IR. It is fused
+// with the checker so it can read the fully-resolved model (record/ADT field
+// types, method signatures) directly rather than through a side table, and reads
+// each expression's type from what the checker recorded.
+//
+// It performs the six IR.md §4 jobs: name resolution (→ Symbol/typecheck.ConRef), type
+// annotation (→ each node's Ty), sugar removal (pipes/$/use → App/Lam), coercion
+// insertion, dispatch resolution, and normalization. It returns the core module,
+// an error naming the first construct not yet handled (so coverage grows against
+// a real corpus), and the checker's diagnostics.
+func Elaborate(m *ast.Module) (*core.Module, error, *diag.Bag) {
+	return elaborateFile(m, nil, typecheck.LoadConfig{}, true)
+}
+
+// ElaborateConfig is Elaborate with an FFI load configuration (import directory +
+// loader), so a standalone file may import Go/rei modules. It is the single-file
+// analogue of ElaboratePackage and the core-pipeline replacement for
+// CheckModuleConfig on the build path.
+func ElaborateConfig(m *ast.Module, cfg typecheck.LoadConfig) (*core.Module, error, *diag.Bag) {
+	return elaborateFile(m, nil, cfg, true)
+}
+
+// ElaborateBootstrap elaborates a standard-library module — the core-pipeline
+// analogue of CheckBootstrap. The std modules *define* the prelude types (Option,
+// Result), so the built-in prelude is NOT registered (it would collide); otherwise
+// it is identical to Elaborate. reiDeps are cross-module dependency interfaces
+// (e.g. list depends on option/slice).
+func ElaborateBootstrap(m *ast.Module, reiDeps map[string]*typecheck.ModuleIface) (*core.Module, error, *diag.Bag) {
+	return elaborateFile(m, reiDeps, typecheck.LoadConfig{}, false)
+}
+
+// elaborateFile is the shared single-file elaborate: type-check the surface tree
+// (via typecheck.CheckFile) and lift the resolved model to core. prelude controls whether
+// the built-in Option/Result are registered (off for the stdlib module that
+// defines them); cfg supplies the FFI import directory + loader.
+func elaborateFile(m *ast.Module, reiDeps map[string]*typecheck.ModuleIface, cfg typecheck.LoadConfig, prelude bool) (*core.Module, error, *diag.Bag) {
+	cf, bag := typecheck.CheckFile(m, reiDeps, cfg, prelude)
+	// A one-file package is its own facade (MODULES.md §6): its whole `pub` surface
+	// is external. Keyed by the empty stem, matching the single-file lifter.
+	l := &lifter{r: cf.R, info: cf.Info, external: singleFileExternal(m)}
+	return l.module(m), l.err, bag
+}
+
+// singleFileExternal is the external set for a one-file package: every `pub`
+// top-level named declaration, keyed "\x00name" (empty stem). This mirrors the
+// facade set packageInterface builds for a multi-file package, so exportOf reads
+// its export levels from one uniform source in both modes.
+func singleFileExternal(m *ast.Module) map[string]bool {
+	ext := map[string]bool{}
+	mark := func(name string, pub bool) {
+		if pub {
+			ext["\x00"+name] = true
+		}
+	}
+	for _, d := range m.Decls {
+		switch d := d.(type) {
+		case *ast.FnDecl:
+			mark(d.Name, d.Pub)
+		case *ast.TypeDecl:
+			mark(d.Name, d.Pub)
+		case *ast.InterfaceDecl:
+			mark(d.Name, d.Pub)
+		case *ast.UsingDecl:
+			mark(d.Name, d.Pub)
+		}
+	}
+	return ext
+}
+
+// ElaboratePackage elaborates a whole package (all `.rei` files of a directory)
+// to one core.Module, reusing typecheck.CheckPackage's two-pass, sibling-aware checking and
+// lifting each file with its checker in hand. Every declaration carries its file
+// stem (for the Go-name policy). It composes the existing stateless layers rather
+// than duplicating multi-file logic.
+func ElaboratePackage(files map[string]*ast.Module, externalDeps map[string]*typecheck.ModuleIface, cfg typecheck.LoadConfig) (*core.Module, *typecheck.ModuleIface, error, *diag.Bag) {
+	checked, bag := typecheck.CheckPackage(files, externalDeps, cfg)
+
+	pkg := &core.Module{}
+	var firstErr error
+	for _, stem := range checked.Stems {
+		cf := checked.Files[stem]
+		l := &lifter{r: cf.R, info: cf.Info, stem: stem, external: checked.External}
+		fm := l.module(files[stem])
+		for _, d := range fm.Decls {
+			setDeclStem(d, stem)
+		}
+		pkg.Imports = append(pkg.Imports, fm.Imports...)
+		pkg.Foreign = append(pkg.Foreign, fm.Foreign...)
+		pkg.Decls = append(pkg.Decls, fm.Decls...)
+		if l.err != nil && firstErr == nil {
+			firstErr = l.err
+		}
+	}
+	return pkg, checked.Iface, firstErr, bag
+}
+
+// setDeclStem records the defining file stem on a core declaration.
+func setDeclStem(d core.Decl, stem string) {
+	switch d := d.(type) {
+	case *core.FnDecl:
+		d.Stem = stem
+	case *core.TypeDecl:
+		d.Stem = stem
+	case *core.InterfaceDecl:
+		d.Stem = stem
+	case *core.ImplDecl:
+		d.Stem = stem
+	case *core.AliasDecl:
+		d.Stem = stem
+	case *core.ReexportDecl:
+		d.Stem = stem
+	}
+}
+
+func (l *lifter) module(m *ast.Module) *core.Module {
+	cm := &core.Module{}
+	for _, im := range m.Imports {
+		cm.Imports = append(cm.Imports, core.Import{Path: im.Path, Alias: im.Alias})
+	}
+	// Every surfaced cross-package rei module — including ones reached only
+	// transitively through a dependency's public signature (e.g. an imported
+	// function returning a third package's type) — is recorded as a core import
+	// keyed by its Go selector, so translate can qualify `sel.Type` references it
+	// never saw a surface `import` for. Keyed by GoImportPath so it dedups against
+	// the surface imports; siblings (SamePackage) are not Go imports.
+	for _, iface := range l.info.ReiTypeModules {
+		if iface == nil || iface.SamePackage || iface.GoImportPath == "" {
+			continue
+		}
+		cm.Imports = append(cm.Imports, core.Import{Path: iface.GoImportPath, Alias: iface.GoPkgName})
+		// Carry the imported types' codegen shape so translate can construct, match,
+		// and derive over them. Keyed by the Go selector-qualified name the checker
+		// puts on a Con (qualifyScheme prefixes with GoPkgName).
+		for _, ct := range iface.CodegenTypes() {
+			var derives []string
+			for cap, on := range ct.Derives {
+				if on {
+					derives = append(derives, cap)
+				}
+			}
+			ft := core.ForeignType{Name: iface.GoPkgName + "." + ct.Name, IsSum: ct.IsSum, Derives: derives}
+			for _, v := range ct.Variants {
+				cv := core.Variant{Name: v.Name, IsRecord: v.IsRecord}
+				for _, fn := range v.FieldNames {
+					cv.Fields = append(cv.Fields, core.Field{Name: fn})
+				}
+				ft.Variants = append(ft.Variants, cv)
+			}
+			cm.Foreign = append(cm.Foreign, ft)
+		}
+	}
+	for _, d := range m.Decls {
+		cd, err := l.decl(d)
+		if err != nil {
+			l.fail("%v", err)
+			continue
+		}
+		if cd != nil {
+			cm.Decls = append(cm.Decls, cd)
+		}
+		// An impl block may also emit standalone associated functions.
+		cm.Decls = append(cm.Decls, l.extra...)
+		l.extra = nil
+	}
+	return cm
+}
+
+type lifter struct {
+	r        typecheck.Resolver
+	info     *typecheck.Info
+	err      error
+	stem     string          // current file stem (for file-qualified top-level names)
+	extra    []core.Decl     // associated functions emitted from impl blocks
+	external map[string]bool // external `(stem\x00name)` decls — the facade set (MODULES.md §6)
+}
+
+// exportOf is a declaration's Go export level, read from the package's external
+// set — the single source of truth codegen also consults (packageInterface).
+// A name is External (Go-exported) only when it is in that set: `pub` in the
+// package facade (`package.rei`), or, for a one-file package, `pub` at all. A `pub`
+// that is not external is package-Internal (visible to siblings as `stem::item`); a
+// non-`pub` is FilePrivate. Internal and FilePrivate both keep a lower-case Go name.
+func (l *lifter) exportOf(name string, pub bool) core.ExportLevel {
+	if l.external[l.stem+"\x00"+name] {
+		return core.External
+	}
+	if pub {
+		return core.Internal
+	}
+	return core.FilePrivate
+}
+
+// assocFnName is the Go/core name of an associated function `Owner::fn`.
+func assocFnName(owner, fn string) string { return owner + "_" + fn }
+
+// fail records the first unhandled-construct error and returns a placeholder the
+// caller can propagate; Lift surfaces l.err.
+func (l *lifter) fail(format string, args ...any) {
+	if l.err == nil {
+		l.err = fmt.Errorf("lift: "+format, args...)
+	}
+}
+
+// typeOf returns the checked type of a surface expression.
+func (l *lifter) typeOf(e ast.Expr) types.Type {
+	if t, ok := l.info.Types[e]; ok {
+		return t
+	}
+	l.fail("no recorded type for %T", e)
+	return types.Unit
+}
+
+func (l *lifter) decl(d ast.Decl) (core.Decl, error) {
+	switch d := d.(type) {
+	case *ast.FnDecl:
+		return l.fnDecl(d), l.err
+	case *ast.TypeDecl:
+		return l.typeDecl(d), l.err
+	case *ast.ImplDecl:
+		return l.implDecl(d), l.err
+	case *ast.InterfaceDecl:
+		return l.interfaceDecl(d), l.err
+	case *ast.UsingDecl:
+		if d.Value != nil {
+			// `pub using f = sib::item` — a value re-export: `var F = <target>`.
+			return &core.ReexportDecl{Export: l.exportOf(d.Name, d.Pub), Name: d.Name, Target: l.reexportTarget(d.Value)}, l.err
+		}
+		a, ok := l.r.Alias(d.Name)
+		if !ok {
+			return nil, nil // not a resolved type alias — nothing to emit
+		}
+		ad := &core.AliasDecl{Export: l.exportOf(d.Name, d.Pub), Name: d.Name, Target: a.Target}
+		for _, v := range a.Params {
+			ad.TypeParams = append(ad.TypeParams, core.TypeParam{Name: v.Name})
+		}
+		return ad, l.err
+	default:
+		return nil, fmt.Errorf("lift: unsupported declaration %T", d)
+	}
+}
+
+// reexportTarget lifts the RHS of a value re-export to the resolved function value:
+// a sibling `sib::item` is that file's top-level function; an imported `pkg::item`
+// is the imported package's function; a bare `item` is a local top-level function.
+func (l *lifter) reexportTarget(v ast.Expr) core.Expr {
+	// The target is bound as `var Name = target`, so Go infers its type — the core
+	// Var carries a placeholder (translate reads only the symbol for these forms).
+	switch e := v.(type) {
+	case *ast.FieldAccess:
+		if id, ok := e.Recv.(*ast.Ident); ok {
+			if mod, ok := l.r.ReiModule(id.Name); ok {
+				sym := core.Symbol{Name: e.Name, Stem: id.Name, Kind: core.SymTopFn}
+				if !mod.SamePackage {
+					sym = core.Symbol{Module: mod.GoImportPath, Stem: mod.GoPkgName, Name: e.Name, Kind: core.SymCrossPkg}
+				}
+				return &core.Var{Typed: core.Typed{T: types.Unit}, Sym: sym}
+			}
+		}
+	case *ast.Ident:
+		return &core.Var{Typed: core.Typed{T: types.Unit}, Sym: core.Symbol{Name: e.Name, Stem: l.stem, Kind: core.SymTopFn}}
+	}
+	return l.expr(v)
+}
+
+// methodValue lifts `Type.method` used as a first-class value (not a call). An
+// associated function (no receiver) is its free function; an instance method
+// η-expands to a closure taking the receiver first, `|self, ā| self.method(ā)`,
+// which lowers uniformly for records (a real Go method) and ADTs (the delegating
+// method). Returns nil when e is not such a value.
+func (l *lifter) methodValue(e *ast.FieldAccess) core.Expr {
+	con, ok := e.Recv.(*ast.Constructor)
+	if !ok || con.Con.Type != nil || con.Con.Leading || len(con.Args) != 0 || len(con.Fields) != 0 {
+		return nil
+	}
+	owner := con.Con.Name
+	_, isADT := l.r.ADT(owner)
+	_, isRecord := l.r.Record(owner)
+	if !isADT && !isRecord {
+		return nil
+	}
+	mi, ok := l.r.Method(owner, e.Name)
+	if !ok {
+		return nil
+	}
+	ft, ok := types.Force(l.typeOf(e)).(*types.Fn)
+	if !ok {
+		return nil
+	}
+	if mi.Recv == ast.RecvNone {
+		return &core.Var{Typed: core.Typed{T: ft}, Sym: core.Symbol{Name: assocFnName(owner, e.Name), Kind: core.SymTopFn}}
+	}
+	lam := &core.Lam{Typed: core.Typed{T: ft}}
+	var args []core.Expr
+	for i, pt := range ft.Params {
+		name := fmt.Sprintf("__a%d", i)
+		lam.Params = append(lam.Params, core.Param{Name: name, Ty: pt})
+		if i > 0 {
+			args = append(args, &core.Var{Typed: core.Typed{T: pt}, Sym: core.Symbol{Name: name, Kind: core.SymParam}})
+		}
+	}
+	recv := &core.Var{Typed: core.Typed{T: ft.Params[0]}, Sym: core.Symbol{Name: "__a0", Kind: core.SymParam}}
+	lam.Body = &core.Dispatch{Typed: core.Typed{T: ft.Result}, Recv: recv, Method: e.Name, Args: args}
+	return lam
+}
+
+func (l *lifter) interfaceDecl(id *ast.InterfaceDecl) core.Decl {
+	cid := &core.InterfaceDecl{Export: l.exportOf(id.Name, id.Pub), Name: id.Name}
+	def, ok := l.r.Iface(id.Name)
+	if !ok {
+		l.fail("no resolved interface def for %s", id.Name)
+		return cid
+	}
+	for _, em := range def.Embeds {
+		cid.Embeds = append(cid.Embeds, em)
+	}
+	cid.TypeParams = liftDefTypeParams(def.Params, nil)
+	for _, mi := range def.Methods {
+		sig := core.MethodSig{Name: mi.Name, Recv: liftRecv(mi.Recv), Result: mi.Result}
+		for _, pt := range mi.Params {
+			sig.Params = append(sig.Params, core.Param{Ty: pt})
+		}
+		cid.Methods = append(cid.Methods, sig)
+	}
+	return cid
+}
+
+func (l *lifter) implDecl(id *ast.ImplDecl) core.Decl {
+	owner := id.Type.Name
+	cid := &core.ImplDecl{Type: owner}
+	recvType := l.ownerType(owner)
+	for _, m := range id.Methods {
+		mi, miOK := l.r.Method(owner, m.Name)
+		if m.Recv == ast.RecvNone {
+			// Associated function `Owner::fn` — a namespaced free function.
+			if !miOK {
+				l.fail("no info for associated fn %s::%s", owner, m.Name)
+				continue
+			}
+			fn := &core.FnDecl{Export: core.FilePrivate, Name: assocFnName(owner, m.Name), Result: mi.Result, Body: l.block(m.Body, mi.Result)}
+			for i, p := range m.Params {
+				pt := types.Type(types.Unit)
+				if i < len(mi.Params) {
+					pt = mi.Params[i]
+				}
+				fn.Params = append(fn.Params, core.Param{Name: p.Name, Ty: pt})
+			}
+			l.extra = append(l.extra, fn)
+			continue
+		}
+		if !miOK {
+			l.fail("no resolved method info for %s.%s", owner, m.Name)
+			continue
+		}
+		cm := core.Method{
+			Export:   exportLevel(m.Pub),
+			Name:     m.Name,
+			Recv:     liftRecv(m.Recv),
+			RecvType: recvType,
+			Result:   mi.Result,
+			Body:     l.block(m.Body, mi.Result),
+		}
+		for i, p := range m.Params {
+			pt := types.Type(types.Unit)
+			if i < len(mi.Params) {
+				pt = mi.Params[i]
+			}
+			cm.Params = append(cm.Params, core.Param{Name: p.Name, Ty: pt})
+		}
+		for _, tv := range mi.TParams {
+			cm.TypeParams = append(cm.TypeParams, core.TypeParam{Name: tv.Name})
+		}
+		cid.Methods = append(cid.Methods, cm)
+	}
+	return cid
+}
+
+// ownerType is the method receiver's type: the owner instantiated at its own
+// rigid parameters (STATICS.md §11).
+func (l *lifter) ownerType(owner string) types.Type {
+	if r, ok := l.r.Record(owner); ok {
+		return conOf(owner, r.Params)
+	}
+	if a, ok := l.r.ADT(owner); ok {
+		return conOf(owner, a.Params)
+	}
+	return &types.Con{Name: owner}
+}
+
+func conOf(name string, params []*types.Var) types.Type {
+	if len(params) == 0 {
+		return &types.Con{Name: name}
+	}
+	args := make([]types.Type, len(params))
+	for i, v := range params {
+		args[i] = v
+	}
+	return &types.Con{Name: name, Args: args}
+}
+
+func liftRecv(r ast.Receiver) core.Receiver {
+	switch r {
+	case ast.RecvRef:
+		return core.RecvRef
+	case ast.RecvRefMut:
+		return core.RecvRefMut
+	default:
+		return core.RecvValue
+	}
+}
+
+func (l *lifter) typeDecl(td *ast.TypeDecl) core.Decl {
+	ctd := &core.TypeDecl{Export: l.exportOf(td.Name, td.Pub), Name: td.Name, Derives: td.Derives}
+	switch td.Body.(type) {
+	case *ast.RecordBody:
+		def, ok := l.r.Record(td.Name)
+		if !ok {
+			l.fail("no resolved record def for %s", td.Name)
+			return ctd
+		}
+		ctd.TypeParams = liftDefTypeParams(def.Params, def.ParamBounds)
+		rb := &core.RecordBody{}
+		for _, f := range def.Fields {
+			rb.Fields = append(rb.Fields, core.Field{Name: f.Name, Ty: f.Type})
+		}
+		ctd.Body = rb
+	case *ast.SumBody:
+		def, ok := l.r.ADT(td.Name)
+		if !ok {
+			l.fail("no resolved ADT def for %s", td.Name)
+			return ctd
+		}
+		ctd.TypeParams = liftDefTypeParams(def.Params, def.ParamBounds)
+		sb := &core.SumBody{}
+		for _, v := range def.Variants {
+			cv := core.Variant{Name: v.Name, IsRecord: v.IsRecord}
+			for i, ft := range v.Fields {
+				name := ""
+				if i < len(v.FieldNames) {
+					name = v.FieldNames[i]
+				}
+				cv.Fields = append(cv.Fields, core.Field{Name: name, Ty: ft})
+			}
+			sb.Variants = append(sb.Variants, cv)
+		}
+		ctd.Body = sb
+	default:
+		l.fail("unsupported type body %T", td.Body)
+	}
+	return ctd
+}
+
+// liftDefTypeParams builds core TypeParams from a resolved definition's rigid
+// variables and their declared bounds.
+func liftDefTypeParams(params []*types.Var, bounds [][]*types.Con) []core.TypeParam {
+	if len(params) == 0 {
+		return nil
+	}
+	out := make([]core.TypeParam, len(params))
+	for i, v := range params {
+		var b []*types.Con
+		if i < len(bounds) {
+			b = bounds[i]
+		}
+		out[i] = core.TypeParam{Name: v.Name, Bounds: b}
+	}
+	return out
+}
+
+func (l *lifter) fnDecl(fn *ast.FnDecl) *core.FnDecl {
+	sch := l.info.FnScheme[fn.Name]
+	if sch == nil {
+		l.fail("no scheme for fn %s", fn.Name)
+		return nil
+	}
+	ft, ok := sch.Type.(*types.Fn)
+	if !ok {
+		l.fail("fn %s scheme is not a function type", fn.Name)
+		return nil
+	}
+	params := make([]core.Param, len(fn.Params))
+	for i, p := range fn.Params {
+		params[i] = core.Param{Name: p.Name, Ty: ft.Params[i]}
+	}
+	return &core.FnDecl{
+		Export:     l.exportOf(fn.Name, fn.Pub),
+		Name:       fn.Name,
+		TypeParams: liftTypeParams(sch),
+		Params:     params,
+		Result:     ft.Result,
+		Body:       l.block(fn.Body, ft.Result),
+	}
+}
+
+// liftTypeParams turns a scheme's quantified variables into core TypeParams,
+// preserving their declared bounds.
+func liftTypeParams(sch *types.Scheme) []core.TypeParam {
+	if len(sch.Vars) == 0 {
+		return nil
+	}
+	out := make([]core.TypeParam, len(sch.Vars))
+	for i, v := range sch.Vars {
+		out[i] = core.TypeParam{Name: v.Name, Bounds: sch.Bounds[v]}
+	}
+	return out
+}
+
+func (l *lifter) block(b *ast.Block, expected types.Type) *core.Block {
+	cb := &core.Block{Typed: core.Typed{T: expected}}
+	n := len(b.Stmts)
+	for i, s := range b.Stmts {
+		if us, ok := s.(*ast.UseStmt); ok {
+			// `use p̄ <- f(ā); rest` is the block's tail: the checker desugared it to
+			// `f(ā, |p̄| { rest })`, with the continuation captured in the closure.
+			if ui := l.info.Uses[us]; ui != nil {
+				cb.Result = l.expr(ui.Call)
+			} else {
+				l.fail("use statement was not elaborated")
+			}
+			return cb
+		}
+		if i == n-1 && b.HasValue {
+			es := s.(*ast.ExprStmt)
+			cb.Result = l.expr(es.X)
+			break
+		}
+		cb.Stmts = append(cb.Stmts, l.stmt(s))
+	}
+	return cb
+}
+
+func (l *lifter) stmt(s ast.Stmt) core.Stmt {
+	switch s := s.(type) {
+	case *ast.ExprStmt:
+		return &core.ExprStmt{X: l.expr(s.X)}
+	case *ast.LetStmt:
+		init := l.expr(s.Init)
+		bindT := l.typeOf(s.Init)
+		// A `let x: Dynamic = concrete` boxes the value (DYNAMICS.md §6): make the
+		// coercion explicit so translate emits `any(v)`.
+		if s.Type != nil {
+			if declT := l.r.ResolveType(s.Type); isDynamic(declT) && !isDynamic(bindT) {
+				init = &core.Coerce{Typed: core.Typed{T: declT}, X: init, To: declT}
+				bindT = declT
+			}
+		}
+		return &core.Let{Pat: l.pattern(s.Pat, bindT), Init: init}
+	case *ast.AssignStmt:
+		return l.assign(s)
+	default:
+		l.fail("unsupported statement %T", s)
+		return &core.ExprStmt{X: l.unit()}
+	}
+}
+
+func (l *lifter) assign(s *ast.AssignStmt) core.Stmt {
+	val := l.expr(s.Value)
+	if s.Op != token.ASSIGN { // compound `lval op= v` → `lval = lval <op> v`
+		op, ok := binOp(compoundBase(s.Op))
+		if !ok {
+			l.fail("unsupported assignment operator %v", s.Op)
+			return &core.ExprStmt{X: l.unit()}
+		}
+		val = &core.Binary{Typed: core.Typed{T: l.typeOf(s.LValue)}, Op: op, L: l.expr(s.LValue), R: val}
+	}
+	return &core.Assign{LValue: l.expr(s.LValue), Value: val}
+}
+
+// compoundBase maps a compound assignment operator to its base binary operator.
+func compoundBase(k token.Kind) token.Kind {
+	switch k {
+	case token.PLUSEQ:
+		return token.PLUS
+	case token.MINUSEQ:
+		return token.MINUS
+	case token.STAREQ:
+		return token.STAR
+	case token.SLASHEQ:
+		return token.SLASH
+	case token.PERCENTEQ:
+		return token.PERCENT
+	case token.AMPEQ:
+		return token.AMP
+	case token.PIPEEQ:
+		return token.PIPE
+	case token.CARETEQ:
+		return token.CARET
+	case token.SHLEQ:
+		return token.SHL
+	case token.SHREQ:
+		return token.SHR
+	default:
+		return k
+	}
+}
+
+func (l *lifter) expr(e ast.Expr) core.Expr {
+	switch e := e.(type) {
+	case *ast.Paren:
+		return l.expr(e.X)
+	case *ast.Ascription:
+		return l.expr(e.X) // the annotation is consumed into the value's type
+	case *ast.UnsafeExpr:
+		return l.expr(e.Body)
+	case *ast.Downcast:
+		dt := l.typeOf(e) // Option<T>
+		target := types.Type(types.Unit)
+		if c, ok := types.Force(dt).(*types.Con); ok && c.Name == "Option" && len(c.Args) == 1 {
+			target = c.Args[0]
+		}
+		return &core.Downcast{Typed: core.Typed{T: dt}, Target: target, X: l.expr(e.X)}
+	case *ast.Pipe:
+		if d, ok := l.info.Pipes[e]; ok {
+			return l.expr(d) // the checker desugared `x |> f(ā)` to the call f(x, ā)
+		}
+		l.fail("pipe was not desugared")
+		return l.unit()
+	case *ast.Literal:
+		return &core.Lit{Typed: core.Typed{T: l.typeOf(e)}, Kind: litKind(e.Kind), Text: litText(e)}
+	case *ast.Ident:
+		return &core.Var{Typed: core.Typed{T: l.typeOf(e)}, Sym: l.symbolOf(e)}
+	case *ast.Binary:
+		return l.binary(e)
+	case *ast.Call:
+		return l.call(e)
+	case *ast.IfExpr:
+		return l.ifExpr(e)
+	case *ast.Block:
+		return l.block(e, l.typeOf(e))
+	case *ast.TupleLit:
+		return &core.Tuple{Typed: core.Typed{T: l.typeOf(e)}, Elems: l.exprs(e.Elems)}
+	case *ast.TupleField:
+		return &core.TupleField{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Index: e.Index}
+	case *ast.RecordLit:
+		return l.recordLit(e)
+	case *ast.RecordUpd:
+		ru := &core.RecordUpd{Typed: core.Typed{T: l.typeOf(e)}, Base: l.expr(e.Base)}
+		for _, fi := range e.Fields {
+			if fi.Value == nil {
+				ru.Fields = append(ru.Fields, core.FieldInit{
+					Name:  fi.Name,
+					Value: &core.Var{Typed: core.Typed{T: l.recordFieldType(l.typeOf(e), fi.Name)}, Sym: core.Symbol{Name: fi.Name, Kind: core.SymLocal}},
+				})
+				continue
+			}
+			ru.Fields = append(ru.Fields, core.FieldInit{Name: fi.Name, Value: l.expr(fi.Value)})
+		}
+		return ru
+	case *ast.FieldAccess:
+		if e.Path {
+			return l.pathMember(e)
+		}
+		if v := l.methodValue(e); v != nil {
+			return v // `Type.method` as a first-class value
+		}
+		return &core.Select{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Name: e.Name}
+	case *ast.Constructor:
+		return l.constructor(e)
+	case *ast.MatchExpr:
+		return l.matchExpr(e)
+	case *ast.Closure:
+		return l.closure(e)
+	case *ast.MethodCall:
+		return l.methodCall(e)
+	case *ast.Unary:
+		op, ok := unOp(e.Op)
+		if !ok {
+			l.fail("unsupported unary operator %v", e.Op)
+			return l.unit()
+		}
+		return &core.Unary{Typed: core.Typed{T: l.typeOf(e)}, Op: op, X: l.expr(e.X)}
+	case *ast.Index:
+		return &core.Index{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Index: l.expr(e.Index)}
+	case *ast.SliceLit:
+		lit := &core.SliceLit{Typed: core.Typed{T: l.typeOf(e)}, Elems: l.exprs(e.Elems)}
+		if e.HasTail {
+			lit.Tail = l.expr(e.Tail)
+		}
+		return lit
+	case *ast.SliceExpr:
+		s := &core.Slice{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Inclusive: e.Inclusive}
+		if e.Low != nil {
+			s.Lo = l.expr(e.Low)
+		}
+		if e.High != nil {
+			s.Hi = l.expr(e.High)
+		}
+		return s
+	default:
+		l.fail("unsupported expression %T", e)
+		return l.unit()
+	}
+}
+
+func (l *lifter) ifExpr(e *ast.IfExpr) core.Expr {
+	ifT := l.typeOf(e)
+	if e.Cond == nil {
+		// `if let Pat = scrut { then } else { els }` desugars to
+		// `match scrut { Pat -> then, _ -> els }` (GRAMMAR.md §9.4).
+		scrutT := l.typeOf(e.LetExpr)
+		m := &core.Match{Typed: core.Typed{T: ifT}, Scrutinee: l.expr(e.LetExpr)}
+		m.Arms = append(m.Arms, core.MatchArm{Pat: l.pattern(e.LetPat, scrutT), Body: l.block(e.Then, ifT)})
+		var els core.Expr
+		switch x := e.Else.(type) {
+		case nil:
+			els = l.unit()
+		case *ast.Block:
+			els = l.block(x, ifT)
+		default:
+			els = l.expr(x)
+		}
+		m.Arms = append(m.Arms, core.MatchArm{Pat: &core.WildcardPat{Typed: core.Typed{T: scrutT}}, Body: els})
+		return m
+	}
+	then := l.block(e.Then, ifT)
+	var els core.Expr
+	switch x := e.Else.(type) {
+	case nil:
+		els = l.unit()
+	case *ast.Block:
+		els = l.block(x, ifT)
+	default:
+		els = l.expr(x) // else-if chain
+	}
+	return &core.If{Typed: core.Typed{T: ifT}, Cond: l.expr(e.Cond), Then: then, Else: els}
+}
+
+func (l *lifter) call(e *ast.Call) core.Expr {
+	resultT := l.typeOf(e)
+	// A generic function reference carries explicit instantiation type arguments
+	// (recorded by the checker on the callee, or the call) so Go never has to
+	// infer a type parameter it cannot see.
+	tyargs := l.info.CallTypeArgs[e.Fn]
+	if tyargs == nil {
+		tyargs = l.info.CallTypeArgs[e]
+	}
+	return &core.App{
+		Typed:  core.Typed{T: resultT},
+		Fn:     l.callee(e.Fn, e.Args, resultT),
+		Args:   l.exprs(e.Args),
+		TyArgs: tyargs,
+	}
+}
+
+// callee lifts a call's function position. A callee identifier whose type the
+// checker did not record is a built-in (print_int/print_string); synthesize its
+// function type from the argument and result types so the core Var is fully
+// typed and marked SymBuiltin.
+func (l *lifter) callee(fn ast.Expr, args []ast.Expr, resultT types.Type) core.Expr {
+	if id, ok := fn.(*ast.Ident); ok {
+		if _, has := l.info.Types[id]; !has {
+			return &core.Var{
+				Typed: core.Typed{T: &types.Fn{Params: l.argTypes(args), Result: resultT}},
+				Sym:   core.Symbol{Name: id.Name, Kind: core.SymBuiltin},
+			}
+		}
+	}
+	return l.expr(fn)
+}
+
+func (l *lifter) exprs(xs []ast.Expr) []core.Expr {
+	out := make([]core.Expr, len(xs))
+	for i, x := range xs {
+		out[i] = l.expr(x)
+	}
+	return out
+}
+
+func (l *lifter) binary(e *ast.Binary) core.Expr {
+	if e.Op == token.DOLLAR {
+		if d, ok := l.info.Apps[e]; ok {
+			return l.expr(d) // the checker desugared `f $ x` to the call f(x)
+		}
+		l.fail("`$` was not desugared")
+		return l.unit()
+	}
+	op, ok := binOp(e.Op)
+	if !ok {
+		l.fail("unsupported binary operator %v", e.Op)
+		return l.unit()
+	}
+	return &core.Binary{
+		Typed: core.Typed{T: l.typeOf(e)},
+		Op:    op,
+		L:     l.expr(e.Left),
+		R:     l.expr(e.Right),
+	}
+}
+
+func (l *lifter) constructor(e *ast.Constructor) core.Expr {
+	ref := l.info.Cons[e]
+	if ref == nil {
+		l.fail("unresolved constructor %s", e.Con.Name)
+		return l.unit()
+	}
+	cr := core.ConRef{Ty: ref.ADT, Variant: ref.Variant}
+	if ft, isFn := types.Force(l.typeOf(e)).(*types.Fn); isFn {
+		// Constructor used as a value: η-expand to |ā| Con(ā) (DYNAMICS.md §3).
+		lam := &core.Lam{Typed: core.Typed{T: ft}}
+		args := make([]core.Expr, len(ft.Params))
+		for i, pt := range ft.Params {
+			name := fmt.Sprintf("__a%d", i)
+			lam.Params = append(lam.Params, core.Param{Name: name, Ty: pt})
+			args[i] = &core.Var{Typed: core.Typed{T: pt}, Sym: core.Symbol{Name: name, Kind: core.SymParam}}
+		}
+		lam.Body = &core.Con{Typed: core.Typed{T: ft.Result}, Con: cr, Args: args}
+		return lam
+	}
+	if e.Fields != nil {
+		// Record-form `C { f: e, … }`: normalize to positional in declared field
+		// order (a positional Go struct literal sets fields in declaration order).
+		vd, ok := l.variantDef(ref)
+		if !ok {
+			l.fail("no variant def for %s.%s", ref.ADT, ref.Variant)
+			return l.unit()
+		}
+		provided := map[string]*ast.FieldInit{}
+		for _, fi := range e.Fields {
+			provided[fi.Name] = fi
+		}
+		args := make([]core.Expr, len(vd.FieldNames))
+		for i, fname := range vd.FieldNames {
+			ft := types.Type(types.Unit)
+			if i < len(vd.Fields) {
+				ft = vd.Fields[i]
+			}
+			switch fi := provided[fname]; {
+			case fi == nil:
+				l.fail("missing field %q in %s", fname, e.Con.Name)
+				args[i] = l.unit()
+			case fi.Value == nil: // punned
+				args[i] = &core.Var{Typed: core.Typed{T: ft}, Sym: core.Symbol{Name: fname, Kind: core.SymLocal}}
+			default:
+				args[i] = l.expr(fi.Value)
+			}
+		}
+		return &core.Con{Typed: core.Typed{T: l.typeOf(e)}, Con: cr, Args: args}
+	}
+	return &core.Con{Typed: core.Typed{T: l.typeOf(e)}, Con: cr, Args: l.exprs(e.Args)}
+}
+
+func (l *lifter) methodCall(e *ast.MethodCall) core.Expr {
+	if id, ok := e.Recv.(*ast.Ident); ok {
+		if id.Name == "debug" {
+			return l.debugCall(e)
+		}
+		switch id.Name {
+		case "slice", "map", "chan", "option", "result":
+			return l.moduleCall(id.Name, e) // inlined reilib_ primitives / combinators
+		}
+		// A rei-module call: a same-package sibling (`stem::fn`) is a plain top-level
+		// call; a cross-package one (`pkg::fn`, including the shipped `list` library) is
+		// an import-qualified call. Both lower to a core App below.
+		if mod, ok := l.r.ReiModule(id.Name); ok {
+			if mod.SamePackage {
+				// `stem::fn(ā)` — a sibling file in the same Go package: a plain call
+				// to that top-level function (translate resolves its Go name).
+				return &core.App{
+					Typed:  core.Typed{T: l.typeOf(e)},
+					Fn:     &core.Var{Typed: core.Typed{T: l.identFnType(e)}, Sym: core.Symbol{Name: e.Name, Stem: id.Name, Kind: core.SymTopFn}},
+					Args:   l.exprs(e.Args),
+					TyArgs: l.info.CallTypeArgs[e],
+				}
+			}
+			// `pkg::fn(ā)` — a call into an imported rei package: a Go call qualified
+			// by that package's selector, with its import path recorded on the symbol
+			// so translate emits the `import`.
+			return &core.App{
+				Typed:  core.Typed{T: l.typeOf(e)},
+				Fn:     &core.Var{Typed: core.Typed{T: l.identFnType(e)}, Sym: core.Symbol{Module: mod.GoImportPath, Stem: mod.GoPkgName, Name: e.Name, Kind: core.SymCrossPkg}},
+				Args:   l.exprs(e.Args),
+				TyArgs: l.info.CallTypeArgs[e],
+			}
+		}
+		if pkg, ok := l.r.FFIPackage(id.Name); ok {
+			// `pkg.fn(ā)` — a call into an imported Go package (DYNAMICS.md §6): the raw
+			// Go call, marshaled into the node's rei result type by translate.
+			sig := pkg.Funcs[e.Name]
+			if sig == nil {
+				l.fail("no signature for foreign function %s.%s", id.Name, e.Name)
+				return l.unit()
+			}
+			return &core.ForeignCall{
+				Typed:    core.Typed{T: l.typeOf(e)},
+				Path:     pkg.Path,
+				Sel:      pkg.Name,
+				GoName:   sig.GoName,
+				Args:     l.exprs(e.Args),
+				Variadic: sig.Variadic,
+			}
+		}
+	}
+	if con, ok := e.Recv.(*ast.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
+		len(con.Args) == 0 && len(con.Fields) == 0 {
+		owner := con.Con.Name
+		_, isADT := l.r.ADT(owner)
+		_, isRecord := l.r.Record(owner)
+		if isADT || isRecord {
+			mi, miOK := l.r.Method(owner, e.Name)
+			if miOK && mi.Recv == ast.RecvNone {
+				// `Owner::assoc(ā)` — call the namespaced free function.
+				return &core.App{
+					Typed:  core.Typed{T: l.typeOf(e)},
+					Fn:     &core.Var{Typed: core.Typed{T: &types.Fn{Params: mi.Params, Result: mi.Result}}, Sym: core.Symbol{Name: assocFnName(owner, e.Name), Kind: core.SymTopFn}},
+					Args:   l.exprs(e.Args),
+					TyArgs: l.info.CallTypeArgs[e],
+				}
+			}
+			// `Owner::method(recv, ā)` — UFCS: the first argument is the receiver.
+			if len(e.Args) >= 1 {
+				return &core.Dispatch{
+					Typed:  core.Typed{T: l.typeOf(e)},
+					Recv:   l.expr(e.Args[0]),
+					Method: e.Name,
+					Args:   l.exprs(e.Args[1:]),
+					TyArgs: l.info.CallTypeArgs[e],
+				}
+			}
+		}
+		l.fail("static/associated call %s::%s not resolved", owner, e.Name)
+		return l.unit()
+	}
+	return &core.Dispatch{
+		Typed:  core.Typed{T: l.typeOf(e)},
+		Recv:   l.expr(e.Recv),
+		Method: e.Name,
+		Args:   l.exprs(e.Args),
+		TyArgs: l.info.CallTypeArgs[e],
+	}
+}
+
+// debugCall lifts `debug::print(x)` / `debug::printf(fmt, ā)` to an application
+// of a compiler intrinsic (a SymBuiltin), which translate expands to os.Stderr +
+// reiShow at emit time. The format literal is preserved verbatim in its Lit node.
+func (l *lifter) debugCall(e *ast.MethodCall) core.Expr {
+	fn := &core.Var{
+		Typed: core.Typed{T: &types.Fn{Params: l.argTypes(e.Args), Result: types.Unit}},
+		Sym:   core.Symbol{Name: "debug." + e.Name, Kind: core.SymBuiltin},
+	}
+	return &core.App{Typed: core.Typed{T: types.Unit}, Fn: fn, Args: l.exprs(e.Args)}
+}
+
+// moduleCall lifts a prelude module primitive (`slice.map`, `map.get`, …) to an
+// application of a compiler intrinsic; translate emits the inlined reilib_ helper.
+func (l *lifter) moduleCall(mod string, e *ast.MethodCall) core.Expr {
+	fn := &core.Var{
+		Typed: core.Typed{T: &types.Fn{Params: l.argTypes(e.Args), Result: l.typeOf(e)}},
+		Sym:   core.Symbol{Name: mod + "." + e.Name, Kind: core.SymBuiltin},
+	}
+	return &core.App{Typed: core.Typed{T: l.typeOf(e)}, Fn: fn, Args: l.exprs(e.Args), TyArgs: l.info.CallTypeArgs[e]}
+}
+
+// identFnType synthesizes the function type of a method-call callee from its
+// argument and result types (used for cross-file/module call references, whose
+// callee node the checker does not type directly).
+func (l *lifter) identFnType(e *ast.MethodCall) types.Type {
+	return &types.Fn{Params: l.argTypes(e.Args), Result: l.typeOf(e)}
+}
+
+// argTypes is the resolved types of a call's arguments — the single source of
+// truth for synthesizing an intrinsic/foreign callee's parameter types.
+func (l *lifter) argTypes(args []ast.Expr) []types.Type {
+	ts := make([]types.Type, len(args))
+	for i, a := range args {
+		ts[i] = l.typeOf(a)
+	}
+	return ts
+}
+
+func isDynamic(t types.Type) bool {
+	c, ok := types.Force(t).(*types.Con)
+	return ok && c.Name == "Dynamic"
+}
+
+func (l *lifter) closure(e *ast.Closure) core.Expr {
+	ft, ok := types.Force(l.typeOf(e)).(*types.Fn)
+	if !ok {
+		l.fail("closure without a function type")
+		return l.unit()
+	}
+	lam := &core.Lam{Typed: core.Typed{T: ft}}
+	var prologue []core.Stmt // destructuring params bind in the body
+	for i, p := range e.Params {
+		pt := types.Type(types.Unit)
+		if i < len(ft.Params) {
+			pt = ft.Params[i]
+		}
+		switch pat := p.Pat.(type) {
+		case *ast.BindPat:
+			lam.Params = append(lam.Params, core.Param{Name: pat.Name, Ty: pt})
+		case *ast.WildcardPat:
+			lam.Params = append(lam.Params, core.Param{Name: "_", Ty: pt})
+		default:
+			// A destructuring parameter (`|(a, b)|`) binds through a fresh parameter
+			// name: `let <pat> = <param>` prepended to the body.
+			name := fmt.Sprintf("__p%d", i)
+			lam.Params = append(lam.Params, core.Param{Name: name, Ty: pt})
+			prologue = append(prologue, &core.Let{
+				Pat:  l.pattern(pat, pt),
+				Init: &core.Var{Typed: core.Typed{T: pt}, Sym: core.Symbol{Name: name, Kind: core.SymParam}},
+			})
+		}
+	}
+	body := l.expr(e.Body)
+	if len(prologue) > 0 {
+		body = &core.Block{Typed: core.Typed{T: body.Ty()}, Stmts: prologue, Result: body}
+	}
+	lam.Body = body
+	return lam
+}
+
+func (l *lifter) matchExpr(e *ast.MatchExpr) core.Expr {
+	m := &core.Match{Typed: core.Typed{T: l.typeOf(e)}, Scrutinee: l.expr(e.Scrutinee)}
+	scrutT := l.typeOf(e.Scrutinee)
+	for _, arm := range e.Arms {
+		var guard core.Expr
+		if arm.Guard != nil {
+			guard = l.expr(arm.Guard)
+		}
+		m.Arms = append(m.Arms, core.MatchArm{Pat: l.pattern(arm.Pat, scrutT), Guard: guard, Body: l.expr(arm.Body)})
+	}
+	return m
+}
+
+// variantFieldTypes returns the resolved field types of a constructor's variant.
+func (l *lifter) variantFieldTypes(ref *typecheck.ConRef) []types.Type {
+	if v, ok := l.variantDef(ref); ok {
+		return v.Fields
+	}
+	return nil
+}
+
+// variantDef returns the resolved shape of a constructor's variant.
+func (l *lifter) variantDef(ref *typecheck.ConRef) (typecheck.VariantShape, bool) {
+	return l.r.Variant(ref.ADT, ref.Variant)
+}
+
+// pathMember lifts a `Recv::name` value. The common case is a static member —
+// `Type::method` as a first-class function value: an ADT instance method becomes
+// its shared free function (self-first), an associated function its free
+// function; both carry instantiation type args when generic.
+func (l *lifter) pathMember(e *ast.FieldAccess) core.Expr {
+	// `pkg::name` referencing a surfaced foreign constant or package var: the
+	// qualified Go identifier `pkg.GoName` (DYNAMICS.md §6).
+	if id, ok := e.Recv.(*ast.Ident); ok {
+		if pkg, ok := l.r.FFIPackage(id.Name); ok {
+			if v := pkg.Values[e.Name]; v != nil {
+				return &core.Var{Typed: core.Typed{T: l.typeOf(e)}, Sym: core.Symbol{Module: pkg.Path, Stem: pkg.Name, Name: v.GoName, Kind: core.SymCrossPkg}}
+			}
+		}
+	}
+	// `Type::method` as a value uses the SAME lowering as the `.` form (methodValue):
+	// an associated function is its free function, an instance method η-expands to a
+	// receiver-first closure — uniform for records and ADTs (no ADT-only reiM_ name).
+	if v := l.methodValue(e); v != nil {
+		return v
+	}
+	l.fail("path member access %q is not yet supported", e.Name)
+	return l.unit()
+}
+
+func (l *lifter) recordLit(e *ast.RecordLit) core.Expr {
+	recTy := l.typeOf(e)
+	rec := &core.Record{Typed: core.Typed{T: recTy}}
+	for _, fi := range e.Fields {
+		if fi.Value == nil {
+			// punned `{ x }`: the value is the in-scope variable x, typed as the field.
+			rec.Fields = append(rec.Fields, core.FieldInit{
+				Name:  fi.Name,
+				Value: &core.Var{Typed: core.Typed{T: l.recordFieldType(recTy, fi.Name)}, Sym: core.Symbol{Name: fi.Name, Kind: core.SymLocal}},
+			})
+			continue
+		}
+		rec.Fields = append(rec.Fields, core.FieldInit{Name: fi.Name, Value: l.expr(fi.Value)})
+	}
+	return rec
+}
+
+// recordFieldType resolves a record type's field type (for punned fields).
+func (l *lifter) recordFieldType(recTy types.Type, field string) types.Type {
+	if c, ok := types.Force(recTy).(*types.Con); ok {
+		if def, ok := l.r.Record(c.Name); ok {
+			for _, f := range def.Fields {
+				if f.Name == field {
+					return f.Type
+				}
+			}
+		}
+	}
+	return types.Unit
+}
+
+func (l *lifter) pattern(p ast.Pattern, t types.Type) core.Pattern {
+	switch p := p.(type) {
+	case *ast.BindPat:
+		return &core.BindPat{Typed: core.Typed{T: t}, Name: p.Name}
+	case *ast.WildcardPat:
+		return &core.WildcardPat{Typed: core.Typed{T: t}}
+	case *ast.LitPat:
+		return &core.LitPat{Typed: core.Typed{T: t}, Kind: litKind(p.Kind), Text: litPatText(p)}
+	case *ast.OrPat:
+		or := &core.OrPat{Typed: core.Typed{T: t}}
+		for _, a := range p.Alts {
+			or.Alts = append(or.Alts, l.pattern(a, t))
+		}
+		return or
+	case *ast.TuplePat:
+		tp := &core.TuplePat{Typed: core.Typed{T: t}}
+		var elems []types.Type
+		if tt, ok := types.Force(t).(*types.Tuple); ok {
+			elems = tt.Elems
+		}
+		for i, sub := range p.Elems {
+			et := types.Type(types.Unit)
+			if i < len(elems) {
+				et = elems[i]
+			}
+			tp.Elems = append(tp.Elems, l.pattern(sub, et))
+		}
+		return tp
+	case *ast.AsPat:
+		return &core.AsPat{Typed: core.Typed{T: t}, Name: p.Name, Pat: l.pattern(p.Pat, t)}
+	case *ast.SlicePat:
+		sp := &core.SlicePat{Typed: core.Typed{T: t}}
+		elemT := types.Type(types.Unit)
+		if c, ok := types.Force(t).(*types.Con); ok && c.Name == "Slice" && len(c.Args) == 1 {
+			elemT = c.Args[0]
+		}
+		for _, sub := range p.Elems {
+			sp.Elems = append(sp.Elems, l.pattern(sub, elemT))
+		}
+		if p.HasRest {
+			r := p.Rest
+			sp.Rest = &r
+		}
+		return sp
+	case *ast.RecordPat:
+		rp := &core.RecordPat{Typed: core.Typed{T: t}}
+		for _, fp := range p.Fields {
+			ft := l.recordFieldType(t, fp.Name)
+			var sub core.Pattern
+			if fp.Pat == nil {
+				sub = &core.BindPat{Typed: core.Typed{T: ft}, Name: fp.Name}
+			} else {
+				sub = l.pattern(fp.Pat, ft)
+			}
+			rp.Fields = append(rp.Fields, core.FieldPat{Name: fp.Name, Pat: sub})
+		}
+		return rp
+	case *ast.ConPat:
+		ref := l.info.Cons[p]
+		if ref == nil {
+			l.fail("unresolved constructor pattern %s", p.Con.Name)
+			return &core.WildcardPat{Typed: core.Typed{T: t}}
+		}
+		cp := &core.ConPat{Typed: core.Typed{T: t}, Con: core.ConRef{Ty: ref.ADT, Variant: ref.Variant}}
+		if p.Fields != nil {
+			// Record-form `.C { f, f: p }`: normalize to positional in declared field
+			// order, so the same field-binding path serves both forms.
+			vd, ok := l.variantDef(ref)
+			if !ok {
+				l.fail("no variant def for %s.%s", ref.ADT, ref.Variant)
+				return cp
+			}
+			provided := map[string]*ast.FieldPat{}
+			for _, fp := range p.Fields {
+				provided[fp.Name] = fp
+			}
+			for i, fname := range vd.FieldNames {
+				ft := types.Type(types.Unit)
+				if i < len(vd.Fields) {
+					ft = vd.Fields[i]
+				}
+				switch fp := provided[fname]; {
+				case fp == nil:
+					cp.Args = append(cp.Args, &core.WildcardPat{Typed: core.Typed{T: ft}})
+				case fp.Pat == nil: // punned `{ f }` binds f
+					cp.Args = append(cp.Args, &core.BindPat{Typed: core.Typed{T: ft}, Name: fname})
+				default:
+					cp.Args = append(cp.Args, l.pattern(fp.Pat, ft))
+				}
+			}
+			return cp
+		}
+		fieldTypes := l.variantFieldTypes(ref)
+		for i, sub := range p.Args {
+			ft := types.Type(types.Unit)
+			if i < len(fieldTypes) {
+				ft = fieldTypes[i]
+			}
+			cp.Args = append(cp.Args, l.pattern(sub, ft))
+		}
+		return cp
+	default:
+		l.fail("unsupported pattern %T", p)
+		return &core.WildcardPat{Typed: core.Typed{T: t}}
+	}
+}
+
+// litPatText is the core text of a literal pattern (bools may lack a lexeme).
+func litPatText(p *ast.LitPat) string {
+	switch p.Kind {
+	case token.TRUE:
+		return "true"
+	case token.FALSE:
+		return "false"
+	default:
+		return p.Lit
+	}
+}
+
+func (l *lifter) symbolOf(e *ast.Ident) core.Symbol {
+	kind := core.SymUnknown
+	if id, ok := l.info.Idents[e]; ok {
+		kind = symbolKind(id.Kind)
+	}
+	sym := core.Symbol{Name: e.Name, Kind: kind}
+	if kind == core.SymTopFn {
+		sym.Stem = l.stem // a same-file top-level function (for file-qualified naming)
+	}
+	return sym
+}
+
+func (l *lifter) unit() core.Expr {
+	return &core.Lit{Typed: core.Typed{T: types.Unit}, Kind: core.LitUnit, Text: "()"}
+}
+
+// exportLevel maps a method's `pub` flag directly to its export level. Methods do
+// NOT obey the package-facade rule that governs top-level names (exportOf): a method
+// is reached through its owner type, never as a package-level `stem::item`, so its
+// Go name is always exported and its level follows `pub` alone. Top-level functions,
+// types, interfaces, and aliases use exportOf (the facade set) instead.
+func exportLevel(pub bool) core.ExportLevel {
+	if pub {
+		return core.External
+	}
+	return core.Internal
+}
+
+func symbolKind(k typecheck.IdentKind) core.SymbolKind {
+	switch k {
+	case typecheck.IdentLocal:
+		return core.SymLocal
+	case typecheck.IdentParam:
+		return core.SymParam
+	case typecheck.IdentFunc:
+		return core.SymTopFn
+	case typecheck.IdentBuiltin:
+		return core.SymBuiltin
+	default:
+		return core.SymUnknown
+	}
+}
+
+// litText is the literal's core text. Bool literals may carry no lexeme in the
+// surface node, so spell them explicitly; all others keep their verbatim text.
+func litText(e *ast.Literal) string {
+	switch e.Kind {
+	case token.TRUE:
+		return "true"
+	case token.FALSE:
+		return "false"
+	default:
+		return e.Lit
+	}
+}
+
+func litKind(k token.Kind) core.LitKind {
+	switch k {
+	case token.INT:
+		return core.LitInt
+	case token.FLOAT:
+		return core.LitFloat
+	case token.STRING:
+		return core.LitString
+	case token.BYTE:
+		return core.LitByte
+	case token.TRUE, token.FALSE:
+		return core.LitBool
+	default:
+		return core.LitUnit
+	}
+}
+
+func unOp(k token.Kind) (core.UnOp, bool) {
+	switch k {
+	case token.MINUS:
+		return core.Neg, true
+	case token.BANG:
+		return core.Not, true
+	case token.STAR:
+		return core.Deref, true
+	case token.AMP:
+		return core.Ref, true
+	default:
+		return 0, false
+	}
+}
+
+func binOp(k token.Kind) (core.BinOp, bool) {
+	switch k {
+	case token.PLUS:
+		return core.Add, true
+	case token.MINUS:
+		return core.Sub, true
+	case token.STAR:
+		return core.Mul, true
+	case token.SLASH:
+		return core.Quo, true
+	case token.PERCENT:
+		return core.Rem, true
+	case token.EQ:
+		return core.Eq, true
+	case token.NEQ:
+		return core.Ne, true
+	case token.LT:
+		return core.Lt, true
+	case token.LE:
+		return core.Le, true
+	case token.GT:
+		return core.Gt, true
+	case token.GE:
+		return core.Ge, true
+	case token.ANDAND:
+		return core.And, true
+	case token.OROR:
+		return core.Or, true
+	case token.AMP:
+		return core.BitAnd, true
+	case token.PIPE:
+		return core.BitOr, true
+	case token.CARET:
+		return core.BitXor, true
+	case token.SHL:
+		return core.Shl, true
+	case token.SHR:
+		return core.Shr, true
+	default:
+		return 0, false
+	}
+}

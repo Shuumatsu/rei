@@ -4,7 +4,7 @@ import (
 	gotypes "go/types"
 	"testing"
 
-	"rei.dev/compiler/types"
+	"rei.dev/compiler/typing/types"
 )
 
 // emptyPkg builds a bare *Package suitable for exercising the mapType/mapSignature

@@ -3,7 +3,7 @@ package stdlib
 import (
 	"testing"
 
-	"rei.dev/compiler/ast"
+	"rei.dev/compiler/syntax/ast"
 )
 
 // TestModulesParse checks the embedded prelude (option, result) loads from the

@@ -8,16 +8,16 @@ import (
 	"os"
 	"path/filepath"
 
-	"rei.dev/compiler/ast"
-	"rei.dev/compiler/codegen"
-	"rei.dev/compiler/core"
-	"rei.dev/compiler/diag"
-	"rei.dev/compiler/elaborate"
+	"rei.dev/compiler/backend/codegen"
+	"rei.dev/compiler/base/diag"
+	"rei.dev/compiler/base/source"
+	"rei.dev/compiler/base/token"
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/parser"
-	"rei.dev/compiler/source"
-	"rei.dev/compiler/token"
-	"rei.dev/compiler/typecheck"
+	"rei.dev/compiler/ir/core"
+	"rei.dev/compiler/ir/elaborate"
+	"rei.dev/compiler/syntax/ast"
+	"rei.dev/compiler/syntax/parser"
+	"rei.dev/compiler/typing/typecheck"
 )
 
 // Result holds everything a CLI command needs after a compile stage.
