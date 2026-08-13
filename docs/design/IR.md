@@ -1,9 +1,9 @@
 # rei — the intermediate representations (rationale and implementation status)
 
 > **Status: non-normative.** This is the companion design document to rei's two staged
-> protocols and their shared external form, each specified normatively elsewhere:
+> protocols and their shared interchange form, each specified normatively elsewhere:
 > `docs/spec/AST.md` (the surface tree), `docs/spec/CORE.md` (core), and
-> `docs/spec/SEXPR.md` (the encoding both are written in). Where this document and a
+> `docs/spec/INTERCHANGE.md` (the encoding both are written in). Where this document and a
 > specification disagree, the specification governs.
 >
 > This document adds what a specification should not contain: the **rationale** for the
@@ -94,7 +94,7 @@ An interchange format cannot hide any of that. If core must survive `encode`/`de
 cannot be relied on, and a fact the back end needs but the format does not carry shows up
 as a failing round-trip rather than as a subtle coupling. `CORE.md` §5 law 3 —
 `translate(dec(enc(M))) = translate(M)`, byte for byte — is therefore not a serialization
-feature; it is the *test for decoupling*, and the reason the external form is specified at
+feature; it is the *test for decoupling*, and the reason the interchange form is specified at
 all.
 
 The project already has one working instance of this pattern: the `.d.rei` module
@@ -173,7 +173,7 @@ The rei-authored self-host mirrors the Go compiler's representations one-for-one
 
 Now that `CORE.md` is normative, this table states an **obligation**, not a resemblance:
 both are implementations of one specified representation, and the two must be checkable
-against each other. `CORE.md` §5's external form is what makes that possible — the same
+against each other. `CORE.md` §5's interchange form is what makes that possible — the same
 module, encoded by either implementation, must produce the same text.
 
 ---
@@ -240,17 +240,17 @@ elaboration and represent the result structurally. This also removes the
 that a violation convicts the elaborator at the boundary instead of surfacing as
 uncompilable Go or a back-end panic.
 
-### 6.5 No external form (`SEXPR.md` §3)
+### 6.5 No interchange form (`INTERCHANGE.md` §3)
 
-`SEXPR.md` requires each protocol to have an encoder **and a decoder**, satisfying its
+`INTERCHANGE.md` requires each protocol to have an encoder **and a decoder**, satisfying its
 three laws, through **one** shared codec. None of that holds:
 
 - Core has no codec at all, so no law is tested — including consumer invariance, the
   operative test of decoupling.
 - The surface tree has `ast.Print`, an encoder with no decoder. It is already used as
   recorded expectations (`parser/testdata/parse/*.sexp`), which is exactly the job
-  `SEXPR.md` §1.1's `spans` elision set exists for — but with no decoder it is a debugging
-  aid, not an external form.
+  `INTERCHANGE.md` §2.1's `spans` elision set exists for — but with no decoder it is a debugging
+  aid, not an interchange form.
 - The package interface's `.d.rei` codec is the one that *does* satisfy its laws
   (`decode ∘ encode = identity`, proven by test) — and it is a third, separate
   implementation of the same encoding.
@@ -281,4 +281,4 @@ rule          a protocol package imports no phase package;
 ```
 
 A test asserting these edges is what keeps the decoupling from decaying, in the same way
-`SEXPR.md` §2's consumer-invariance law is what proves it exists in the first place.
+`INTERCHANGE.md` §1's consumer-invariance law is what proves it exists in the first place.

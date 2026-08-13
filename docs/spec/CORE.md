@@ -4,7 +4,7 @@
 > defines **core**: the typed intermediate representation that every rei implementation
 > produces from the surface syntax and consumes to generate code. It specifies **rei v1**.
 > Together with `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface
-> tree), `STATICS.md` (static semantics), `SEXPR.md` (the external form), `DYNAMICS.md`
+> tree), `STATICS.md` (static semantics), `INTERCHANGE.md` (the interchange form), `DYNAMICS.md`
 > (dynamic semantics, by translation to Go) and `MODULES.md` (the module system) it is the
 > authoritative definition of the language.
 >
@@ -546,13 +546,13 @@ it is meant to catch arise from inputs tests do not contain.
 
 ---
 
-## 5. External form
+## 5. Interchange form
 
-Core's external form is `SEXPR.md`, with node names and field order taken from §1. Types
+Core's interchange form is `INTERCHANGE.md`, with node names and field order taken from §1. Types
 are encoded as `STATICS.md` §2's `τ` under the same scheme. No elision set applies: core
 carries no positions, so there is nothing to elide.
 
-The laws of `SEXPR.md` §2 are what make this document testable rather than aspirational.
+The laws of `INTERCHANGE.md` §1 are what make this document testable rather than aspirational.
 Round-trip is how §2.2.1 and §2.2.4 are checked — a type holding solver state cannot be
 encoded, and a value with pointer identity cannot be compared. Consumer invariance, with
 `translate` as the consumer and byte-for-byte identical Go as equality, is how §4.2's
@@ -572,7 +572,7 @@ An implementation of rei conforms to this document iff:
 1. `elaborate` discharges §4.1 — its output is §3-well-formed whenever it succeeds.
 2. `translate` discharges §4.2 — total on §3-well-formed core, consulting nothing else.
 3. A decision procedure for §3 exists and is runnable on the production path (§4.3).
-4. The external form satisfies §5's three laws.
+4. The interchange form satisfies §5's three laws.
 5. No representation of the program's meaning is maintained alongside core. A consumer of
    core is given core and nothing more: the facts of §1 and §2 are the whole contract, so
    a side-table keyed by surface syntax, a solver state, or a target-naming decision

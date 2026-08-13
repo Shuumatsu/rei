@@ -4,8 +4,8 @@
 > defines the **module system**: modules, packages, files, namespaces, the `::`/`.`
 > distinction, visibility, imports, and their translation to Go. Together with
 > `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface tree),
-> `STATICS.md` (static semantics), `CORE.md` (the core representation), `SEXPR.md` (the
-> external form), and `DYNAMICS.md` (dynamic semantics) it is the authoritative definition
+> `STATICS.md` (static semantics), `CORE.md` (the core representation), `INTERCHANGE.md` (the
+> interchange form), and `DYNAMICS.md` (dynamic semantics) it is the authoritative definition
 > of **rei v1**.
 >
 > Passages marked **Note** are non-normative. Where a companion design document

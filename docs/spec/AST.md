@@ -4,7 +4,7 @@
 > defines the **surface tree**: the representation a rei implementation produces from source
 > text and consumes to type-check, elaborate, and serve editor tooling. It specifies **rei
 > v1**. Together with `GRAMMAR.md` (lexical and syntactic structure), `STATICS.md` (static
-> semantics), `CORE.md` (the core representation), `SEXPR.md` (the external form),
+> semantics), `CORE.md` (the core representation), `INTERCHANGE.md` (the interchange form),
 > `DYNAMICS.md` (dynamic semantics) and `MODULES.md` (the module system) it is the
 > authoritative definition of the language.
 >
@@ -208,14 +208,14 @@ belongs in §2 or the consumer is reaching into a phase that does not owe it any
 
 ---
 
-## 5. External form
+## 5. Interchange form
 
-The surface tree's external form is `SEXPR.md`, with node names and field order taken from
-§1 — that is, from the grammar productions. The `spans` elision set (`SEXPR.md` §1.1)
+The surface tree's interchange form is `INTERCHANGE.md`, with node names and field order taken from
+§1 — that is, from the grammar productions. The `spans` elision set (`INTERCHANGE.md` §2.1)
 applies to §2.1's position fields, and is the form intended for reading a tree and for
 recorded expectations.
 
-The laws of `SEXPR.md` §2 are what make §3 and §4.1 testable rather than aspirational:
+The laws of `INTERCHANGE.md` §1 are what make §3 and §4.1 testable rather than aspirational:
 round-trip is how "positions are on every node" is checked, and consumer invariance — with
 elaboration as the consumer — is how "the tree carries everything its consumers need" is
 checked.
@@ -228,8 +228,8 @@ An implementation conforms iff:
 
 1. Its tree is the image of `GRAMMAR.md` §9 (§1), carries §2's fields, and satisfies §3.
 2. `parse` discharges §4.1, totality included.
-3. Its external form discharges `SEXPR.md` §3 — a decoder included, so that an encoder is
-   not mistaken for an external form.
+3. Its interchange form discharges `INTERCHANGE.md` §3 — a decoder included, so that an encoder is
+   not mistaken for an interchange form.
 4. No consumer of core reaches back into this tree, and no representation of the program's
    meaning is maintained alongside it except as noted: a fact keyed by surface syntax is
    legitimate **only** for editor tooling, never on the path to code generation

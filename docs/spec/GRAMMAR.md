@@ -3,7 +3,7 @@
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **lexical structure and concrete syntax** of the language. It specifies
 > **rei v1**. Together with `AST.md` (the surface tree), `STATICS.md` (static semantics),
-> `CORE.md` (the core representation), `SEXPR.md` (the external form), `DYNAMICS.md`
+> `CORE.md` (the core representation), `INTERCHANGE.md` (the interchange form), `DYNAMICS.md`
 > (dynamic semantics, by translation to Go), and `MODULES.md` (the module system) it is the
 > authoritative definition of the language.
 >

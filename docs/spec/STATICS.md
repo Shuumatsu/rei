@@ -4,7 +4,7 @@
 > defines the **static semantics** (well-formedness and typing) of the language. It is
 > the source of truth for the type checker and specifies **rei v1**. Together with
 > `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface tree), `CORE.md`
-> (the core representation), `SEXPR.md` (the external form), `DYNAMICS.md` (dynamic
+> (the core representation), `INTERCHANGE.md` (the interchange form), `DYNAMICS.md` (dynamic
 > semantics, by translation to Go), and `MODULES.md` (the module system) it is the
 > authoritative definition of the language.
 >
