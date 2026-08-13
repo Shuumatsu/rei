@@ -1,19 +1,10 @@
 # rei — the core intermediate representation
 
-> **Status: normative.** This document is part of the rei language specification and
-> defines **core**: the typed intermediate representation that every rei implementation
-> produces from the surface syntax and consumes to generate code. It specifies **rei v1**.
-> Together with `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface
-> tree), `STATICS.md` (static semantics), `INTERCHANGE.md` (the interchange form), `DYNAMICS.md`
-> (dynamic semantics, by translation to Go) and `MODULES.md` (the module system) it is the
-> authoritative definition of the language.
+> **Status: normative.** This document is part of the rei language specification and defines **core**: the typed intermediate representation that every rei implementation produces from the surface syntax and consumes to generate code. It specifies **rei v1**. Together with `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface tree), `STATICS.md` (static semantics), `INTERCHANGE.md` (the interchange form), `DYNAMICS.md` (dynamic semantics, by translation to Go) and `MODULES.md` (the module system) it is the authoritative definition of the language.
 >
-> Passages marked **Note** are non-normative. Companion design and rationale documents
-> are non-normative; where such a document disagrees with this specification, this
-> specification governs. `docs/design/IR.md` is the rationale companion to this document.
+> Passages marked **Note** are non-normative. Companion design and rationale documents are non-normative; where such a document disagrees with this specification, this specification governs. `docs/design/IR.md` is the rationale companion to this document.
 
-Core is a **contract, not an implementation detail.** It is the sole interface between a
-rei front end and a rei back end:
+Core is the interface between a rei front end and a rei back end:
 
 ```
 surface AST ──elaborate(⇝)──▶ core ──translate(⟦·⟧)──▶ Go source ──go build──▶ binary
@@ -21,26 +12,13 @@ surface AST ──elaborate(⇝)──▶ core ──translate(⟦·⟧)──�
              DYNAMICS.md §1
 ```
 
-`STATICS.md` types the surface language; `DYNAMICS.md` §1 defines the elaboration that
-produces core and §2–§5 the translation that consumes it. This document defines core
-itself: its syntax (§1), its type language (§2), when a core program is **well-formed**
-(§3), the obligations of the two transforms that meet at it (§4), and its **external
-form** (§5), which is what makes conformance checkable across implementations.
+`STATICS.md` types the surface language; `DYNAMICS.md` §1 defines the elaboration that produces core and §2–§5 the translation that consumes it. This document defines core itself: its syntax (§1), its type language (§2), when a core program is **well-formed** (§3), the obligations of the two transforms that meet at it (§4), and its interchange form (§5).
 
-Because core is a contract, adding, removing, or re-shaping a node is a change **to this
-specification**, not a refactor. rei is pre-v1 and promises no stability, so such changes
-are expected; what the contract requires is that they land here first, and that every
-implementation then follow.
+Adding, removing, or re-shaping a node is a change **to this specification**. rei is pre-v1, so such changes are expected; the requirement is that they land here first and that every implementation then follow.
 
-**Notation.** As `STATICS.md` §1, with these additions. In this document `e`, `s`, `p`,
-`d` range over **core** expressions, statements, patterns and declarations; `e_s` denotes
-a surface expression where the two must be distinguished. `ty(e)` is the type a core node
-**carries** (§3); `⟨τ̄⟩` is a type-argument vector. `Σ`, `Ξ`, `Γ` are the contexts of §3.2.
+**Notation.** As `STATICS.md` §1, with these additions. In this document `e`, `s`, `p`, `d` range over **core** expressions, statements, patterns and declarations; `e_s` denotes a surface expression where the two must be distinguished. `ty(e)` is the type a core node **carries** (§3); `⟨τ̄⟩` is a type-argument vector. `Σ`, `Ξ`, `Γ` are the contexts of §3.2.
 
-Core is **fully annotated**: every expression and pattern carries its type. Its judgments
-therefore *verify* a given typing rather than infer one — they are syntax-directed and
-decidable (§3.7). This is the property that makes core independently checkable, and the
-reason a back end may treat any state §3 forbids as impossible.
+Core is **fully annotated**: every expression and pattern carries its type. Its judgments therefore *verify* a given typing rather than infer one — they are syntax-directed and decidable (§3.7). This property is what makes core independently checkable, and it is why a back end may treat any state §3 forbids as impossible.
 
 ---
 
@@ -65,23 +43,17 @@ v   ::= variant(C, f̄ld, record?)                    one ADT constructor
 fld ::= field(f, τ)                                 a declared field
 m   ::= method(χ, m, ρ, τ_self, ā, x̄:τ̄, τ_r, b)     method definition
 mσ  ::= methodsig(m, ρ, x̄:τ̄, τ_r)                   interface method signature
-ρ   ::= self | &self | &mut self                    receiver kind (§2.2.2)
+ρ   ::= self | &self | &mut self                    receiver kind (§2.2)
 χ   ::= file | internal | external                  export level (MODULES.md §6)
 a   ::= typaram(a, K)                               a type parameter and its bounds
 b   ::= block(s̄, e?)                                a body: a block (§1.3)
 ```
 
-`stem` is the **defining file stem** of a declaration: the fact of which file in the
-package declares it. It exists because a package is the concatenation of its files
-(`MODULES.md` §4) and two files may declare the same name at different visibility.
-`stem` is a fact about the program; the naming *policy* that turns a stem into a target
-identifier is specified in `MODULES.md` §9, belongs to the back end, and **must not**
-appear in core.
+`stem` is the **defining file stem** of a declaration: which file in the package declares it. A package is the concatenation of its files (`MODULES.md` §4), and two files may declare the same name at different visibility. `stem` is a fact about the program; the naming *policy* that turns a stem into a target identifier is specified in `MODULES.md` §9 and belongs to the back end.
 
 ### 1.2 Expressions
 
-Every expression node carries its type (§3). Fields are listed in their **canonical
-order**, which §5 encodes.
+Every expression node carries its type (§3). Fields are listed in their **canonical order**, which §5 encodes.
 
 ```
 e ::= var(sym, ⟨τ̄⟩)                    resolved value reference
@@ -114,9 +86,7 @@ sym ::= symbol(mod?, N, stem?, ς)       a resolved value name
 cref::= conref(mod?, D, C)              a resolved constructor
 ```
 
-`mod` is the **rei module path** of a cross-module reference, empty for a local or
-same-package name. It is a fact about the program; the selector or import alias used in
-emitted code is the back end's choice (`MODULES.md` §9, `DYNAMICS.md` §3).
+`mod` is the **rei module path** of a cross-module reference, empty for a local or same-package name. It is a fact about the program; the selector or import alias used in emitted code is the back end's choice (`MODULES.md` §9, `DYNAMICS.md` §3).
 
 ### 1.3 Statements
 
@@ -128,11 +98,7 @@ s ::= let(p, μ, e)       bind an irrefutable pattern (§3.5)
 lv ::= var(…) | select(lv, f) | index(lv, e) | tuplefield(lv, n) | unary(*, lv)
 ```
 
-`lv` is the l-value grammar: the subset of §1.2 admissible on the left of `assign`,
-mirroring the places of `STATICS.md` §10. `μ` is that statement's mutability tier: `mut`
-corresponds to the surface `let mut x`, and by `KS-Let` (§3.4) it is admissible only on a
-single binder, exactly as in `STATICS.md` §8. The tier is retained rather than erased
-because `KS-Assign` needs it (§2.2.2).
+`lv` is the l-value grammar: the subset of §1.2 admissible on the left of `assign`, mirroring the places of `STATICS.md` §10. `μ` is that statement's mutability tier: `mut` corresponds to the surface `let mut x`, and by `KS-Let` (§3.4) it is admissible only on a single binder, as in `STATICS.md` §8. `KS-Assign` reads the tier (§2.2).
 
 ### 1.4 Patterns
 
@@ -151,51 +117,31 @@ p ::= wild                       _
 fp ::= fieldpat(f, p)            a field pattern; the surface pun { f } is expanded to { f: bind(f) }
 ```
 
-> **Note.** Compiling `match` to a decision tree — so that core patterns reduce to *test*
-> and *bind* primitives — is a possible future simplification of this section. It is
-> **not** part of rei v1: the algebraic pattern set above is normative, and exhaustiveness
-> is decided on the surface tree (`STATICS.md` §9.2).
+> **Note.** Compiling `match` to a decision tree, so that core patterns reduce to *test* and *bind* primitives, is a possible future simplification of this section. rei v1 uses the algebraic pattern set above, and exhaustiveness is decided on the surface tree (`STATICS.md` §9.2).
 
 ### 1.5 What core does not contain
 
-§1.2–§1.4 is the complete node inventory: a surface form absent from it has **no** core
-representation, so its absence is structural rather than a convention an implementation
-must remember to uphold. Which surface forms those are, and what each becomes, is
-`DYNAMICS.md` §1 — the elimination table is not repeated here.
+§1.2–§1.4 is the complete node inventory: a surface form absent from it has **no** core representation, so its absence is structural rather than a convention an implementation upholds. `DYNAMICS.md` §1 gives those surface forms and what each becomes.
 
-Three eliminations that §1.2's inventory implies but `DYNAMICS.md` §1 does not name:
+Three eliminations follow from §1.2's inventory:
 
-- **The `::` vs `.` distinction disappears.** A path member is a `var`/`app`, a projection
-  is a `select`/`dispatch`; core has no flag recording which the programmer wrote.
-- **`binary` is only for operators the target has natively on the operand type.** An
-  operator that needs a capability method is an `app`/`dispatch` to that method
-  (`K-Binary`, §3.3).
-- **Every implicit conversion is explicit.** `Dynamic` boxing, FFI nil-wrapping and
-  interface widening are a `coerce` whose carried type is the target; an implicit
-  `&`/`&mut`/`*` is a `unary`.
+- **The `::` vs `.` distinction disappears.** A path member is a `var`/`app`, a projection is a `select`/`dispatch`; core records no flag for which the programmer wrote.
+- **`binary` is only for operators the target has natively on the operand type.** An operator that needs a capability method is an `app`/`dispatch` to that method (`K-Binary`, §3.3).
+- **Every implicit conversion is explicit.** `Dynamic` boxing, FFI nil-wrapping and interface widening are a `coerce` whose carried type is the target; an implicit `&`/`&mut`/`*` is a `unary`.
 
 ### 1.6 Imported types
 
-`foreigntype` carries the shape of a type declared in **another** rei package that this
-module constructs, matches, or derives over, so that translation needs no access to the
-defining package's source. It is identified by the pair (module path, type name) — never
-by a target-language name.
+`foreigntype` carries the shape of a type declared in **another** rei package that this module constructs, matches, or derives over, so that translation needs no access to the defining package's source. It is identified by the pair (module path, type name).
 
-### 1.7 Literals carry values, not lexemes
+### 1.7 Literals carry values
 
 ```
 κ_ℓ ::= int | float | string | byte | bool | unit
 ```
 
-A `lit` node carries a **decoded value** ν of the kind κ_ℓ: an integer, a floating-point
-value, a sequence of bytes, a byte, a boolean, or nothing. Core holds **no source text**.
-Consequently lexical concerns — escape decoding, raw-string handling, digit separators,
-radix prefixes, and range validation — are discharged during lexing and elaboration
-(`GRAMMAR.md`), never by a consumer of core.
+A `lit` node carries a **decoded value** ν of the kind κ_ℓ: an integer, a floating-point value, a sequence of bytes, a byte, a boolean, or nothing. Core holds **no source text**. Lexical concerns — escape decoding, raw-string handling, digit separators, radix prefixes, and range validation — are discharged during lexing and elaboration (`GRAMMAR.md`).
 
-> **Note.** A builtin whose surface form requires the raw lexeme — for example splitting a
-> format literal at its interpolation holes — must perform that split during elaboration
-> and represent the result structurally. It cannot recover the lexeme from core.
+> **Note.** A builtin whose surface form requires the raw lexeme, such as splitting a format literal at its interpolation holes, performs that split during elaboration and represents the result structurally (`AST.md` §2.4).
 
 ---
 
@@ -203,66 +149,30 @@ radix prefixes, and range validation — are discharged during lexing and elabor
 
 ### 2.1 Grammar
 
-Core's types are `STATICS.md` §2's `τ`, and its bounds are that document's `K` and `κ`.
-The grammar is not restated here: §2.2 is the **complete** delta, so anything §2.2 does not
-list is identical in both languages, by construction rather than by comparison.
+Core's types are `STATICS.md` §2's `τ`, and its bounds are that document's `K` and `κ`. §2.2 is the complete delta, so anything §2.2 does not list is identical in both languages.
 
-### 2.2 Differences from the surface type language
+### 2.2 Relation to the surface type language
 
-These are the **normative** differences from `STATICS.md` §2. Each is a property an
-implementation must establish before it may claim to have produced core.
+Each item below is a property an implementation establishes before it may claim to have produced core.
 
-They are governed by one criterion, and elaboration may not erase anything else:
+Erasure is governed by one criterion:
 
-> **A distinction may be erased only if no judgment of §3 and no rule of `DYNAMICS.md`
-> §2–§5 mentions it.**
+> **A distinction is erased only if no judgment of §3 and no rule of `DYNAMICS.md` §2–§5 mentions it.**
 
-Core is a typed calculus, not merely a lowering step: it states its own typing rules
-(§3) and must be re-checkable against them without consulting the surface tree. A
-distinction one of those rules needs is therefore **program information**, and dropping it
-would make the corresponding rule unstatable — so "the target does not need it" is *not*
-sufficient grounds for erasure. `Meta` (§2.2.1) is erased because it is not a distinction
-in the program at all but state in the solver; a scheme (§2.2.3) is not erased but
-relocated; sugar (§1.5) is erased because §3 and `DYNAMICS.md` define every judgment on
-its expansion instead.
+Core is a typed calculus: it states its own typing rules (§3) and is re-checkable against them without consulting the surface tree. A distinction one of those rules needs is program information, and erasing it would make the corresponding rule unstatable.
 
-**2.2.1 No unification variables.** The surface type language is inhabited, during
-inference, by unification variables (`STATICS.md` §12). Core's is **not**. There is no
-metavariable form anywhere in §2, so a core type is a finished value: comparable structurally,
-serializable (§5), and independent of any solver state. Elaboration must therefore
-resolve every type it records; an unresolved type is a failure of elaboration, reported
-against surface syntax, and never a core node.
+**2.2.1 No unification variables.** The surface type language is inhabited, during inference, by unification variables (`STATICS.md` §12). Core's is not: there is no metavariable form anywhere in §2, so a core type is a finished value — comparable structurally, encodable (§5), and independent of any solver state. Elaboration resolves every type it records; an unresolved type is a failure of elaboration, reported against surface syntax.
 
-**2.2.2 Mutability is kept.** Core retains both reference forms, `&τ` and `&mut τ`, the
-`mut` tier on bindings (§1.3), and all three receiver kinds (§1.1) — even though
-`DYNAMICS.md` §2 erases `&mut τ` to the same Go pointer as `&τ`. Two rules need the
-distinction and would otherwise be unstatable:
+**2.2.2 Mutability is retained.** Core carries both reference forms, `&τ` and `&mut τ`, the `mut` tier on bindings (§1.3), and all three receiver kinds (§1.1), while `DYNAMICS.md` §2 erases `&mut τ` to the same Go pointer as `&τ`. Two rules mention the distinction:
 
-- `KS-Assign` and `K-Unary` (§3.3, §3.4) are sound only under the mutability
-  side-condition of `STATICS.md` §10: writing through a `&τ`, or to an immutable binding,
-  is ill-formed core. Without the distinction core could not say so, and — because Go has
-  no immutable reference — a violation would translate to Go that compiles and silently
-  mutates. Nothing downstream would catch it.
-- `DYNAMICS.md` §3 gives `&mut self` a Go **pointer** receiver and `self`/`&self` a value
-  receiver, so the receiver kind is load-bearing for translation as well.
+- `KS-Assign` and `K-Unary` (§3.3, §3.4) are sound under the mutability side-condition of `STATICS.md` §10: writing through a `&τ`, or to an immutable binding, is ill-formed core. Go has no immutable reference, so such a write translates to Go that compiles and mutates; §3.4 is where it is decided.
+- `DYNAMICS.md` §3 gives `&mut self` a Go **pointer** receiver and `self`/`&self` a value receiver, so the receiver kind is load-bearing for translation.
 
-This is the criterion above doing its work: erasure follows from what the rules need, not
-from what the target happens to represent identically.
+**2.2.3 No schemes.** `σ ::= ∀ā. Q ⇒ τ` is not a core type. Quantification is a **declaration form**: the `ā` of a `fn`, `type`, `interface`, `impl` method, or `alias` (§1.1), each `typaram(a, K)` carrying its bounds. Instantiation is **explicit**: the `⟨τ̄⟩` on `var`, `app` and `dispatch`. Nothing in core is implicitly polymorphic.
 
-**2.2.3 No schemes.** `σ ::= ∀ā. Q ⇒ τ` is not a core type. Quantification exists only as
-a **declaration form**: the `ā` of a `fn`, `type`, `interface`, `impl` method, or `alias`
-(§1.1), each `typaram(a, K)` carrying its bounds. Instantiation is correspondingly
-**explicit**: the `⟨τ̄⟩` on `var`, `app` and `dispatch`. Nothing in core is implicitly
-polymorphic.
+**2.2.4 Type parameters are identified by name.** Within a declaration, `a` denotes the `typaram` of that name in scope. Core assigns type variables no identity beyond their name, and bounds are recorded per name. Two core types are equal iff they are structurally equal.
 
-**2.2.4 Type parameters are identified by name.** Within a declaration, `a` denotes the
-`typaram` of that name in scope. Core assigns type variables no identity beyond their
-name, and bounds are recorded per name. Two core types are equal iff they are
-structurally equal.
-
-**2.2.5 Aliases are expanded at every use.** A `using` alias never appears as a type in
-core; each use is replaced by its target. An `alias` **declaration** survives (§1.1) only
-so that an importing package can be shown the alias (`MODULES.md` §6.2).
+**2.2.5 Aliases are expanded at every use.** A `using` alias never appears as a type in core; each use is replaced by its target. An `alias` **declaration** survives (§1.1) so that an importing package can be shown the alias (`MODULES.md` §6.2).
 
 ### 2.3 Type arguments
 
@@ -270,30 +180,19 @@ so that an importing package can be shown the alias (`MODULES.md` §6.2).
 ⟨τ̄⟩ ::= ⟨⟩ | ⟨τ₁,…,τₙ⟩ | elided
 ```
 
-A type-argument vector is one of three things, and the distinction is normative:
+A type-argument vector is one of three things:
 
 - `⟨⟩` — the reference is not generic; there is nothing to instantiate.
-- `⟨τ̄⟩` — the instantiation, **fully solved**, in the order of the callee's type
-  parameters. `n` must equal the callee's parameter count.
-- `elided` — the front end has *deliberately* delegated instantiation to the target
-  language's own inference. This is a choice the front end records, not the residue of an
-  unfinished one.
+- `⟨τ̄⟩` — the instantiation, **fully solved**, in the order of the callee's type parameters. `n` equals the callee's parameter count.
+- `elided` — the front end has delegated instantiation to the target language's own inference. This is a choice the front end records.
 
-An implementation must not encode "instantiation unknown" as a partially solved vector:
-by §2.2.1 there is no form for an unsolved type, so a vector is either complete or
-`elided`.
+By §2.2.1 there is no form for an unsolved type, so a vector is either complete or `elided`.
 
-> **Note.** `elided` exists because Go infers type arguments at a call site and emitting
-> them is often noise (`DYNAMICS.md` §7). It is a statement about output style. Whether a
-> given call elides is an implementation choice; that it is *recorded as such* is not.
+> **Note.** `elided` exists because Go infers type arguments at a call site and emitting them is often noise (`DYNAMICS.md` §7). Whether a given call elides is an implementation choice; that it is recorded as such is not.
 
 ### 2.4 Type well-formedness  `Σ; Ξ ⊢ τ ok`
 
-Well-formedness is `STATICS.md` §4 (`WF-*`) and entailment is `STATICS.md` §5 (`E-*`),
-both read over §2's type language. Core **adds no rule and changes none**: §2.2's differences
-remove forms and relocate quantification, neither of which any `WF-*`/`E-*` premise
-mentions, and elaboration does not alter bounds. The rules are therefore not restated
-here — `STATICS.md` is their single source of truth.
+Well-formedness is `STATICS.md` §4 (`WF-*`) and entailment is `STATICS.md` §5 (`E-*`), both read over §2's type language. Core adds no rule and changes none: §2.2's differences remove forms and relocate quantification, neither of which any `WF-*`/`E-*` premise mentions, and elaboration does not alter bounds.
 
 ---
 
@@ -301,21 +200,13 @@ here — `STATICS.md` is their single source of truth.
 
 ### 3.1 The invariants
 
-A core module is **well-formed** when four properties hold. They are what a consumer of
-core is entitled to assume, and what `§4`'s `Lint` decides.
+A core module is **well-formed** when five properties hold. They are what a consumer of core is entitled to assume, and what `§4`'s `Lint` decides.
 
-1. **Fully typed.** Every expression and pattern carries a type; that type is `ok` (§2.4)
-   and is justified by the rules of §3.3–§3.6.
-2. **Resolved.** Every `symbol` has a known kind `ς` and names something in `Σ` or `Γ`;
-   every `conref` names a declared variant of a declared type; every `select` names a
-   declared field of its receiver's type.
-3. **No sugar.** Guaranteed structurally by §1.5: the eliminated forms have no node.
-4. **No solver state.** Guaranteed structurally by §2.2.1: no type in core can be an
-   unsolved variable, and no type-argument vector can be partially solved (§2.3).
-5. **Mutability-sound.** Every `assign`, and every reference formed at type `&mut τ`,
-   satisfies `mut(·)` (§3.3, §3.4). This
-   is listed separately from (1) because it is the one discipline the target cannot
-   re-check on our behalf: Go has no immutable reference, so a violation compiles.
+1. **Fully typed.** Every expression and pattern carries a type; that type is `ok` (§2.4) and is justified by the rules of §3.3–§3.6.
+2. **Resolved.** Every `symbol` has a known kind `ς` and names something in `Σ` or `Γ`; every `conref` names a declared variant of a declared type; every `select` names a declared field of its receiver's type.
+3. **No sugar.** Structural, by §1.5: the eliminated forms have no node.
+4. **No solver state.** Structural, by §2.2.1: no type in core is an unsolved variable, and no type-argument vector is partially solved (§2.3).
+5. **Mutability-sound.** Every `assign`, and every reference formed at type `&mut τ`, satisfies `mut(·)` (§3.3, §3.4). This is listed separately from (1) because it is the one discipline the target cannot re-check: Go has no immutable reference, so a violation compiles.
 
 ### 3.2 Contexts
 
@@ -328,8 +219,7 @@ core is entitled to assume, and what `§4`'s `Lint` decides.
 
 ### 3.3 Expressions
 
-The judgment is `Σ;Ξ;Γ ⊢ e ✓`, read "`e` is well-formed core". It presupposes the
-carried type `ty(e)` and checks it; it never computes one.
+The judgment is `Σ;Ξ;Γ ⊢ e ✓`, read "`e` is well-formed core". It presupposes the carried type `ty(e)` and checks it.
 
 ```
 symbol(mod,N,stem,ς) resolves in Σ∪Γ to ∀ā.Q⇒τ    ⟨τ̄⟩ instantiates ā (§2.3)    Σ;Ξ ⊨ Q[ā↦τ̄]    ty(e)=τ[ā↦τ̄]
@@ -397,9 +287,7 @@ ty(e) = D<τ̄>, a record with declared fields f̄:τ̄_f in order    f̄i cover
 Σ;Ξ;Γ ⊢ block(s̄, e_r) ✓                                      Σ;Ξ;Γ ⊢ block(s̄, ·) ✓
 ```
 
-`tuple`, `slicelit`, `slice`, `index` and `unary` are congruence cases: each operand is
-`✓`, and the carried type is the one `STATICS.md` §7 assigns the corresponding surface
-form. Two further rules are not congruences and are stated:
+`tuple`, `slicelit`, `slice` and `index` are congruence cases: each operand is `✓`, and the carried type is the one `STATICS.md` §7 assigns the corresponding surface form. Two further rules are stated:
 
 ```
 ⊗ is available natively on ty(e₁) in the target (DYNAMICS.md §2)
@@ -413,10 +301,7 @@ form. Two further rules are not congruences and are stated:
 Σ;Ξ;Γ ⊢ unary(⊙, e_x) ✓
 ```
 
-`K-Binary` is the operator discipline of §1.5 made a rule: an operator the target does
-not have on that type is not representable as `binary`, so an implementation cannot emit
-one by accident. This is where `STATICS.md` §13 (Go-typeability) is discharged for
-operators.
+`K-Binary` makes the operator discipline of §1.5 a rule: an operator the target lacks on that type has no `binary` representation. This is where `STATICS.md` §13 (Go-typeability) is discharged for operators.
 
 ### 3.4 Statements  `Σ; Ξ; Γ ⊢ s ⊣ Γ'`
 
@@ -434,35 +319,17 @@ lv ∈ the l-value grammar (§1.3)   Σ;Ξ;Γ ⊢ lv ✓   Γ ⊢ mut(lv)   Σ;�
 Σ;Ξ;Γ ⊢ exprstmt(e) ⊣ Γ
 ```
 
-`mut(lv)` and the place judgment `▷ place` are `STATICS.md` §10, read over §1.3's l-value
-grammar; they are not restated here. `μ(Γ_p)` tiers the pattern's binders: `mut` for
-`μ = mut`, `imm` otherwise.
+`mut(lv)` and the place judgment `▷ place` are `STATICS.md` §10, read over §1.3's l-value grammar. `μ(Γ_p)` tiers the pattern's binders: `mut` for `μ = mut`, `imm` otherwise.
 
-This is the rule §2.2.2 exists for. Because Go has no immutable reference, a violation of
-`mut(lv)` does **not** surface as a Go compile error — it becomes a silent mutation. It is
-therefore precisely the class of defect that must be decided here, at the boundary, rather
-than left to the target.
-
-`Γ ⊕ Γ_p` is update-with-shadowing (`STATICS.md` §8): a later binding shadows an earlier
-one, possibly at a different type. Resolving shadowing into distinct target identifiers is
-the back end's obligation (`DYNAMICS.md` §5), not a core-level renaming.
+`Γ ⊕ Γ_p` is update-with-shadowing (`STATICS.md` §8): a later binding shadows an earlier one, possibly at a different type. Resolving shadowing into distinct target identifiers is the back end's obligation (`DYNAMICS.md` §5).
 
 ### 3.5 Patterns  `Σ; Ξ ⊢ p ⇐ τ ⊣ Γ'`
 
-Pattern typing is `STATICS.md` §9.1 with the resolutions of §1.4 already performed: a
-`conpat` carries its `conref` (no contextual form to resolve) and a punned field is
-expanded. `orpat` requires an identical binding set and types across all alternatives.
-The binders within one pattern are distinct.
+Pattern typing is `STATICS.md` §9.1 with the resolutions of §1.4 already performed: a `conpat` carries its `conref`, and a punned field is expanded. `orpat` requires an identical binding set and types across all alternatives. The binders within one pattern are distinct.
 
-A pattern is **irrefutable** iff it is `wild`, `bind`, an `aspat` whose inner pattern is
-irrefutable, a `tuplepat` all of whose elements are, a `recordpat` all of whose field
-patterns are, or a `conpat` whose type has exactly one variant and whose arguments all
-are. `litpat`, `slicepat` and `orpat` are refutable, as is any `conpat` on a type with
-more than one variant.
+A pattern is **irrefutable** iff it is `wild`, `bind`, an `aspat` whose inner pattern is irrefutable, a `tuplepat` all of whose elements are, a `recordpat` all of whose field patterns are, or a `conpat` whose type has exactly one variant and whose arguments all are. `litpat`, `slicepat` and `orpat` are refutable, as is any `conpat` on a type with more than one variant.
 
-**Irrefutability is required by `KS-Let`.** A refutable pattern in a binding position is
-ill-formed core, not a condition for a consumer to detect: `translate` binds a `let`
-without a failure path (`DYNAMICS.md` §4).
+`KS-Let` admits an irrefutable pattern only: `translate` binds a `let` without a failure path (`DYNAMICS.md` §4).
 
 ### 3.6 Declarations and modules
 
@@ -476,22 +343,13 @@ without a failure path (`DYNAMICS.md` §4).
 Σ ⊢ method(χ, m, ρ, τ_self, b̄, x̄:τ̄, τ_r, b) ✓        where τ_ρ = τ_self / &τ_self / &mut τ_self per ρ
 ```
 
-`type`, `interface` and `alias` declarations are `ok` iff every type they mention is `ok`
-under their own parameters (§2.4) and their shape obligations of `STATICS.md` §11 hold. A
-`reexport`'s target must be `✓` and resolve to a function. A **module** is well-formed iff
-every declaration is, every `import` path is in `Σ`, and each `foreigntype` (§1.6) agrees
-with the shape `Σ` records for that type.
+`type`, `interface` and `alias` declarations are `ok` iff every type they mention is `ok` under their own parameters (§2.4) and their shape obligations of `STATICS.md` §11 hold. A `reexport`'s target is `✓` and resolves to a function. A **module** is well-formed iff every declaration is, every `import` path is in `Σ`, and each `foreigntype` (§1.6) agrees with the shape `Σ` records for that type.
 
-Core does **not** restate the coherence conditions of `STATICS.md` §11 (no duplicate
-constructor; at most one method of a name per type). They are surface-level conditions on
-`Σ`, and `Σ` is unchanged by elaboration.
+The coherence conditions of `STATICS.md` §11 — no duplicate constructor, at most one method of a name per type — are surface-level conditions on `Σ`, which elaboration does not alter.
 
 ### 3.7 Decidability
 
-Every judgment of §3 is decidable, and deciding it requires no unification: each rule's
-premises are equalities between **given** types (§3.1.1, §2.2.1), lookups in `Σ`/`Ξ`/`Γ`,
-and structural recursion into strictly smaller nodes. `Lint` (§4.3) is therefore a total
-decision procedure for well-formedness, not an approximation of one.
+Every judgment of §3 is decidable without unification: each rule's premises are equalities between **given** types (§3.1, §2.2.1), lookups in `Σ`/`Ξ`/`Γ`, and structural recursion into strictly smaller nodes. `Lint` (§4.3) is therefore a total decision procedure for well-formedness.
 
 ---
 
@@ -503,19 +361,12 @@ decision procedure for well-formedness, not an approximation of one.
 elaborate : surface module × Σ  ⇀  core module
 ```
 
-Elaboration is defined by `DYNAMICS.md` §1 and is type-directed: it consults
-`STATICS.md`. Its obligations toward this document are:
+Elaboration is defined by `DYNAMICS.md` §1 and is type-directed: it consults `STATICS.md`. Its obligations toward this document are:
 
-1. **Well-formedness.** When it succeeds, its output satisfies §3. This is a
-   post-condition of the front end, not a hope about it.
-2. **Totality on well-typed input.** If `⊢ P ok` (`STATICS.md` §11) then `elaborate(P)`
-   is defined.
-3. **Diagnostics stay on the surface.** Core carries no source positions, by §1. Every
-   diagnostic is emitted during elaboration, against surface syntax, so a message names
-   what the programmer wrote (`f $ x`) and never its elaboration.
-4. **Nothing deferred.** Every choice §1.5 lists as eliminated, and every type §2.2.1
-   requires solved, is settled here. Elaboration may not leave a decision for its
-   consumer to repeat.
+1. **Well-formedness.** When it succeeds, its output satisfies §3. This is a post-condition of the front end.
+2. **Totality on well-typed input.** If `⊢ P ok` (`STATICS.md` §11) then `elaborate(P)` is defined.
+3. **Diagnostics stay on the surface.** Core carries no source positions, by §1. Every diagnostic is emitted during elaboration, against surface syntax, so a message names what the programmer wrote (`f $ x`).
+4. **Nothing deferred.** Every choice §1.5 lists as eliminated, and every type §2.2.1 requires solved, is settled here.
 
 ### 4.2 `translate` — the consumer
 
@@ -525,43 +376,23 @@ translate : core module → target source
 
 Translation is defined by `DYNAMICS.md` §2–§5. Its obligations are:
 
-1. **Totality on well-formed core.** `translate` is a total function on modules
-   satisfying §3. Every node kind of §1 has a translation.
-2. **No re-derivation.** It may not recompute a fact core already carries, and may not
-   consult the surface tree — it has no access to one.
-3. **Every impossibility cites a rule.** Where a back end rules a state out — a panic, an
-   `unreachable`, an exhaustive `switch` with no default — §3 must **forbid** that state.
-   An invariant a back end relies on but §3 does not decide is a conformance defect in
-   this specification or in the back end, and must be fixed in one of them rather than
-   documented in a comment.
+1. **Totality on well-formed core.** `translate` is a total function on modules satisfying §3. Every node kind of §1 has a translation.
+2. **No re-derivation.** It recomputes no fact core already carries, and it has no access to the surface tree.
+3. **Every impossibility cites a rule.** Where a back end rules a state out — a panic, an `unreachable`, an exhaustive `switch` with no default — §3 forbids that state. An invariant a back end relies on is decided by §3.
 
 ### 4.3 `Lint` — the decision procedure
 
-An implementation must provide a decision procedure for §3 over a core module, and must
-be able to run it on the production path (behind a diagnostic flag at minimum). Its
-purpose is to locate a defect at the boundary it originates from: a `Lint` failure
-convicts the front end, whereas a malformed target program convicts the back end. A
-procedure exercised only by tests does not discharge this obligation, because the states
-it is meant to catch arise from inputs tests do not contain.
+An implementation provides a decision procedure for §3 over a core module, runnable on the production path (behind a diagnostic flag at minimum). Its purpose is to locate a defect at the boundary it originates from: a `Lint` failure convicts the front end, and a malformed target program convicts the back end. Running it only under test leaves the states it catches — which arise from inputs tests do not contain — undetected.
 
 ---
 
 ## 5. Interchange form
 
-Core's interchange form is `INTERCHANGE.md`, with node names and field order taken from §1. Types
-are encoded as `STATICS.md` §2's `τ` under the same scheme. No elision set applies: core
-carries no positions, so there is nothing to elide.
+Core's interchange form is `INTERCHANGE.md`, with node names and field order taken from §1. Types are encoded as `STATICS.md` §2's `τ` under the same scheme. No elision set applies: core carries no positions.
 
-The laws of `INTERCHANGE.md` §1 are what make this document testable rather than aspirational.
-Round-trip is how §2.2.1 and §2.2.4 are checked — a type holding solver state cannot be
-encoded, and a value with pointer identity cannot be compared. Consumer invariance, with
-`translate` as the consumer and byte-for-byte identical Go as equality, is how §4.2's
-"no re-derivation" is checked.
+The laws of `INTERCHANGE.md` §1 make this document testable. Round-trip checks §2.2.1 and §2.2.4: a type holding solver state has no encoding, and a value with pointer identity is not comparable. Consumer invariance, with `translate` as the consumer and byte-for-byte identical Go as equality, checks §4.2's "no re-derivation".
 
-**Note.** That last law is the operative test of this whole document. If it holds, core is
-a protocol: a front end and a back end can be developed, tested and replaced
-independently, and two implementations of rei can be checked against each other by
-comparing core rather than output.
+> **Note.** That last law is the operative property of this document. Under it, a front end and a back end are developed, tested and replaced independently, and two implementations of rei are checked against each other by comparing core rather than output.
 
 ---
 
@@ -572,11 +403,7 @@ An implementation of rei conforms to this document iff:
 1. `elaborate` discharges §4.1 — its output is §3-well-formed whenever it succeeds.
 2. `translate` discharges §4.2 — total on §3-well-formed core, consulting nothing else.
 3. A decision procedure for §3 exists and is runnable on the production path (§4.3).
-4. The interchange form satisfies §5's three laws.
-5. No representation of the program's meaning is maintained alongside core. A consumer of
-   core is given core and nothing more: the facts of §1 and §2 are the whole contract, so
-   a side-table keyed by surface syntax, a solver state, or a target-naming decision
-   reachable from core is a conformance failure.
+4. The interchange form satisfies `INTERCHANGE.md` §1's laws.
+5. Core is the whole contract given to a consumer of core: the facts of §1 and §2. A side-table keyed by surface syntax, a solver state, or a target-naming decision reachable from core is a conformance failure.
 
-Obligations 1–2 are how this document meets `STATICS.md` §13 and `DYNAMICS.md` §8: those
-soundness obligations are properties of `translate` over core that satisfies §3.
+Obligations 1–2 are how this document meets `STATICS.md` §13 and `DYNAMICS.md` §8: those soundness obligations are properties of `translate` over core that satisfies §3.
