@@ -18,6 +18,17 @@ type coreLintEnv struct{ variants map[string]bool }
 
 func (e coreLintEnv) VariantExists(cr core.ConRef) bool { return e.variants[cr.Ty+"."+cr.Variant] }
 
+// VariantCount counts the variants recorded for cr's owning type (CORE.md §3.5).
+func (e coreLintEnv) VariantCount(cr core.ConRef) int {
+	n := 0
+	for k := range e.variants {
+		if strings.HasPrefix(k, cr.Ty+".") {
+			n++
+		}
+	}
+	return n
+}
+
 func buildLintEnv(m *core.Module) coreLintEnv {
 	env := coreLintEnv{variants: map[string]bool{
 		"Option.Some": true, "Option.None": true, "Result.Ok": true, "Result.Err": true,
@@ -390,5 +401,30 @@ pub fn scale(x: Float, k: Float) -> Float {
 		if !strings.Contains(got, want) {
 			t.Errorf("emitted Go missing %q; full output:\n%s", want, got)
 		}
+	}
+}
+
+// TestCorePipelineMutability is the behavioral gate for CORE.md §3.4: elaborate must
+// produce core whose writes satisfy mut(lv), which requires the explicit deref through a
+// `&mut` receiver (§1.5) — `c.value = …` on `c: &mut Counter` is a write *through the
+// reference*, and only the deref node says so. runCore lints, so a missing deref or a
+// missing mut tier fails here rather than becoming Go that compiles and silently mutates.
+func TestCorePipelineMutability(t *testing.T) {
+	src := `type Counter = { value: Int }
+
+fn bump(c: &mut Counter) -> Unit {
+    c.value = c.value + 1;
+}
+
+fn main() -> Unit {
+    let mut total = 0;
+    total = total + 5;
+    total += 2;
+    print_int(total)
+}
+`
+	out := runCoreProgram(t, src)
+	if strings.TrimSpace(out) != "7" {
+		t.Errorf("want stdout 7, got %q", out)
 	}
 }

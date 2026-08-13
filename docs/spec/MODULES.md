@@ -3,8 +3,9 @@
 > **Status: normative.** This document is part of the rei language specification. It
 > defines the **module system**: modules, packages, files, namespaces, the `::`/`.`
 > distinction, visibility, imports, and their translation to Go. Together with
-> `GRAMMAR.md` (lexical and syntactic structure), `STATICS.md` (static semantics), and
-> `DYNAMICS.md` (dynamic semantics) it is the authoritative definition of **rei v1**.
+> `GRAMMAR.md` (lexical and syntactic structure), `STATICS.md` (static semantics),
+> `CORE.md` (the core intermediate representation), and `DYNAMICS.md` (dynamic semantics)
+> it is the authoritative definition of **rei v1**.
 >
 > Passages marked **Note** are non-normative. Where a companion design document
 > (`docs/design/*`) disagrees with this specification, this specification governs.

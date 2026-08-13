@@ -1,8 +1,9 @@
 // Package core is the rei-authored typed core calculus: the desugared, fully
 // resolved intermediate representation that elaboration emits from the surface AST
 // (package ast) and that code generation lowers to Go —
-// `surface ──elaborate(⇝)──▶ core ──translate(⟦·⟧)──▶ Go` (docs/design/IR.md,
-// DYNAMICS.md §1).
+// `surface ──elaborate(⇝)──▶ core ──translate(⟦·⟧)──▶ Go`. Core is specified
+// normatively by docs/spec/CORE.md; this package must conform to it (CORE.md §5
+// makes the two implementations comparable). Rationale: docs/design/IR.md.
 //
 // Core speaks the smallest language it can. Every sugar of the surface grammar is
 // gone — no `|>`, `$`, `if let`, `use`, `unsafe`, ascription, parentheses, field

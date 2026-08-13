@@ -1,6 +1,7 @@
-// Package core is the reified typed intermediate representation of rei
-// (docs/design/IR.md, docs/spec/DYNAMICS.md §1). It sits between the surface
-// syntax tree (syntax/ast) and Go code generation:
+// Package core is the reified typed intermediate representation of rei, specified
+// normatively by docs/spec/CORE.md; remaining deviations are recorded in
+// docs/design/IR.md §6. It sits between the surface syntax tree (syntax/ast) and Go
+// code generation:
 //
 //	surface AST ──elaborate──▶ core (typed) ──translate──▶ Go
 //
@@ -15,7 +16,7 @@
 // Node representation follows the syntax/ast convention: each node kind is its
 // own struct implementing a sealed interface (Expr/Stmt/Pattern/Decl/TypeBody).
 // Every Expr and Pattern embeds Typed and so answers Ty(); the invariant "every
-// node is fully typed and resolved" is checked by Lint (IR.md §5).
+// node is fully typed and resolved" is decided by Lint (CORE.md §3, §4.3).
 package core
 
 import "rei.dev/compiler/typing/types"

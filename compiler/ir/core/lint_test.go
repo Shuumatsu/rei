@@ -15,6 +15,17 @@ func (e testEnv) VariantExists(cr core.ConRef) bool {
 	return e.variants[cr.Ty+"."+cr.Variant]
 }
 
+// VariantCount counts the keys recorded for cr's owning type.
+func (e testEnv) VariantCount(cr core.ConRef) int {
+	n := 0
+	for k := range e.variants {
+		if strings.HasPrefix(k, cr.Ty+".") {
+			n++
+		}
+	}
+	return n
+}
+
 func intLit(v string) *core.Lit {
 	return &core.Lit{Typed: core.Typed{T: types.Int}, Kind: core.LitInt, Text: v}
 }
@@ -109,4 +120,76 @@ func errsString(errs []error) string {
 		parts[i] = e.Error()
 	}
 	return strings.Join(parts, "\n")
+}
+
+// TestLintRejectsImmutableAssign: `let x = 1; x = 2` writes to an imm binding, which
+// mut(lv) forbids (CORE.md §3.4). Go has no immutable reference, so nothing downstream
+// would catch this — Lint is the only place it can be caught.
+func TestLintRejectsImmutableAssign(t *testing.T) {
+	x := core.Symbol{Name: "x", Kind: core.SymLocal}
+	xref := func() *core.Var { return &core.Var{Typed: core.Typed{T: types.Int}, Sym: x} }
+	body := &core.Block{
+		Typed: core.Typed{T: types.Int},
+		Stmts: []core.Stmt{
+			&core.Let{Pat: &core.BindPat{Typed: core.Typed{T: types.Int}, Name: "x"}, Init: intLit("1")},
+			&core.Assign{LValue: xref(), Value: intLit("2")},
+		},
+		Result: xref(),
+	}
+	errs := core.Lint(mod1(body), testEnv{})
+	if !hasErr(errs, "not a mutable place") {
+		t.Fatalf("want a mutable-place violation, got %v", errs)
+	}
+	// The same module with `let mut x` is clean: the tier is what decides it.
+	body.Stmts[0].(*core.Let).Mut = true
+	if errs := core.Lint(mod1(body), testEnv{}); len(errs) != 0 {
+		t.Fatalf("let mut should lint clean, got %v", errs)
+	}
+}
+
+// TestLintRejectsRefutableLet: a literal pattern cannot fail-safely bind, and translate
+// panics on one (CORE.md §3.5, §4.2.3) — so Lint must decide it.
+func TestLintRejectsRefutableLet(t *testing.T) {
+	body := &core.Block{
+		Typed: core.Typed{T: types.Int},
+		Stmts: []core.Stmt{
+			&core.Let{
+				Pat:  &core.LitPat{Typed: core.Typed{T: types.Int}, Kind: core.LitInt, Text: "1"},
+				Init: intLit("1"),
+			},
+		},
+		Result: intLit("0"),
+	}
+	if errs := core.Lint(mod1(body), testEnv{}); !hasErr(errs, "refutable pattern") {
+		t.Fatalf("want a refutable-pattern violation, got %v", errs)
+	}
+}
+
+// TestLintRejectsNonLValue: only the l-value grammar of CORE.md §1.3 may sit left of an
+// assign.
+func TestLintRejectsNonLValue(t *testing.T) {
+	body := &core.Block{
+		Typed:  core.Typed{T: types.Int},
+		Stmts:  []core.Stmt{&core.Assign{LValue: intLit("1"), Value: intLit("2")}},
+		Result: intLit("0"),
+	}
+	if errs := core.Lint(mod1(body), testEnv{}); !hasErr(errs, "not an l-value") {
+		t.Fatalf("want an l-value violation, got %v", errs)
+	}
+}
+
+// mod1 wraps a body as the sole declaration of a module.
+func mod1(body *core.Block) *core.Module {
+	return &core.Module{Path: "m", Decls: []core.Decl{
+		&core.FnDecl{Stem: "m", Name: "f", Result: types.Int, Body: body},
+	}}
+}
+
+func hasErr(errs []error, substr string) bool {
+	for _, e := range errs {
+		if strings.Contains(e.Error(), substr) {
+			return true
+		}
+	}
+	return false
 }

@@ -1302,7 +1302,7 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 			Elts: t.exprs(e.Elems),
 		}
 	case *core.TupleField:
-		return sel(t.expr(e.Recv), "F"+strconv.Itoa(e.Index))
+		return sel(t.selBase(e.Recv), "F"+strconv.Itoa(e.Index))
 	case *core.Record:
 		var elts []goast.Expr
 		for _, fi := range e.Fields {
@@ -1310,7 +1310,7 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 		}
 		return &goast.CompositeLit{Type: t.goType(e.Ty()), Elts: elts}
 	case *core.Select:
-		return sel(t.expr(e.Recv), exported(e.Name))
+		return sel(t.selBase(e.Recv), exported(e.Name))
 	case *core.RecordUpd:
 		return t.recordUpd(e)
 	case *core.Con:
@@ -1334,7 +1334,7 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 	case *core.Downcast:
 		return t.downcast(e)
 	case *core.Coerce:
-		if c, ok := typesys.Force(e.To).(*typesys.Con); ok && c.Name == "Dynamic" {
+		if c, ok := typesys.Force(e.Ty()).(*typesys.Con); ok && c.Name == "Dynamic" {
 			return call(ident("any"), t.expr(e.X)) // box a concrete value into Dynamic
 		}
 		return t.expr(e.X) // interface widening / other coercions Go performs implicitly
@@ -1451,6 +1451,18 @@ func (t *transCtx) debugPrintf(args []core.Expr) goast.Expr {
 		expr = &goast.BinaryExpr{X: &goast.BinaryExpr{X: expr, Op: gotoken.ADD, Y: hole}, Op: gotoken.ADD, Y: strLit(segs[i])}
 	}
 	return stderrWrite(expr)
+}
+
+// selBase lowers a selector receiver, eliding one explicit core deref: Go's selector
+// dereferences a pointer implicitly, so `(*c).Value` would be noise where `c.Value` is
+// the same program (DYNAMICS.md §7). The deref exists in core because mut(lv) is stated
+// over it (CORE.md §3.4); choosing not to print it is the back end's call. Index and
+// slice receivers are NOT elided — Go cannot index through a pointer to a slice.
+func (t *transCtx) selBase(e core.Expr) goast.Expr {
+	if u, ok := e.(*core.Unary); ok && u.Op == core.Deref {
+		return t.expr(u.X)
+	}
+	return t.expr(e)
 }
 
 // exprs lowers a slice of core expressions.

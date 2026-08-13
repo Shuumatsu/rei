@@ -2,7 +2,7 @@
 // mirror of typesys (STATICS.md §2). It is the single source of truth for the
 // types shared by the checker, the core calculus (package core), and code
 // generation — the core tree annotates every node with a Type from here, so there
-// is no second, syntactic type representation (docs/design/IR.md §2). Like the Go
+// is no second, syntactic type representation (CORE.md §2). Like the Go
 // original there is no generalization: schemes come only from top-level `fn`
 // annotations, and locals are monomorphic.
 

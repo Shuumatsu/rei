@@ -2,9 +2,9 @@
 
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **lexical structure and concrete syntax** of the language. It specifies
-> **rei v1**. Together with `STATICS.md` (static semantics), `DYNAMICS.md` (dynamic
-> semantics, by translation to Go), and `MODULES.md` (the module system) it is the
-> authoritative definition of the language.
+> **rei v1**. Together with `STATICS.md` (static semantics), `CORE.md` (the core
+> intermediate representation), `DYNAMICS.md` (dynamic semantics, by translation to Go),
+> and `MODULES.md` (the module system) it is the authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this

@@ -773,9 +773,12 @@ non-nil and wants to skip the wrap. Explicit, greppable, rare.
 - **Two trees, one boundary.** Codegen does not consume the surface AST directly: the
   compiler is `surface AST ──elaborate──▶ core (typed) ──translate──▶ Go`, where
   `elaborate` removes all sugar and resolves every type-directed choice, and `translate` is
-  a total fold over the small core calculus. The representations and the elaboration
-  boundary are described in `docs/design/IR.md` (normative pipeline: `docs/spec/DYNAMICS.md`
-  §1).
+  a total fold over the small core calculus. Core is **part of the language
+  specification**, not an implementation detail: `docs/spec/CORE.md` defines its syntax,
+  its type language, its well-formedness, the contracts of both transforms, and its
+  external form; `docs/spec/DYNAMICS.md` §1 and §2–§5 define the transforms themselves.
+  `docs/design/IR.md` is the non-normative rationale and records where the implementation
+  does not yet conform.
 
 ---
 

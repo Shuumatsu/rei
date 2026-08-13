@@ -2,9 +2,9 @@
 
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **dynamic semantics** of the language, given by translation to Go. It
-> specifies **rei v1**. Together with `GRAMMAR.md` (lexical and syntactic structure) and
-> `STATICS.md` (static semantics) and `MODULES.md` (the module system) it is the
-> authoritative definition of the language.
+> specifies **rei v1**. Together with `GRAMMAR.md` (lexical and syntactic structure),
+> `STATICS.md` (static semantics), `CORE.md` (the core intermediate representation) and
+> `MODULES.md` (the module system) it is the authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this
@@ -13,16 +13,20 @@
 rei has **no standalone operational semantics.** The meaning of a rei program `P` is the
 behavior of the Go program `⟦P⟧` under Go's own semantics. This document defines
 **elaboration** (surface → core) and **code generation** (core → Go); where a code-
-generation implementation disagrees with these rules, these rules govern.
+generation implementation disagrees with these rules, these rules govern. The
+intermediate representation the two transforms meet at — its syntax, its type language,
+and when it is well-formed — is defined by `CORE.md`; this document defines the
+transforms, not their subject.
 
 Pipeline:
 
 ```
 surface AST ──elaborate(⇝)──▶ core (typed) ──translate(⟦·⟧)──▶ Go source ──go build──▶ binary
+              STATICS.md          CORE.md         §2–§5
 ```
 
 `elaborate` removes sugar and inserts auto-ref using the types from `STATICS.md`; `⟦·⟧`
-is a total function on well-typed core. The meaning principle is:
+is a total function on **well-formed** core (`CORE.md` §3). The meaning principle is:
 
 > For well-typed `P`, the observable behavior of `P` **is** the behavior of
 > `⟦elaborate(P)⟧`.
@@ -39,7 +43,9 @@ type; `x̂` is the Go identifier chosen for rei binding `x` (after shadow-renami
 ## 1. Elaboration (surface → core)  `e ⇝ e'`
 
 Elaboration is type-directed (it consults `STATICS.md`). It eliminates the following
-surface forms so that code generation never sees them.
+surface forms so that code generation never sees them. None of them has a core
+representation (`CORE.md` §1.5), so their absence downstream is structural rather than a
+convention; the full set of obligations elaboration owes its output is `CORE.md` §4.1.
 
 **Pipes.** `x |> f(a, …) ⇝ f(x, a, …)` and `x |> f ⇝ f(x)`. Left-associative, so
 `x |> f |> g ⇝ g(f(x))`.
@@ -53,6 +59,15 @@ surface forms so that code generation never sees them.
 
 **Auto-ref / auto-deref.** A method call `e.m(…)` whose receiver kind differs from `e`'s
 type is wrapped: insert `&e` / `&mut e` or `*e` to match (`STATICS.md` §10).
+
+**Auto-deref of a projection base.** A projection whose base is a reference derefs it:
+`e.f ⇝ (*e).f`, and likewise for `e[i]`, `e[lo..hi]` and `e.n`, when `e : &τ` or `&mut τ`.
+This is not cosmetic. `STATICS.md` §10's `mut(lv)` reaches a reference only through the
+`*lv'` case, so a write like `c.value = …` on `c : &mut Counter` is well-formed **only** as
+`(*c).value = …`; without the deref the write appears to be to the immutable binding `c`.
+Making it explicit is what lets `CORE.md` §3.4 decide the write instead of deferring it to
+Go, which — having no immutable reference — would accept either form. A back end may still
+print the Go selector without the deref, since Go performs it implicitly (§7).
 
 **`use` — the monadic flattener.** `use p₁,…,pₙ <- f(ā)` followed by the rest of the block
 `k` elaborates to a call passing `k` as a trailing closure:
@@ -77,14 +92,17 @@ error (`GRAMMAR.md` §10), so elaboration always has a continuation `k`.
 
 ## 2. Type translation  `⟦τ⟧` (core rei type → Go type)
 
-| rei `τ` | `⟦τ⟧` |
+The domain of `⟦·⟧` is the **core** type language (`CORE.md` §2), not the surface one:
+every type is solved and every instantiation is explicit.
+
+| core `τ` | `⟦τ⟧` |
 |---|---|
 | `Int Float String Bool Byte Unit` | `int float64 string bool byte struct{}` |
 | `Slice<τ>` | `[]⟦τ⟧` |
 | `Map<κ,τ>` | `map[⟦κ⟧]⟦τ⟧` |
 | `(τ₁,…,τₙ)` | `TupleN[⟦τ₁⟧,…,⟦τₙ⟧]` (generated, §3) |
 | `fn(τ̄)->τ` | `func(⟦τ̄⟧) ⟦τ⟧` |
-| `&τ`, `&mut τ` | `*⟦τ⟧` (the read/write distinction is erased — it was checked statically) |
+| `&τ`, `&mut τ` | `*⟦τ⟧` (the read/write distinction is erased **here** — it survives in core, where `CORE.md` §3.4 needs it, and is checked there) |
 | record `D<τ̄>` | `D[⟦τ̄⟧]` (a struct) |
 | ADT `D<τ̄>` | interface `D[⟦τ̄⟧]` (§3) |
 | interface `I<τ̄>` | Go interface `I[⟦τ̄⟧]` (the non-generic case is a plain `I`) |
@@ -353,7 +371,10 @@ the generated `.go` rather than the originating `.rei`. Front-end diagnostics
 ## 8. Translation soundness obligations
 
 The translation must satisfy the following (these are `STATICS.md` §13, restated as
-code-generation duties):
+code-generation duties). Each is a property of `⟦·⟧` over core that is **well-formed** in
+the sense of `CORE.md` §3; on core that is not, the translation is not required to do
+anything, which is why the well-formedness check is an obligation on the front end
+(`CORE.md` §4.1, §4.3) rather than a defensive measure in the back end.
 
 1. **Go-typeability.** `⊢ P ok` ⇒ `⟦P⟧` type-checks under `go build`. (Each `⟦τ⟧`, each
    constraint, and each generated struct/interface is well-formed Go.)

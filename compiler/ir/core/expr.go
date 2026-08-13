@@ -172,12 +172,11 @@ type Downcast struct {
 }
 
 // Coerce makes an implicit conversion explicit (DYNAMICS.md §6): Dynamic boxing,
-// FFI nil-wrapping, or interface widening. The node's Ty is the target (To is
-// kept for clarity/lint); X carries the pre-coercion value.
+// FFI nil-wrapping, or interface widening. The conversion's target is the node's own
+// Ty (CORE.md §1.2); X carries the pre-coercion value.
 type Coerce struct {
 	Typed
-	X  Expr
-	To types.Type
+	X Expr
 }
 
 // ForeignCall is a call into an imported Go package (DYNAMICS.md §6): the raw Go

@@ -3,9 +3,9 @@
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **static semantics** (well-formedness and typing) of the language. It is
 > the source of truth for the type checker and specifies **rei v1**. Together with
-> `GRAMMAR.md` (lexical and syntactic structure), `DYNAMICS.md` (dynamic semantics, by
-> translation to Go), and `MODULES.md` (the module system) it is the authoritative
-> definition of the language.
+> `GRAMMAR.md` (lexical and syntactic structure), `CORE.md` (the core intermediate
+> representation), `DYNAMICS.md` (dynamic semantics, by translation to Go), and
+> `MODULES.md` (the module system) it is the authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this
@@ -37,8 +37,11 @@ There are two typing modes (bidirectional): **synthesis** `⇒` (compute a type)
 ## 2. Abstract syntax
 
 ```
-τ ::= Int | Float | String | Bool | Byte | Unit          (base)
-    | Slice<τ> | Map<τ,τ> | (τ,…,τ)  (n≥2)                 (builtins, tuples)
+τ ::= Int | Int8 | Int16 | Int32 | Int64                 (signed integers)
+    | Uint | Uint8 | Uint16 | Uint32 | Uint64            (unsigned integers)
+    | Float | Float32 | String | Bool | Byte | Unit      (remaining base types)
+    | Dynamic                                            (Go's `any`; satisfies no κ — DYNAMICS.md §6)
+    | Slice<τ> | Map<τ,τ> | (τ,…,τ)  (n≥1)                 (builtins, tuples)
     | fn(τ,…) -> τ                                         (functions)
     | &τ | &mut τ                                          (references)
     | D<τ,…>                                               (nominal: record or ADT)

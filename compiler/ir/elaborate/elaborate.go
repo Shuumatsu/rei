@@ -22,7 +22,7 @@ import (
 // types, method signatures) directly rather than through a side table, and reads
 // each expression's type from what the checker recorded.
 //
-// It performs the six IR.md §4 jobs: name resolution (→ Symbol/typecheck.ConRef), type
+// It performs the six IR.md §3 jobs: name resolution (→ Symbol/typecheck.ConRef), type
 // annotation (→ each node's Ty), sugar removal (pipes/$/use → App/Lam), coercion
 // insertion, dispatch resolution, and normalization. It returns the core module,
 // an error naming the first construct not yet handled (so coverage grows against
@@ -558,11 +558,11 @@ func (l *lifter) stmt(s ast.Stmt) core.Stmt {
 		// coercion explicit so translate emits `any(v)`.
 		if s.Type != nil {
 			if declT := l.r.ResolveType(s.Type); isDynamic(declT) && !isDynamic(bindT) {
-				init = &core.Coerce{Typed: core.Typed{T: declT}, X: init, To: declT}
+				init = &core.Coerce{Typed: core.Typed{T: declT}, X: init}
 				bindT = declT
 			}
 		}
-		return &core.Let{Pat: l.pattern(s.Pat, bindT), Init: init}
+		return &core.Let{Mut: s.Mut, Pat: l.pattern(s.Pat, bindT), Init: init}
 	case *ast.AssignStmt:
 		return l.assign(s)
 	default:
@@ -648,7 +648,7 @@ func (l *lifter) expr(e ast.Expr) core.Expr {
 	case *ast.TupleLit:
 		return &core.Tuple{Typed: core.Typed{T: l.typeOf(e)}, Elems: l.exprs(e.Elems)}
 	case *ast.TupleField:
-		return &core.TupleField{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Index: e.Index}
+		return &core.TupleField{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.base(e.Recv), Index: e.Index}
 	case *ast.RecordLit:
 		return l.recordLit(e)
 	case *ast.RecordUpd:
@@ -671,7 +671,7 @@ func (l *lifter) expr(e ast.Expr) core.Expr {
 		if v := l.methodValue(e); v != nil {
 			return v // `Type.method` as a first-class value
 		}
-		return &core.Select{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Name: e.Name}
+		return &core.Select{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.base(e.Recv), Name: e.Name}
 	case *ast.Constructor:
 		return l.constructor(e)
 	case *ast.MatchExpr:
@@ -688,7 +688,7 @@ func (l *lifter) expr(e ast.Expr) core.Expr {
 		}
 		return &core.Unary{Typed: core.Typed{T: l.typeOf(e)}, Op: op, X: l.expr(e.X)}
 	case *ast.Index:
-		return &core.Index{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Index: l.expr(e.Index)}
+		return &core.Index{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.base(e.Recv), Index: l.expr(e.Index)}
 	case *ast.SliceLit:
 		lit := &core.SliceLit{Typed: core.Typed{T: l.typeOf(e)}, Elems: l.exprs(e.Elems)}
 		if e.HasTail {
@@ -696,7 +696,7 @@ func (l *lifter) expr(e ast.Expr) core.Expr {
 		}
 		return lit
 	case *ast.SliceExpr:
-		s := &core.Slice{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.expr(e.Recv), Inclusive: e.Inclusive}
+		s := &core.Slice{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.base(e.Recv), Inclusive: e.Inclusive}
 		if e.Low != nil {
 			s.Lo = l.expr(e.Low)
 		}
@@ -1297,6 +1297,22 @@ func litKind(k token.Kind) core.LitKind {
 		return core.LitBool
 	default:
 		return core.LitUnit
+	}
+}
+
+// base elaborates a projection receiver, inserting the explicit deref a reference
+// receiver implies: `r.f` on `r: &T` is `select(unary(*, r), f)`. Core states the deref
+// rather than leaning on Go's implicit one (CORE.md §1.5), which is what makes mut(lv)
+// decidable over core (§3.4) — `c.value = …` on `c: &mut Counter` is a write through the
+// reference, and only the deref node says so.
+func (l *lifter) base(e ast.Expr) core.Expr {
+	x := l.expr(e)
+	for {
+		r, ok := types.Force(x.Ty()).(*types.Ref)
+		if !ok {
+			return x
+		}
+		x = &core.Unary{Typed: core.Typed{T: r.Elem}, Op: core.Deref, X: x}
 	}
 }
 

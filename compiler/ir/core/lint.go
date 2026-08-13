@@ -13,23 +13,19 @@ type LintEnv interface {
 	// VariantExists reports whether cr names a real ADT variant or record
 	// constructor.
 	VariantExists(cr ConRef) bool
+	// VariantCount is how many variants cr's owning type has. A constructor pattern
+	// is irrefutable only at 1 (CORE.md §3.5).
+	VariantCount(cr ConRef) int
 }
 
-// Lint verifies the core invariants of IR.md §5 over a module and returns every
-// violation. A clean module is fully typed (every node has a solved principal
-// type), resolved (every Var has a known kind, every constructor names a real
-// variant), and free of sugar (guaranteed structurally, since the sugar node kinds
-// do not exist in this package).
+// Lint decides the well-formedness of CORE.md §3 over a module and returns every
+// violation. A clean module is fully typed, resolved, mutability-sound (§3.4), and free
+// of sugar — the last structurally, since the sugar node kinds do not exist here.
 //
-// It is a test/debug oracle, not wired into the production driver: on the live path
-// translate is a total fold over every core node kind, so a malformed node is a
-// compiler-bug invariant (it panics), not a recoverable condition a lint gate would
-// catch — and a complete LintEnv (every local, prelude, and imported variant) is
-// only assembled in tests.
-//
-// A residual unsolved metavariable is permitted only inside an App/Dispatch
-// TyArgs vector (translate drops it and lets Go infer); an unsolved principal
-// type on any node is a violation.
+// Non-conformance (docs/design/IR.md §6): §4.3 wants Lint on the production path, but a
+// complete LintEnv is only assembled in tests. And a residual unsolved metavariable is
+// still permitted inside an App/Dispatch TyArgs vector, where §2.3 wants an explicit
+// `elided`; an unsolved principal type on any node is already a violation.
 func Lint(m *Module, env LintEnv) []error {
 	l := &linter{env: env}
 	for _, d := range m.Decls {
@@ -40,11 +36,37 @@ func Lint(m *Module, env LintEnv) []error {
 
 type linter struct {
 	env  LintEnv
+	g    scope // Γ (CORE.md §3.2), threaded so mut(lv) is decidable — see place.go
 	errs []error
 }
 
 func (l *linter) errf(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Errorf(format, args...))
+}
+
+// inFrame runs body with ps bound as immutable locals in a fresh Γ frame. Parameters are
+// imm (STATICS.md §11, D-Fn); a parameter of reference type is still a mutable place
+// through its deref, which mut(lv) handles.
+func (l *linter) inFrame(ps []Param, body func()) {
+	l.g.push()
+	defer l.g.pop()
+	for _, p := range ps {
+		l.g.bind(p.Name, binding{ty: p.Ty})
+	}
+	body()
+}
+
+// recvParamType is the type `self` has inside a method body: the owner, or a reference to
+// it, per the receiver kind (CORE.md §3.6, KD-Method).
+func recvParamType(m *Method) types.Type {
+	switch m.Recv {
+	case RecvRef:
+		return &types.Ref{Elem: m.RecvType}
+	case RecvRefMut:
+		return &types.Ref{Mut: true, Elem: m.RecvType}
+	default:
+		return m.RecvType
+	}
 }
 
 // typed checks a principal type: it must be present and fully solved.
@@ -66,7 +88,7 @@ func (l *linter) decl(d Decl) {
 		}
 		l.typed(d.Result, "fn "+d.Name+" result")
 		if d.Body != nil {
-			l.expr(d.Body)
+			l.inFrame(d.Params, func() { l.expr(d.Body) })
 		}
 	case *ImplDecl:
 		for i := range d.Methods {
@@ -77,7 +99,10 @@ func (l *linter) decl(d Decl) {
 			}
 			l.typed(m.Result, "method "+m.Name+" result")
 			if m.Body != nil {
-				l.expr(m.Body)
+				// `self` is bound at the receiver kind: a &mut self body mutates through
+				// *self, which mut(lv) admits via the reference (STATICS.md §10).
+				l.inFrame(append([]Param{{Name: "self", Ty: recvParamType(m)}}, m.Params...),
+					func() { l.expr(m.Body) })
 			}
 		}
 	case *TypeDecl:
@@ -109,12 +134,27 @@ func (l *linter) typeBody(owner string, b TypeBody) {
 	}
 }
 
+// stmt checks one statement and threads its bindings into Γ (CORE.md §3.4).
 func (l *linter) stmt(s Stmt) {
 	switch s := s.(type) {
 	case *Let:
+		l.expr(s.Init) // Init is checked before the binders are in scope
 		l.pat(s.Pat)
-		l.expr(s.Init)
+		if !irrefutable(s.Pat, l.env) {
+			l.errf("Let: refutable pattern %T in a binding position", s.Pat)
+		}
+		if s.Mut {
+			if _, ok := s.Pat.(*BindPat); !ok {
+				l.errf("Let: mut on a non-binder pattern %T", s.Pat)
+			}
+		}
+		patBindings(s.Pat, s.Mut, &l.g)
 	case *Assign:
+		if !isLValue(s.LValue) {
+			l.errf("Assign: %T is not an l-value", s.LValue)
+		} else if !l.g.mutable(s.LValue) {
+			l.errf("Assign: %s is not a mutable place", describe(s.LValue))
+		}
 		l.expr(s.LValue)
 		l.expr(s.Value)
 	case *ExprStmt:
@@ -149,6 +189,9 @@ func (l *linter) expr(e Expr) {
 			l.expr(e.Hi)
 		}
 	case *Unary:
+		if e.Op == Ref && isMutRef(e.Ty()) && !l.g.mutable(e.X) {
+			l.errf("&mut: %s is not a mutable place", describe(e.X))
+		}
 		l.expr(e.X)
 	case *Binary:
 		l.expr(e.L)
@@ -170,15 +213,18 @@ func (l *linter) expr(e Expr) {
 		for _, p := range e.Params {
 			l.typed(p.Ty, "lam param "+p.Name)
 		}
-		l.expr(e.Body)
+		l.inFrame(e.Params, func() { l.expr(e.Body) })
 	case *Match:
 		l.expr(e.Scrutinee)
 		for _, arm := range e.Arms {
 			l.pat(arm.Pat)
+			l.g.push()
+			patBindings(arm.Pat, false, &l.g) // arm binders are imm (STATICS.md §9.1)
 			if arm.Guard != nil {
 				l.expr(arm.Guard)
 			}
 			l.expr(arm.Body)
+			l.g.pop()
 		}
 	case *If:
 		l.expr(e.Cond)
@@ -200,17 +246,16 @@ func (l *linter) expr(e Expr) {
 		}
 		l.expr(e.X)
 	case *Coerce:
-		if e.To == nil {
-			l.errf("Coerce: nil target type")
-		}
-		l.expr(e.X)
+		l.expr(e.X) // the target is the node's own type, already checked by l.typed above
 	case *Block:
+		l.g.push()
 		for _, s := range e.Stmts {
 			l.stmt(s)
 		}
 		if e.Result != nil {
 			l.expr(e.Result)
 		}
+		l.g.pop()
 	default:
 		l.errf("unknown expr %T", e)
 	}
