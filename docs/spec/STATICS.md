@@ -3,9 +3,10 @@
 > **Status: normative.** This document is part of the rei language specification and
 > defines the **static semantics** (well-formedness and typing) of the language. It is
 > the source of truth for the type checker and specifies **rei v1**. Together with
-> `GRAMMAR.md` (lexical and syntactic structure), `CORE.md` (the core intermediate
-> representation), `DYNAMICS.md` (dynamic semantics, by translation to Go), and
-> `MODULES.md` (the module system) it is the authoritative definition of the language.
+> `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface tree), `CORE.md`
+> (the core representation), `SEXPR.md` (the external form), `DYNAMICS.md` (dynamic
+> semantics, by translation to Go), and `MODULES.md` (the module system) it is the
+> authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this

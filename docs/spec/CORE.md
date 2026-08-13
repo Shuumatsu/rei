@@ -3,9 +3,10 @@
 > **Status: normative.** This document is part of the rei language specification and
 > defines **core**: the typed intermediate representation that every rei implementation
 > produces from the surface syntax and consumes to generate code. It specifies **rei v1**.
-> Together with `GRAMMAR.md` (lexical and syntactic structure), `STATICS.md` (static
-> semantics), `DYNAMICS.md` (dynamic semantics, by translation to Go) and `MODULES.md`
-> (the module system) it is the authoritative definition of the language.
+> Together with `GRAMMAR.md` (lexical and syntactic structure), `AST.md` (the surface
+> tree), `STATICS.md` (static semantics), `SEXPR.md` (the external form), `DYNAMICS.md`
+> (dynamic semantics, by translation to Go) and `MODULES.md` (the module system) it is the
+> authoritative definition of the language.
 >
 > Passages marked **Note** are non-normative. Companion design and rationale documents
 > are non-normative; where such a document disagrees with this specification, this
@@ -547,31 +548,18 @@ it is meant to catch arise from inputs tests do not contain.
 
 ## 5. External form
 
-Core has a **canonical external form**: a textual s-expression encoding. It exists
-because a specification whose subject cannot leave one process cannot be conformed to by
-two implementations. The same encoding serves the package interface of `MODULES.md` §8.
+Core's external form is `SEXPR.md`, with node names and field order taken from §1. Types
+are encoded as `STATICS.md` §2's `τ` under the same scheme. No elision set applies: core
+carries no positions, so there is nothing to elide.
 
-**Encoding.** A node is `(head field₁ … fieldₙ)`, where `head` is the node's name from §1
-and the fields are in the **canonical order** §1 lists. Atoms are: symbols (bare), strings
-(double-quoted, with `\"`, `\\`, `\n`, `\t`, `\r`, and `\xNN` escapes), and integers
-(decimal, optionally signed). An absent optional field is `#f`; a vector is a
-parenthesized sequence. Types are encoded by `STATICS.md` §2's `τ` under the same scheme.
-Because the encoding is a function of §1's node inventory and field order, it cannot drift
-from the syntax it encodes: changing a node changes the encoding, visibly.
+The laws of `SEXPR.md` §2 are what make this document testable rather than aspirational.
+Round-trip is how §2.2.1 and §2.2.4 are checked — a type holding solver state cannot be
+encoded, and a value with pointer identity cannot be compared. Consumer invariance, with
+`translate` as the consumer and byte-for-byte identical Go as equality, is how §4.2's
+"no re-derivation" is checked.
 
-**Laws.** Let `enc` and `dec` be the encoder and decoder. An implementation must satisfy:
-
-1. **Round-trip.** `dec ∘ enc = id` on well-formed modules — the decoded module is *equal*
-   to the original, not merely equivalent. Structural equality is available because core
-   holds no pointer identity (§2.2.4) and no solver state (§2.2.1); this law is how those
-   two properties are tested.
-2. **Canonicity.** `enc ∘ dec = id` on well-formed encodings: a module has exactly one
-   encoding, so encodings can be compared and used as golden artifacts.
-3. **Translation invariance.** `translate(dec(enc(M))) = translate(M)`, byte for byte. A
-   back end may depend on nothing that the external form does not carry.
-
-**Note.** Law 3 is the operative test of this whole document. If it holds, core is a
-protocol: a front end and a back end can be developed, tested and replaced
+**Note.** That last law is the operative test of this whole document. If it holds, core is
+a protocol: a front end and a back end can be developed, tested and replaced
 independently, and two implementations of rei can be checked against each other by
 comparing core rather than output.
 

@@ -1,16 +1,16 @@
 # rei — the intermediate representations (rationale and implementation status)
 
-> **Status: non-normative.** This is the companion design document to
-> `docs/spec/CORE.md`, which **normatively** defines core: its syntax, its type language,
-> when it is well-formed, the contracts of the transforms that meet at it, and its
-> external form. Where this document and the specification disagree, the specification
-> governs.
+> **Status: non-normative.** This is the companion design document to rei's two staged
+> protocols and their shared external form, each specified normatively elsewhere:
+> `docs/spec/AST.md` (the surface tree), `docs/spec/CORE.md` (core), and
+> `docs/spec/SEXPR.md` (the encoding both are written in). Where this document and a
+> specification disagree, the specification governs.
 >
 > This document adds what a specification should not contain: the **rationale** for the
 > representations rei uses (§1–§4), and an honest record of where the Go implementation
-> **does not yet conform** to `CORE.md` (§6). It deliberately does not restate core's node
-> inventory or its invariants — those live in `CORE.md` §1 and §3, and duplicating them
-> here would recreate the very split-brain core exists to remove.
+> **does not yet conform** (§6). It deliberately restates neither protocol's node
+> inventory nor its invariants — duplicating them here would recreate the very split-brain
+> the protocols exist to remove.
 
 The compiler is a sequence of three representations connected by two total transforms:
 
@@ -22,8 +22,8 @@ Each representation has exactly one job, and shrinks the language it speaks:
 
 | Representation | Package | Job | Keeps |
 |---|---|---|---|
-| **surface AST** | `syntax/ast` (bootstrap: `bootstrap/ast`) | **fidelity** — what the user wrote | all sugar: `\|>`, `$`, `if let`, `use`, `unsafe`, ascription, parens, field punning, contextual `.C`, the `::`/`.` distinction |
-| **core** | `ir/core` (bootstrap: `bootstrap/compiler/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its type (`CORE.md`) |
+| **surface tree** (`AST.md`) | `syntax/ast` (bootstrap: `bootstrap/ast`) | **fidelity** — what the user wrote | all sugar: `\|>`, `$`, `if let`, `use`, `unsafe`, ascription, parens, field punning, contextual `.C`, the `::`/`.` distinction |
+| **core** (`CORE.md`) | `ir/core` (bootstrap: `bootstrap/compiler/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its type |
 | **Go AST** | `go/ast`, built by `backend/codegen` | **target** | Go |
 
 The surface tree exists because the **LSP** must reason about source exactly as written:
@@ -69,8 +69,12 @@ layer.
 `Info` still exists, because the **checker** needs working state and the **LSP** needs
 facts keyed by surface syntax. What changed is its audience: it is the checker's own
 scratch space plus the LSP's surface-level index, and it is **not** on the path to code
-generation. That the LSP's needs are a third contract — surface-keyed semantic
-information — rather than a use of core is a real gap, not a resolved question (§6).
+generation. `AST.md` §4.2 settles half of that — the surface tree is the language server's
+contract, and reading it *as written* is what its fidelity fields are for. The other half
+is open: the **semantic** facts the server needs keyed by surface syntax are still the
+checker's own struct, which is why `lsp/` must import `typing/typecheck` (§6.6). That index
+is tooling rather than language, so it does not belong in a specification — but it does
+have to become a protocol package.
 
 ---
 
@@ -236,11 +240,23 @@ elaboration and represent the result structurally. This also removes the
 that a violation convicts the elaborator at the boundary instead of surfacing as
 uncompilable Go or a back-end panic.
 
-### 6.5 No external form (`CORE.md` §5)
+### 6.5 No external form (`SEXPR.md` §3)
 
-Core has no encoder, so none of §5's three laws is tested — including law 3, which is the
-operative test of decoupling. There are currently **two** s-expression implementations to
-unify: the `.d.rei` codec in `typecheck/drei.go` and `ast.Print`.
+`SEXPR.md` requires each protocol to have an encoder **and a decoder**, satisfying its
+three laws, through **one** shared codec. None of that holds:
+
+- Core has no codec at all, so no law is tested — including consumer invariance, the
+  operative test of decoupling.
+- The surface tree has `ast.Print`, an encoder with no decoder. It is already used as
+  recorded expectations (`parser/testdata/parse/*.sexp`), which is exactly the job
+  `SEXPR.md` §1.1's `spans` elision set exists for — but with no decoder it is a debugging
+  aid, not an external form.
+- The package interface's `.d.rei` codec is the one that *does* satisfy its laws
+  (`decode ∘ encode = identity`, proven by test) — and it is a third, separate
+  implementation of the same encoding.
+
+So the encoding is implemented twice, specified once, and the protocol that most needs it
+has neither half.
 
 ### 6.6 The module interface is trapped in the checker (`CORE.md` §5, §6.5)
 
@@ -265,4 +281,4 @@ rule          a protocol package imports no phase package;
 ```
 
 A test asserting these edges is what keeps the decoupling from decaying, in the same way
-`CORE.md` §5 law 3 is what proves it exists in the first place.
+`SEXPR.md` §2's consumer-invariance law is what proves it exists in the first place.
