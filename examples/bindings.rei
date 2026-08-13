@@ -1,4 +1,4 @@
-// Bindings, mutation, and blocks (GRAMMAR.md §9.3, STATICS.md §8).
+// Bindings, mutation, and blocks (SYNTAX.md §9.3, TYPING.md §8).
 //
 // `let` introduces an immutable binding; `let mut` a mutable one. A later `let`
 // of the same name *shadows* (a new binding, possibly a new type); `=` *assigns*

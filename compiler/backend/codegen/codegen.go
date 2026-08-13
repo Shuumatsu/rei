@@ -1,5 +1,5 @@
 // Package codegen translates the typed core IR (syntax/core, produced by
-// elaborate.Elaborate) into Go source — the ⟦·⟧ half of docs/spec/DYNAMICS.md §1. The
+// elaborate.Elaborate) into Go source — the ⟦·⟧ of docs/spec/CODEGEN.md. The
 // entry point is Translate (translate.go), a total fold over core; there is no
 // surface-AST walker and no typecheck.Info side-table input. It builds a real Go syntax
 // tree (go/ast) and prints it with go/format, so the output is gofmt-clean and
@@ -156,11 +156,11 @@ func exported(name string) string {
 	return b.String()
 }
 
-// goType translates a rei type to Go (DYNAMICS.md §2), tracking which runtime
+// goType translates a rei type to Go (CODEGEN.md §2), tracking which runtime
 // types (Option/Result/TupleN) the program uses so the prelude can be emitted
 // on demand.
 // goScalar maps a rei base scalar type name to its Go type, mirroring the full
-// numeric width set of DYNAMICS.md §6. Shared by goType (checked types) and
+// numeric width set of FFI.md. Shared by goType (checked types) and
 // goTypeAST (surface types) so the two never drift.
 func goScalar(name string) (goast.Expr, bool) {
 	switch name {

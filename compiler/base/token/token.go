@@ -1,6 +1,6 @@
 // Package token defines the lexical tokens of the rei language.
 //
-// Capitalization is semantically significant (GRAMMAR.md §3): an identifier
+// Capitalization is semantically significant (SYNTAX.md §3): an identifier
 // whose first rune is upper-case denotes a type or constructor (UIDENT);
 // anything else, including a leading underscore, denotes a value, variable, or
 // type variable (IDENT). The lexer records the distinction in the token Kind so
@@ -18,7 +18,7 @@ type Kind int
 const (
 	ILLEGAL Kind = iota
 	EOF
-	NEWLINE // retained for tooling stability but NEVER emitted: newlines are insignificant whitespace; statements are terminated by `;` (GRAMMAR.md §1, §7c)
+	NEWLINE // retained for tooling stability but NEVER emitted: newlines are insignificant whitespace; statements are terminated by `;` (SYNTAX.md §1, §7c)
 
 	// Identifiers & literals.
 	IDENT  // lower-case-leading or "_": values, variables, type variables, modules, fields
@@ -28,7 +28,7 @@ const (
 	STRING // both normal "…" and raw r"…"/r#"…"# strings; the literal text is kept verbatim
 	BYTE   // 'a', '\n' — a Byte literal
 
-	// Keywords with syntax and semantics in rei v1 (GRAMMAR.md §4).
+	// Keywords with syntax and semantics in rei v1 (SYNTAX.md §4).
 	keywordsStart
 	PUB
 	FN
@@ -53,7 +53,7 @@ const (
 	keywordsEnd
 
 	// Reserved keywords: recognized by the lexer and illegal as identifiers, but
-	// with no syntax or semantics in rei v1 (GRAMMAR.md §4). The parser rejects
+	// with no syntax or semantics in rei v1 (SYNTAX.md §4). The parser rejects
 	// them with a "reserved for a future version" diagnostic.
 	reservedStart
 	UNION
@@ -97,7 +97,7 @@ const (
 	ASSIGN  // =
 	DOLLAR  // $
 
-	// Multi-character operators (lexed greedily as one token, GRAMMAR.md §6).
+	// Multi-character operators (lexed greedily as one token, SYNTAX.md §6).
 	ARROW     // ->
 	LARROW    // <-
 	PIPEGT    // |>
@@ -110,7 +110,7 @@ const (
 	ANDAND    // &&
 	OROR      // ||
 	SHL       // <<
-	SHR       // >>  (left glued; the type parser splits it, GRAMMAR.md §7a)
+	SHR       // >>  (left glued; the type parser splits it, SYNTAX.md §7a)
 	PLUSEQ    // +=
 	MINUSEQ   // -=
 	STAREQ    // *=
@@ -122,7 +122,7 @@ const (
 	SHLEQ     // <<=
 	SHREQ     // >>=
 
-	// The path operator (GRAMMAR.md §7d), distinct from single COLON.
+	// The path operator (SYNTAX.md §7d), distinct from single COLON.
 	COLONCOLON // ::
 )
 
@@ -198,7 +198,7 @@ func Lookup(ident string) Kind {
 // index into the source (the LSP converts it to a UTF-16 column in position.go,
 // and the spans of the lexer/parser are compared by Offset). Line and Col are
 // 1-based and counted in bytes; the byte Col preserves the invariant
-// Offset-(Col-1)==lineStart that position.go relies on. (GRAMMAR.md §1: UTF-8.)
+// Offset-(Col-1)==lineStart that position.go relies on. (SYNTAX.md §1: UTF-8.)
 type Pos struct {
 	Offset int
 	Line   int
@@ -217,7 +217,7 @@ type Comment struct {
 }
 
 // IsDoc reports whether this is a `///` doc comment — the kind the parser attaches
-// to the following declaration (GRAMMAR.md §2). As in Rust, a run of four or more
+// to the following declaration (SYNTAX.md §2). As in Rust, a run of four or more
 // slashes (`////…`) is an ordinary comment, not documentation.
 func (c Comment) IsDoc() bool {
 	return strings.HasPrefix(c.Text, "///") && !strings.HasPrefix(c.Text, "////")

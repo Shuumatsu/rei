@@ -3,7 +3,7 @@ package ast
 import "rei.dev/compiler/base/token"
 
 // Operator-properties table: the single source of truth for operator precedence
-// and associativity, mirroring GRAMMAR.md §8. Both the Pratt parser
+// and associativity, mirroring SYNTAX.md §8. Both the Pratt parser
 // (syntax/parser) and the formatter (this package) consume it, so the precedence
 // ladder is encoded exactly once.
 //
@@ -12,7 +12,7 @@ import "rei.dev/compiler/base/token"
 // with the next level. Postfix (level 2 in §8) and atoms sit above any operator
 // here; their precedences are exposed for the formatter as PrecPostfix/PrecAtom.
 
-// Assoc is the associativity of a binary operator (GRAMMAR.md §8).
+// Assoc is the associativity of a binary operator (SYNTAX.md §8).
 type Assoc int
 
 const (
@@ -32,7 +32,7 @@ type OpInfo struct {
 	Assoc Assoc
 }
 
-// Precedence ladder (GRAMMAR.md §8), highest binds tightest. Binary levels run
+// Precedence ladder (SYNTAX.md §8), highest binds tightest. Binary levels run
 // from PrecDollar (loosest) to PrecMul (tightest); prefix, postfix, and atoms sit
 // above them.
 const (
@@ -86,7 +86,7 @@ func BinOpInfo(k token.Kind) (OpInfo, bool) {
 }
 
 // UnOpInfo returns the precedence of k as a prefix (unary) operator, or
-// ok=false if k is not a prefix operator (GRAMMAR.md §8 level 3).
+// ok=false if k is not a prefix operator (SYNTAX.md §8 level 3).
 func UnOpInfo(k token.Kind) (OpInfo, bool) {
 	switch k {
 	case token.MINUS, token.BANG, token.STAR, token.AMP:

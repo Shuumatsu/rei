@@ -11,7 +11,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// The prelude (STATICS.md §4, DYNAMICS.md §3/§5). Option and Result are built-in
+// The prelude (TYPING.md §4, CODEGEN.md §3/§5). Option and Result are built-in
 // ADTs with bare constructors (Some/None/Ok/Err). The hybrid standard library
 // exposes module functions on `option`, `result`, `slice`, and `map` whose
 // signatures live here; their Go runtime is emitted by codegen. The recognized
@@ -72,7 +72,7 @@ func (c *checker) registerPrelude() {
 	// representation (see codegen — a value of type Error is a Go `error`).
 	// Registering it makes Error first-class: a known, validated type usable in
 	// signatures and `where` bounds, `impl`-able, and `.error()`-callable, while
-	// staying zero-conversion at the Go boundary (DYNAMICS.md §6).
+	// staying zero-conversion at the Go boundary (FFI.md).
 	c.ifaces["Error"] = &ifaceDef{
 		name:    "Error",
 		methods: []*methodInfo{{name: "error", recv: ast.RecvRef, result: types.String}},
@@ -85,7 +85,7 @@ func (c *checker) registerPrelude() {
 func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	// FFI bridge primitives (Go-implemented, namespaced under result/option): the
 	// explicit, opt-in folds of the compiler's nil-safe FFI shapes into Result/Option
-	// per the relevant Go convention (DYNAMICS.md §6). They are not authored in the
+	// per the relevant Go convention (FFI.md). They are not authored in the
 	// stdlib rei source because they need both Option and Result, which the prelude
 	// modules cannot cross-import during bootstrap.
 	if sch, ok := bridgeScheme(module, name); ok {

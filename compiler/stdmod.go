@@ -31,7 +31,7 @@ const stdModulePath = "rei.dev/std"
 // goVersion is the single Go language version every scratch/std/workspace module
 // file declares. Centralized (REVIEW.md M7) so the emitted modules stay uniform.
 // It is 1.27 because the code generator emits real generic methods (Go 1.27+), the
-// lowering of a rei generic method on a type (DYNAMICS.md §3); an older language
+// lowering of a rei generic method on a type (CODEGEN.md §3); an older language
 // version rejects them ("generic method requires go1.27 or later").
 const goVersion = "1.27"
 
@@ -103,7 +103,7 @@ func computeStd() ([]stdFile, error) {
 		// The Go-side FFI bridge (export direction): lets Go code fold a rei Result
 		// to/from its idiomatic (T, error). Authored in Go because it returns Go's
 		// native multi-value, which rei cannot express — the mirror of the rei-side
-		// result.from_go (DYNAMICS.md §6).
+		// result.from_go (FFI.md).
 		files = append(files, stdFile{rel: filepath.Join("goffi", "goffi.go"), data: []byte(goffiSrc)})
 		stdArtifact.files = files
 	})

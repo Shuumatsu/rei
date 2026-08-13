@@ -40,7 +40,7 @@ pub fn call(fn_: ast::Expr, args: Slice<ast::Expr>) -> ast::Expr {
     &ast::CallExpr { fun: fn_, lparen: token::noPos, args, ellipsis: token::noPos, rparen: token::noPos }
 }
 // func_lit is `func() result { body }` — used to give a block/if/match an
-// expression form (an immediately-invoked literal, DYNAMICS.md §4).
+// expression form (an immediately-invoked literal, CODEGEN.md §4).
 pub fn func_lit(result: ast::Expr, body: Slice<ast::Stmt>) -> ast::Expr {
     let ft = &ast::FuncType {
         func: token::noPos,
@@ -109,7 +109,7 @@ pub fn if_else(cond: ast::Expr, body: &ast::BlockStmt, else_: ast::Stmt) -> ast:
 pub fn type_switch(bind: String, scrut: ast::Expr, cases: Slice<ast::Stmt>) -> ast::Stmt {
     let assertion = &ast::TypeAssertExpr { x: scrut, lparen: token::noPos, rparen: token::noPos };
     let guard = &ast::AssignStmt { lhs: [name_expr(bind)], tokPos: token::noPos, tok: token::dEFINE, rhs: [assertion] };
-    // Statements are `;`-terminated (GRAMMAR.md §7c), so the take-reference `&…` is
+    // Statements are `;`-terminated (SYNTAX.md §7c), so the take-reference `&…` is
     // the block's final expression on its own line — no `let`-and-return workaround.
     &ast::TypeSwitchStmt { switch: token::noPos, assign: guard, body: Some(block(cases)) }
 }

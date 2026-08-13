@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestFFIPointerMarshaling exercises the nil boundary (DYNAMICS.md §6) against a
+// TestFFIPointerMarshaling exercises the nil boundary (FFI.md) against a
 // real local Go package: *T → Option<&T> (nil → None) and (*T, error) →
 // Result<&T, Error> (err → Err; a nil pointer with a nil error becomes Err, never
 // a leaked nil). It builds the rei program, compiles the assembled Go, and runs

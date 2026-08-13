@@ -1,4 +1,4 @@
-# FFI width types (DYNAMICS.md §6): each Go numeric width maps 1:1 to a rei type,
+# FFI width types (FFI.md): each Go numeric width maps 1:1 to a rei type,
 # so a signature keeps its exact Go width and the generated Go type-checks under
 # `go build`. Regression for the M11 int64->int narrowing that silently miscompiled
 # any FFI call over a non-`int`/`float64` numeric type.

@@ -11,7 +11,7 @@ type Expr interface {
 	isExpr()
 }
 
-// Var is a resolved value reference (STATICS.md §7, S-Var). TyArgs are the
+// Var is a resolved value reference (TYPING.md §7, S-Var). TyArgs are the
 // explicit instantiation type arguments when a generic function is used as a
 // value (empty otherwise).
 type Var struct {
@@ -164,22 +164,22 @@ type RecordUpd struct {
 }
 
 // Downcast is `as<T>(x)`: the checked recovery of a concrete type from a Dynamic
-// value, yielding Option<T> (DYNAMICS.md §6). Target is the recovered type.
+// value, yielding Option<T> (FFI.md). Target is the recovered type.
 type Downcast struct {
 	Typed
 	Target types.Type
 	X      Expr
 }
 
-// Coerce makes an implicit conversion explicit (DYNAMICS.md §6): Dynamic boxing,
+// Coerce makes an implicit conversion explicit (FFI.md): Dynamic boxing,
 // FFI nil-wrapping, or interface widening. The conversion's target is the node's own
-// Ty (CORE.md §1.2); X carries the pre-coercion value.
+// Ty (CORE_IR.md §1.2); X carries the pre-coercion value.
 type Coerce struct {
 	Typed
 	X Expr
 }
 
-// ForeignCall is a call into an imported Go package (DYNAMICS.md §6): the raw Go
+// ForeignCall is a call into an imported Go package (FFI.md): the raw Go
 // call `Sel.GoName(Args)` marshaled into the node's rei result type (nil-safety
 // wrapping of pointers/errors, tuple packing of multi-returns). Path is the Go
 // import path to add; Variadic passes trailing args straight into a Go variadic.

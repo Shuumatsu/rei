@@ -5,7 +5,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// Bound entailment Σ;Ξ ⊨ τ : κ (STATICS.md §5): "type τ has capability κ".
+// Bound entailment Σ;Ξ ⊨ τ : κ (TYPING.md §5): "type τ has capability κ".
 // Used to discharge a type constructor's parameter bounds (WF-Con) and a callee's
 // bounds at instantiation (S-Var). Entailment consults only the declared rigid
 // bounds Ξ and the built-in facts; bounds are never inferred from usage.
@@ -138,7 +138,7 @@ func (c *checker) conParamBounds(name string) [][]*types.Con {
 }
 
 // checkConWF discharges a type constructor's parameter bounds for its arguments
-// (WF-Con, STATICS.md §4). A failure names the capability and the offending
+// (WF-Con, TYPING.md §4). A failure names the capability and the offending
 // argument so the message points at the missing `where`.
 func (c *checker) checkConWF(name string, args []types.Type, pos token.Pos) {
 	bounds := c.conParamBounds(name)

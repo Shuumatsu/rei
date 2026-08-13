@@ -63,8 +63,8 @@ func Check(path string) *Result {
 }
 
 // Build parses, checks, elaborates to the typed core IR, and translates that to
-// gofmt-clean Go source (docs/spec/DYNAMICS.md §1). The core pipeline is the sole
-// backend.
+// gofmt-clean Go source (docs/spec/ELABORATION.md, docs/spec/CODEGEN.md). The core
+// pipeline is the sole backend.
 func Build(path string) *Result {
 	file, mod, bag := load(path)
 	if mod == nil || bag.HasErrors() {

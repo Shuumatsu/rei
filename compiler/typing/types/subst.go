@@ -39,7 +39,7 @@ func Map(t Type, f func(Type) Type) Type {
 
 // Substitute replaces rigid variables in t according to sub, returning a new
 // type (t is not mutated). Used to instantiate a scheme's quantified variables
-// with fresh metas (STATICS.md §12).
+// with fresh metas (TYPING.md §12).
 func Substitute(t Type, sub map[*Var]Type) Type {
 	switch t := t.(type) {
 	case *Var:

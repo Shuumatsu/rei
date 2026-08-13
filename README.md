@@ -4,12 +4,15 @@
 source**. Algebraic data types become sealed Go interfaces, `match` becomes a
 type-switch, generics map to Go type parameters, and Go packages can be imported
 directly. The language is defined normatively by the specs in
-[`docs/spec/`](docs/spec/): [`GRAMMAR.md`](docs/spec/GRAMMAR.md) (syntax),
-[`STATICS.md`](docs/spec/STATICS.md) (type system), and
-[`DYNAMICS.md`](docs/spec/DYNAMICS.md) (semantics by translation to Go).
+[`docs/spec/`](docs/spec/README.md), which is organized around the two
+intermediate representations — [`SURFACE_IR.md`](docs/spec/SURFACE_IR.md) (what was
+written) and [`CORE_IR.md`](docs/spec/CORE_IR.md) (what it means) — with
+[`SYNTAX.md`](docs/spec/SYNTAX.md) (syntax),
+[`TYPING.md`](docs/spec/TYPING.md) (type system) and
+[`CODEGEN.md`](docs/spec/CODEGEN.md) (semantics by translation to Go) around them.
 
 The compiler is written in Go (it leans on `go/format`, `go/packages`, and
-`go/types`), so a Go toolchain (1.26+) is the only prerequisite for using the
+`go/types`), so a Go toolchain (1.27+) is the only prerequisite for using the
 CLI. Repository-wide development commands are run with Task (`go-task`).
 
 ---
@@ -18,7 +21,7 @@ CLI. Repository-wide development commands are run with Task (`go-task`).
 
 ### Get the CLI
 
-You need [Go 1.26+](https://go.dev/dl/). The CLI lives in the `cli` module, so
+You need [Go 1.27+](https://go.dev/dl/). The CLI lives in the `cli` module, so
 run it from the `cli/` directory:
 
 ```sh
@@ -121,7 +124,7 @@ directory project [`examples/calc/`](examples/calc/) runs the same way — a
 three-module calculator exercising the module system, cross-module matching, and
 `Result`/`use` error handling (`go run ./cmd/rei run ../examples/calc`). The full
 language is documented in
-[`docs/spec/`](docs/spec/); highlights:
+[`docs/spec/`](docs/spec/README.md); highlights:
 
 - **Records and ADTs** with pattern matching and **exhaustiveness checking**.
 - **Generics** with declared `where` bounds (`Comparable`, `Ord`, `Eq`, `Hash`,
@@ -146,7 +149,7 @@ language is documented in
 
 ### Prerequisites
 
-Go 1.26+ and Task (`go-task`). All other dependencies are fetched by the Go
+Go 1.27+ and Task (`go-task`). All other dependencies are fetched by the Go
 module tooling (`github.com/urfave/cli/v3` for the CLI,
 `github.com/rogpeppe/go-internal` for end-to-end tests, `golang.org/x/tools` for
 the FFI loader, and the `go.lsp.dev/*` packages for the language server). The
@@ -155,16 +158,28 @@ VSCode extension additionally needs Node.js if you want to package it.
 ### Workspace shape
 
 The repo is a **multi-module Go workspace** (`go.work`) with **no root module** —
-`go build ./...` from the repository root does *not* work. Each component is its
-own module under `rei.dev/…`, wired together by `go.work`. The modules are:
+`go build ./...` from the repository root does *not* work. There are three
+modules:
 
 ```
-shared syntax typesys ffi stdlib sema codegen driver cli lsp
+compiler/   rei.dev/compiler   the whole compiler, plus the driver
+cli/        rei.dev/cli        the `rei` binary (cli/cmd/rei)
+lsp/        rei.dev/lsp        the `reilsp` language server (lsp/cmd/reilsp)
 ```
 
-The local `replace` directives in `go.work` are **load-bearing**: they point each
-`rei.dev/* v0.0.0` requirement at its sibling directory, which a bare `use` set
-does not satisfy for unpublished `v0.0.0` modules.
+and, outside the workspace:
+
+```
+bootstrap/         the self-host, written in rei (ast, parser, compiler)
+editors/vscode/    the VSCode extension (Rei Language Support)
+docs/              spec (normative), compiler design, deprecated drafts
+examples/          one .rei program per feature (+ calc/, a directory project)
+```
+
+`compiler/` is organized by pipeline phase — `base/`, `syntax/`, `typing/`,
+`ir/`, `backend/`, `ffi/`, `stdlib/`. The package-level map, the dependency
+graph, and which package implements which part of the spec are in
+[`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md).
 
 ### Build, test, vet
 
@@ -185,67 +200,24 @@ task e2e        # compile-and-run the emitted Go for every example
 To work on a single module, run the Go commands from inside it, e.g.:
 
 ```sh
-cd sema && go build ./... && go vet ./... && go test ./...
+cd compiler && go build ./... && go vet ./... && go test ./...
 ```
-
-### Repository layout
-
-Each top-level directory below is its own Go module (`module rei.dev/<name>`),
-joined by `go.work`:
-
-```
-shared/      rei.dev/shared    token kinds & positions, loaded source + line index,
-                               diagnostics + caret rendering
-syntax/      rei.dev/syntax    surface AST + S-expression printer, hand-written
-                               lexer, recursive-descent + Pratt parser
-typesys/     rei.dev/typesys   type representation + first-order unification
-ffi/         rei.dev/ffi       Go package introspection via go/packages + go/types
-stdlib/      rei.dev/stdlib    embedded rei prelude/stdlib sources + prelude parsing
-sema/        rei.dev/sema      name resolution, bidirectional type checking, bound
-                               entailment, places, Maranget exhaustiveness, `use`
-codegen/     rei.dev/codegen   core → go/ast → go/format
-driver/      rei.dev/driver    orchestrates parse → check → codegen → run, project
-                               & multi-module workspace builds
-cli/         rei.dev/cli       the CLI binary (cli/cmd/rei; thin, delegates to driver)
-lsp/         rei.dev/lsp       the `reilsp` language server (lsp/cmd/reilsp)
-
-bootstrap/   rei.bootstrap/*   the AST/parser bootstrap projects written in rei itself
-editors/vscode/                the VSCode extension (Rei Language Support)
-docs/spec/                     the normative language specification (source of truth)
-examples/                      one .rei program per feature (+ calc/, a directory project)
-```
-
-The compile pipeline is a left-to-right dependency chain across the compiler-core
-modules:
-
-```
-shared → syntax ─┐
-                 ├→ sema → codegen → go/format → .go
-ffi ─────────────┤
-typesys ─────────┤
-stdlib ──────────┘
-```
-
-`driver` orchestrates the pipeline; `cli` and `lsp` are the two top-level
-consumers (`cli` shells the full build/run flow, `lsp` reuses the front end and
-checker). Nothing in the compiler core depends on `cli` or `lsp`.
 
 ### Tests
 
-The suite has four tiers:
+The suite has four tiers ([`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md) §5):
 
-1. **Unit tables** — in-package `*_test.go` files (lexer, parser, sema, diag,
-   ffi, lsp, …). Run via `task test`, or per module (`cd sema && go test ./...`).
+1. **Unit tables** — in-package `*_test.go` files (lexer, parser, typecheck,
+   diag, ffi, lsp, …). Run via `task test`, or `cd compiler && go test ./...`.
 2. **Golden files** — `.rei` inputs compared to expected output:
-   - parser: `syntax/parser/testdata/parse/*.rei` → `*.sexp`
-   - codegen: `codegen/testdata/codegen/*.rei` → `*.go`
+   - parser: `compiler/syntax/parser/testdata/parse/*.rei` → `*.sexp`
+   - codegen: `compiler/backend/codegen/testdata/codegen/*.rei` → `*.go`
 
-   Regenerate goldens after an intentional change with the `-update` flag (from
-   each module's directory):
+   Regenerate goldens after an intentional change with the `-update` flag:
 
    ```sh
-   cd syntax && go test ./parser -update
-   cd codegen && go test ./... -update
+   cd compiler && go test ./syntax/parser -update
+   cd compiler && go test ./backend/codegen -update
    ```
 3. **End-to-end (`testscript`)** — `cli/cmd/rei/testdata/script/*.txtar` drive the
    built CLI like a user would, and **compile and run the emitted Go**, asserting
@@ -255,10 +227,10 @@ The suite has four tiers:
    panic:
 
    ```sh
-   cd syntax && go test ./lexer  -run x -fuzz FuzzLex   -fuzztime 30s
-   cd syntax && go test ./parser -run x -fuzz FuzzParse -fuzztime 30s
-   cd sema   && go test .        -run x -fuzz FuzzCheck -fuzztime 30s
-   cd lsp    && go test ./internal/server -run x -fuzz FuzzSemanticTokens -fuzztime 30s
+   cd compiler && go test ./syntax/lexer     -run x -fuzz FuzzLex   -fuzztime 30s
+   cd compiler && go test ./syntax/parser    -run x -fuzz FuzzParse -fuzztime 30s
+   cd compiler && go test ./typing/typecheck -run x -fuzz FuzzCheck -fuzztime 30s
+   cd lsp      && go test ./internal/server  -run x -fuzz FuzzSemanticTokens -fuzztime 30s
    ```
 
    Crashers found by the fuzzer are saved under each package's `testdata/fuzz/`
@@ -268,8 +240,9 @@ The suite has four tiers:
 
 The `lsp` module provides **`reilsp`**, a Language Server Protocol server for
 `.rei` files (`lsp/cmd/reilsp`). It reuses the real front end and checker
-(`rei.dev/syntax`, `rei.dev/sema`, …) rather than reimplementing them, and
-currently serves semantic tokens, hover, and diagnostics. Build it into `bin/`:
+(`rei.dev/compiler/syntax`, `rei.dev/compiler/typing/typecheck`, …) rather than
+reimplementing them, and currently serves semantic tokens, hover, and
+diagnostics. Build it into `bin/`:
 
 ```sh
 cd lsp
@@ -285,7 +258,7 @@ build `reilsp` there first (the command above). For local development, open the
 ### Conventions
 
 - **The spec governs.** Where code and `docs/spec/` disagree, the spec wins; cite
-  the relevant `§` in comments (e.g. `GRAMMAR.md §7c`).
+  the relevant `§` in comments (e.g. `SYNTAX.md §7c`).
 - **The front end is hand-written** (no parser generator) — the consensus for a
   language with significant-newline and `<>`/`|` context-sensitivity.
 - **Code generation builds a `go/ast`**, then runs `go/format.Source`; output
@@ -295,8 +268,12 @@ build `reilsp` there first (the command above). For local development, open the
 
 ### Adding a language feature
 
-A feature typically threads through the pipeline in this order: extend the
-`ast` node set (`syntax`) → parse it (`syntax/parser`) → type it (`sema`, with
-`typesys`) → translate it (`codegen`) → add a golden and a `testscript`. The
-bidirectional checker splits into synthesis (`synthExpr`) and checking
-(`checkExpr`); new runtime/prelude support is emitted on demand from `codegen`.
+A feature threads through the pipeline in one order — spec first, then the
+package that implements that part of it. The table in
+[`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md) §7 says which is
+which; in short: `SYNTAX.md` → `syntax/{lexer,parser,ast}` → `TYPING.md` →
+`typing/typecheck` → `ELABORATION.md` → `ir/{core,elaborate}` → `CODEGEN.md` →
+`backend/codegen`, landing with a parser golden, a codegen golden, and a
+`testscript`. The bidirectional checker splits into synthesis (`synthExpr`) and
+checking (`checkExpr`); new runtime/prelude support is emitted on demand from
+`backend/codegen`.

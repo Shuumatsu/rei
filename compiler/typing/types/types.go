@@ -1,7 +1,7 @@
 // Package types is the type representation shared by the checker (typecheck)
-// and code generator (internal/codegen). It defines rei's types (STATICS.md §2),
+// and code generator (internal/codegen). It defines rei's types (TYPING.md §2),
 // type schemes, capability sets, and first-order unification with an occurs check
-// (STATICS.md §12). There is no generalization: schemes come only from top-level
+// (TYPING.md §12). There is no generalization: schemes come only from top-level
 // `fn` annotations, and locals are monomorphic.
 package types
 
@@ -51,7 +51,7 @@ type Fn struct {
 func (*Fn) isType() {}
 
 // Ref is a reference type &τ or &mut τ. The read/write distinction is checked
-// statically (STATICS.md §10) and erased in code generation.
+// statically (TYPING.md §10) and erased in code generation.
 type Ref struct {
 	Mut  bool
 	Elem Type
@@ -66,8 +66,8 @@ type Tuple struct {
 
 func (*Tuple) isType() {}
 
-// Base type singletons (STATICS.md §2). They are shared immutable values. The
-// full numeric width set mirrors Go's (DYNAMICS.md §6): `Int`/`Float` are Go's
+// Base type singletons (TYPING.md §2). They are shared immutable values. The
+// full numeric width set mirrors Go's (FFI.md): `Int`/`Float` are Go's
 // `int`/`float64`, and each fixed-width form maps 1:1 so an FFI signature keeps
 // its exact Go width (no lossy narrowing). `Byte` is Go's `uint8`.
 var (
@@ -87,7 +87,7 @@ var (
 	Bool    = &Con{Name: "Bool"}
 	Byte    = &Con{Name: "Byte"}
 	Unit    = &Con{Name: "Unit"}
-	// Dynamic is the opaque type of a Go `any`/`interface{}` value (DYNAMICS.md §6):
+	// Dynamic is the opaque type of a Go `any`/`interface{}` value (FFI.md):
 	// it can be held and passed, and its concrete type recovered with the checked
 	// downcast `as<T>(d) -> Option<T>`. It satisfies no capability.
 	Dynamic = &Con{Name: "Dynamic"}
@@ -133,7 +133,7 @@ func IsFloating(t Type) bool {
 }
 
 // Scheme is a (possibly polymorphic) top-level signature ∀ā. Q ⇒ τ. Vars holds
-// the quantified variables and Bounds their declared constraints (STATICS.md §2).
+// the quantified variables and Bounds their declared constraints (TYPING.md §2).
 // A constraint is a Con: a built-in capability (Comparable…Clone, no args) or a
 // possibly-generic interface (e.g. Iterator<a>).
 type Scheme struct {

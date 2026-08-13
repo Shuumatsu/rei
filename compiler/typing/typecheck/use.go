@@ -5,7 +5,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// `use` — the monadic flattener (GRAMMAR.md §10, DYNAMICS.md §1/§5).
+// `use` — the monadic flattener (SYNTAX.md §10, ELABORATION.md / CODEGEN.md §5).
 //
 //	use p̄ <- f(ā)
 //	rest…            ⇝   f(ā, |p̄| { rest… })
@@ -14,7 +14,7 @@ import (
 // (it has no continuation) — a static error.
 
 // recognizedCombinators are the Result/Option combinators whose `use` codegen is
-// specialized to an early return (DYNAMICS.md §5).
+// specialized to an early return (CODEGEN.md §5).
 var recognizedCombinators = map[string]bool{
 	"result.try":  true,
 	"option.then": true,

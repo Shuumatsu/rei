@@ -1,4 +1,4 @@
-// Functions (GRAMMAR.md §9.1, STATICS.md §11).
+// Functions (SYNTAX.md §9.1, TYPING.md §11).
 //
 // A top-level `fn` must annotate every parameter and its return type — the scheme
 // is never inferred (closures and `let` bindings infer; top-level signatures do

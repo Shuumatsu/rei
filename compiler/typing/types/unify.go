@@ -7,7 +7,7 @@ import (
 )
 
 // Force follows a chain of bound unification variables to the representative
-// type (the algorithmic realization of STATICS.md §12).
+// type (the algorithmic realization of TYPING.md §12).
 func Force(t Type) Type {
 	for {
 		m, ok := t.(*Meta)
@@ -22,8 +22,8 @@ func Force(t Type) Type {
 func Fresh(id int) *Meta { return &Meta{ID: id} }
 
 // Unify makes a and b equal, filling in unification variables. Equality is
-// structural identity (STATICS.md §6, C-Refl); the algorithm is first-order with
-// an occurs check (STATICS.md §12). It returns a descriptive error on mismatch.
+// structural identity (TYPING.md §6, C-Refl); the algorithm is first-order with
+// an occurs check (TYPING.md §12). It returns a descriptive error on mismatch.
 func Unify(a, b Type) error {
 	a, b = Force(a), Force(b)
 	if a == b {
@@ -125,7 +125,7 @@ func (t *trial) rollback() {
 // and Trial returns true; if f returns false, every binding f made is rolled
 // back, so no metavariable is mutated, and Trial returns false. This is the
 // non-mutating primitive for a should-be-pure admissibility check (e.g.
-// structural interface satisfaction, STATICS.md §5 E-Iface): probe whether a set
+// structural interface satisfaction, TYPING.md §5 E-Iface): probe whether a set
 // of unifications can succeed, and only commit the inferred bindings on success.
 //
 // Trials do not nest independently: an inner Trial shares the outer trial's log,

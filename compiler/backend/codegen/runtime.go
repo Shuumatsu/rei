@@ -11,7 +11,7 @@ import (
 
 // Prelude/stdlib code generation: closures, tuples, lists, module-function calls,
 // and the runtime preamble (Option/Result/TupleN + combinator implementations),
-// emitted on demand per program (DYNAMICS.md §2/§3).
+// emitted on demand per program (CODEGEN.md §2/§3).
 
 // isFFIBridge reports whether mod.name is a Go-implemented FFI bridge primitive
 // (folding a nil-safe FFI shape into Result/Option), as opposed to an authored
@@ -66,7 +66,7 @@ func optionWrap(t types.Type) optionWrapKind {
 	return wrapNone
 }
 
-// FFI nil-safety helpers (DYNAMICS.md §6). The compiler wraps each nilable Go leaf
+// FFI nil-safety helpers (FFI.md). The compiler wraps each nilable Go leaf
 // so no nil enters rei; convention folds (→ Result / comma-ok → Option) live in the
 // standard library instead (result.from_go, option.from_ok). Each is emitted only
 // when used.
@@ -93,7 +93,7 @@ func reiOptErr(e error) Option[error] {
 // Construction marshalers (the reverse of reiOption): when a rei Option<&T> or
 // Slice<Option<&T>> is written into a Go pointer / pointer-slice struct field, the
 // Option is unwrapped — Some → the pointer, None → nil. This is the only structural
-// glue the rei↔Go boundary needs to *build* a foreign struct (DYNAMICS.md §6).
+// glue the rei↔Go boundary needs to *build* a foreign struct (FFI.md).
 const reiUnoptRuntime = `// reiUnopt marshals a rei Option<&T> into a Go *T (None → nil).
 func reiUnopt[T any](o Option[*T]) *T {
 	if s, ok := o.(OptionSome[*T]); ok {

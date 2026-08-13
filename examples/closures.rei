@@ -1,4 +1,4 @@
-// Closures (GRAMMAR.md §7b, §9.4).
+// Closures (SYNTAX.md §7b, §9.4).
 //
 // `|params| body` is a closure. A leading `|` opens the parameter list; `||` is a
 // zero-parameter closure. The body extends as far right as possible (stopping at

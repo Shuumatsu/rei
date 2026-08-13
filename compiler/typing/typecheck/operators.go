@@ -1,4 +1,4 @@
-// Operator typing (STATICS.md §5, §12, §13.1). Relational/equality operators
+// Operator typing (TYPING.md §5, §12, §13.1). Relational/equality operators
 // participate in the capability system; arithmetic/bitwise operators require a
 // concrete numeric/integer width (the κ grammar has no `Num`). This file is a
 // cohesive slice of the checker, extracted from checker.go as a pure move.
@@ -12,7 +12,7 @@ import (
 
 // Operators participate in the capability system. A relational operator requires
 // its (unified) operand type to be Ord; an equality operator requires Comparable
-// (STATICS.md §5, §13.1; the lowering of DYNAMICS.md §3 maps `a:Ord ↦ cmp.Ordered`
+// (TYPING.md §5, §13.1; the lowering of CODEGEN.md §3 maps `a:Ord ↦ cmp.Ordered`
 // and `a:Comparable ↦ comparable`, so codegen produces a well-typed Go bound). The
 // requirement is routed through the same obligation machinery as S-Var, so a rigid
 // type variable discharges it from its declared `where` bound and an unbounded one
@@ -56,7 +56,7 @@ func (c *checker) synthBinary(e *ast.Binary) types.Type {
 }
 
 // synthApply types `f $ x` as its desugaring `f(x)`: `$` is low-precedence
-// right-associative function application (GRAMMAR.md §8), so it reuses the ordinary
+// right-associative function application (SYNTAX.md §8), so it reuses the ordinary
 // Call path for both typing and (via Info.Apps) lowering. The caller records e; we
 // record the desugared call and return its type. Mirrors synthPipe.
 func (c *checker) synthApply(e *ast.Binary) types.Type {
@@ -87,7 +87,7 @@ func isNumericLit(l *ast.Literal) bool {
 }
 
 // requireNumeric enforces that an arithmetic operand has a concrete numeric width.
-// There is no `Num` capability in the κ grammar (STATICS.md §2) and Go has no
+// There is no `Num` capability in the κ grammar (TYPING.md §2) and Go has no
 // built-in numeric constraint, so a type variable cannot be accepted: that would
 // emit `x + y` on a Go type parameter, which the Go compiler rejects. Any integer
 // width (Int8…Uint64, Byte) or float width (Float32/Float) is accepted.

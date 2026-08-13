@@ -1,4 +1,4 @@
-// Option, Result, and `use` (GRAMMAR.md §10; STATICS.md §7; DYNAMICS.md §1, §5).
+// Option, Result, and `use` (SYNTAX.md §10; TYPING.md §7; ELABORATION.md, CODEGEN.md §5).
 //
 // `Option<a>` models a value that may be absent (`Some`/`None`); `Result<a, e>`
 // models success or failure (`Ok`/`Err`). Their constructors are available

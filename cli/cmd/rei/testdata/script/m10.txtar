@@ -1,5 +1,5 @@
 # `use x <- result::try(e); rest` lowers to a result.Try combinator call whose
-# continuation is the rest of the block (DYNAMICS.md §5); it short-circuits on Err
+# continuation is the rest of the block (CODEGEN.md §5); it short-circuits on Err
 # and runs. (The result type flows through as explicit Go type arguments.)
 exec rei build use_result.rei
 stdout 'result.Try\[int, string, int\]'

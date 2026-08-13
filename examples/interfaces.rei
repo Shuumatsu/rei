@@ -1,4 +1,4 @@
-// Interfaces (GRAMMAR.md §9.1; STATICS.md §5–§6).
+// Interfaces (SYNTAX.md §9.1; TYPING.md §5–§6).
 //
 // Interfaces in rei are *structural* (Go's model): a type satisfies an interface
 // by having the matching methods — there is no `impl I for T` declaration. One

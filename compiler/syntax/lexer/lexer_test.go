@@ -63,7 +63,7 @@ func TestKeywordsAndReserved(t *testing.T) {
 			token.IF, token.ELSE, token.IMPORT, token.AS, token.SELF, token.UNSAFE})
 
 	// Reserved-but-unimplemented words still lex to dedicated kinds so the parser
-	// can reject them (GRAMMAR.md §4).
+	// can reject them (SYNTAX.md §4).
 	eq(t, kinds(t, "union while for in break continue return loop trait mod test"),
 		[]token.Kind{token.UNION, token.WHILE, token.FOR, token.IN, token.BREAK,
 			token.CONTINUE, token.RETURN, token.LOOP, token.TRAIT, token.MOD, token.TEST})
@@ -138,7 +138,7 @@ func TestStringsAndComments(t *testing.T) {
 
 func TestDocCommentIsTrivia(t *testing.T) {
 	// /// doc comments are trivia in v1 (attachment deferred). Newlines are also
-	// trivia (GRAMMAR.md §1), so only the two real tokens remain.
+	// trivia (SYNTAX.md §1), so only the two real tokens remain.
 	eq(t, kinds(t, "/// doc\nfn f"), []token.Kind{token.FN, token.IDENT})
 }
 
@@ -174,7 +174,7 @@ func TestErrorsReported(t *testing.T) {
 	}
 }
 
-// TestNonASCIIIdentPolicy pins the v1 identifier policy (GRAMMAR.md §3): letters
+// TestNonASCIIIdentPolicy pins the v1 identifier policy (SYNTAX.md §3): letters
 // are ASCII, so a multibyte rune is NOT part of an identifier. The lexer scans
 // over runes (#10), so `café` lexes as the ASCII ident `caf` followed by exactly
 // ONE ILLEGAL token spanning the whole `é` rune (bytes 3..5) — not one mojibake
@@ -255,7 +255,7 @@ func hasLexError(src string) bool {
 	return bag.HasErrors()
 }
 
-// TestNumericLiteralValidation pins GRAMMAR.md §5: the lexer — not the Go backend,
+// TestNumericLiteralValidation pins SYNTAX.md §5: the lexer — not the Go backend,
 // which sees the literal text verbatim — is the authority on numeric-literal
 // well-formedness. Bad radix digits, a missing exponent, a stray `_`, and an
 // octal-looking leading zero (which Go would silently read as octal) are rejected;
@@ -295,7 +295,7 @@ func TestNumericLiteralValidation(t *testing.T) {
 	}
 }
 
-// TestByteLiteralValidation pins GRAMMAR.md §5: a byte literal holds exactly one
+// TestByteLiteralValidation pins SYNTAX.md §5: a byte literal holds exactly one
 // character or escape. An empty or multi-character literal is a rei error, not a
 // deferred Go error on the verbatim-emitted literal.
 func TestByteLiteralValidation(t *testing.T) {

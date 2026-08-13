@@ -1,4 +1,4 @@
-// Places and mutability (STATICS.md §10). Assignment requires a mutable l-value;
+// Places and mutability (TYPING.md §10). Assignment requires a mutable l-value;
 // mutability flows through field/index projections and is granted by deref of a
 // &mut. This file is a cohesive slice of the checker, extracted from checker.go as a
 // pure move.
@@ -23,11 +23,11 @@ func (c *checker) checkAssign(s *ast.AssignStmt) {
 	} else if !mutable {
 		c.bag.Errorf(start, "cannot assign to an immutable location (declare the binding `let mut`, or assign through a `&mut`)")
 	}
-	c.checkExpr(s.Value, lt) // `lv op= e` is checked as `lv = lv op e` (DYNAMICS.md §1)
+	c.checkExpr(s.Value, lt) // `lv op= e` is checked as `lv = lv op e` (ELABORATION.md)
 }
 
 // placeMut reports whether lv denotes an l-value place and, if so, whether that
-// place is mutable (STATICS.md §10). Mutability flows through field/index
+// place is mutable (TYPING.md §10). Mutability flows through field/index
 // projections and is granted by deref of a &mut.
 func (c *checker) placeMut(lv ast.Expr) (mutable, isPlace bool) {
 	switch lv := lv.(type) {

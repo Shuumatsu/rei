@@ -1,4 +1,4 @@
-# FFI Go generics (DYNAMICS.md §6): a Go generic function (func F[T cmp.Ordered])
+# FFI Go generics (FFI.md): a Go generic function (func F[T cmp.Ordered])
 # surfaces as a rei generic fn with its Go constraint translated to a rei bound
 # (cmp.Ordered -> Ord, comparable -> Comparable, any -> none). Go infers the type
 # arguments at the call, so the emitted call carries none.

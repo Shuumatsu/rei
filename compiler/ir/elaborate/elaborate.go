@@ -1,4 +1,4 @@
-// Package elaborate is the surface→core half of the pipeline (DYNAMICS.md §1): it
+// Package elaborate is the surface→core half of the pipeline (ELABORATION.md): it
 // lowers a type-checked surface AST to the reified typed core IR. It consumes the
 // checker's resolved model only through the typecheck.Resolver interface and the
 // elaboration side-table (typecheck.Info) — never the checker's internals — so the
@@ -16,7 +16,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// Elaborate is the surface→core half of the pipeline (docs/spec/DYNAMICS.md §1):
+// Elaborate is the surface→core half of the pipeline (docs/spec/ELABORATION.md):
 // it type-checks a module and lowers it to the reified typed core IR. It is fused
 // with the checker so it can read the fully-resolved model (record/ADT field
 // types, method signatures) directly rather than through a side table, and reads
@@ -394,7 +394,7 @@ func (l *lifter) implDecl(id *ast.ImplDecl) core.Decl {
 }
 
 // ownerType is the method receiver's type: the owner instantiated at its own
-// rigid parameters (STATICS.md §11).
+// rigid parameters (TYPING.md §11).
 func (l *lifter) ownerType(owner string) types.Type {
 	if r, ok := l.r.Record(owner); ok {
 		return conOf(owner, r.Params)
@@ -554,7 +554,7 @@ func (l *lifter) stmt(s ast.Stmt) core.Stmt {
 	case *ast.LetStmt:
 		init := l.expr(s.Init)
 		bindT := l.typeOf(s.Init)
-		// A `let x: Dynamic = concrete` boxes the value (DYNAMICS.md §6): make the
+		// A `let x: Dynamic = concrete` boxes the value (FFI.md): make the
 		// coercion explicit so translate emits `any(v)`.
 		if s.Type != nil {
 			if declT := l.r.ResolveType(s.Type); isDynamic(declT) && !isDynamic(bindT) {
@@ -714,7 +714,7 @@ func (l *lifter) ifExpr(e *ast.IfExpr) core.Expr {
 	ifT := l.typeOf(e)
 	if e.Cond == nil {
 		// `if let Pat = scrut { then } else { els }` desugars to
-		// `match scrut { Pat -> then, _ -> els }` (GRAMMAR.md §9.4).
+		// `match scrut { Pat -> then, _ -> els }` (SYNTAX.md §9.4).
 		scrutT := l.typeOf(e.LetExpr)
 		m := &core.Match{Typed: core.Typed{T: ifT}, Scrutinee: l.expr(e.LetExpr)}
 		m.Arms = append(m.Arms, core.MatchArm{Pat: l.pattern(e.LetPat, scrutT), Body: l.block(e.Then, ifT)})
@@ -813,7 +813,7 @@ func (l *lifter) constructor(e *ast.Constructor) core.Expr {
 	}
 	cr := core.ConRef{Ty: ref.ADT, Variant: ref.Variant}
 	if ft, isFn := types.Force(l.typeOf(e)).(*types.Fn); isFn {
-		// Constructor used as a value: η-expand to |ā| Con(ā) (DYNAMICS.md §3).
+		// Constructor used as a value: η-expand to |ā| Con(ā) (CODEGEN.md §3).
 		lam := &core.Lam{Typed: core.Typed{T: ft}}
 		args := make([]core.Expr, len(ft.Params))
 		for i, pt := range ft.Params {
@@ -891,7 +891,7 @@ func (l *lifter) methodCall(e *ast.MethodCall) core.Expr {
 			}
 		}
 		if pkg, ok := l.r.FFIPackage(id.Name); ok {
-			// `pkg.fn(ā)` — a call into an imported Go package (DYNAMICS.md §6): the raw
+			// `pkg.fn(ā)` — a call into an imported Go package (FFI.md): the raw
 			// Go call, marshaled into the node's rei result type by translate.
 			sig := pkg.Funcs[e.Name]
 			if sig == nil {
@@ -1059,7 +1059,7 @@ func (l *lifter) variantDef(ref *typecheck.ConRef) (typecheck.VariantShape, bool
 // function; both carry instantiation type args when generic.
 func (l *lifter) pathMember(e *ast.FieldAccess) core.Expr {
 	// `pkg::name` referencing a surfaced foreign constant or package var: the
-	// qualified Go identifier `pkg.GoName` (DYNAMICS.md §6).
+	// qualified Go identifier `pkg.GoName` (FFI.md).
 	if id, ok := e.Recv.(*ast.Ident); ok {
 		if pkg, ok := l.r.FFIPackage(id.Name); ok {
 			if v := pkg.Values[e.Name]; v != nil {
@@ -1302,7 +1302,7 @@ func litKind(k token.Kind) core.LitKind {
 
 // base elaborates a projection receiver, inserting the explicit deref a reference
 // receiver implies: `r.f` on `r: &T` is `select(unary(*, r), f)`. Core states the deref
-// rather than leaning on Go's implicit one (CORE.md §1.5), which is what makes mut(lv)
+// rather than leaning on Go's implicit one (CORE_IR.md §1.5), which is what makes mut(lv)
 // decidable over core (§3.4) — `c.value = …` on `c: &mut Counter` is a write through the
 // reference, and only the deref node says so.
 func (l *lifter) base(e ast.Expr) core.Expr {

@@ -520,7 +520,7 @@ func (b *stBuilder) walkStmt(s ast.Stmt) {
 
 // walkBindingPattern handles the pattern of a `let`/`use`: a top-level binder is
 // a variable declaration, readonly unless it was `let mut` (mutability does not
-// propagate through a destructuring bind — STATICS.md §10).
+// propagate through a destructuring bind — TYPING.md §10).
 func (b *stBuilder) walkBindingPattern(p ast.Pattern, mut bool) {
 	if bp, ok := p.(*ast.BindPat); ok && bp != nil {
 		mods := uint32(modDeclaration)

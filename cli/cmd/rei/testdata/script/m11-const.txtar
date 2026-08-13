@@ -1,4 +1,4 @@
-# FFI constants & package vars (DYNAMICS.md §6): a `pkg.name` reference to a
+# FFI constants & package vars (FFI.md): a `pkg.name` reference to a
 # surfaced Go constant or variable emits the qualified Go identifier. Untyped
 # constants take their default rei type (math.MaxInt32: Int, math.Pi: Float).
 exec rei build c.rei

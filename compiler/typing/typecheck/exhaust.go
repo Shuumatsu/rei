@@ -9,7 +9,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// Exhaustiveness checking via Maranget's usefulness algorithm (STATICS.md §9.2):
+// Exhaustiveness checking via Maranget's usefulness algorithm (TYPING.md §9.2):
 // the arm patterns are exhaustive at the scrutinee type iff the all-wildcard row
 // is NOT useful against the pattern matrix. We specialize that query to a single
 // predicate, missing(), which reports whether some value is matched by no row.
@@ -40,7 +40,7 @@ func (c *checker) dischargeExhaustive(start int) {
 }
 
 // checkExhaustive reports an error if the match's arms do not cover the scrutinee
-// type. Guarded arms do not count toward coverage (STATICS.md §9.2). It is called
+// type. Guarded arms do not count toward coverage (TYPING.md §9.2). It is called
 // from dischargeExhaustive, after the body unifies, so the scrutinee type is
 // solved; if it is still an unsolved metavariable, its constructor set is unknown,
 // so we cannot decide coverage — report that precisely rather than silently

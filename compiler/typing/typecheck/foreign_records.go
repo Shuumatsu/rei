@@ -6,7 +6,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// Foreign struct records (DYNAMICS.md §6: an exported-field Go struct is a
+// Foreign struct records (FFI.md: an exported-field Go struct is a
 // literal-constructible rei record). A `pkg::T { f: v }` constructs one and `e.f`
 // projects it; the surfaced ForeignType carries the rei→Go field-name map that
 // codegen emits. Construction is the rei↔Go boundary's only structural write, so

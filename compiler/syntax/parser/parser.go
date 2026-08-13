@@ -1,5 +1,5 @@
 // Package parser builds a surface ast.Module from a rei token stream by hand-
-// written recursive descent (GRAMMAR.md §9). Two spec rules get special care:
+// written recursive descent (SYNTAX.md §9). Two spec rules get special care:
 //
 //   - §7c statement termination. Newlines are insignificant whitespace; a
 //     statement inside a block is terminated by `;`, and a block's value is its
@@ -28,20 +28,20 @@ type parser struct {
 	toks          []token.Token
 	pos           int
 	bag           *diag.Bag
-	comments      []token.Comment // `///` doc-comment trivia in source order (GRAMMAR.md §2)
+	comments      []token.Comment // `///` doc-comment trivia in source order (SYNTAX.md §2)
 	commentCursor int             // advanced monotonically as declarations are parsed, so each comment is considered once
 	savedNoStruct []bool          // noStruct stack saved/restored by pushSuppress/popSuppress
 	noStruct      bool            // when set, a bare `T { … }` record literal is not started
-	// (GRAMMAR.md §9.4: record literals must be parenthesized in if/match heads;
+	// (SYNTAX.md §9.4: record literals must be parenthesized in if/match heads;
 	// entering any bracket/block scope re-enables them, so pushSuppress clears noStruct)
 	panicking bool // panic-mode recovery: an expect failed in the current
 	// construct and we have already reported one diagnostic for it; subsequent
 	// expect failures are suppressed until the next synchronization point clears
-	// the flag (GRAMMAR.md error recovery; mirrors recursive-descent panic mode).
+	// the flag (SYNTAX.md error recovery; mirrors recursive-descent panic mode).
 
 	// split is a non-mutating override for one position in toks. When a glued
 	// closing token (`>>`/`>=`/`>>=`) is split to consume a single `>` while
-	// closing type arguments (GRAMMAR.md §7a), closeAngle records the remainder
+	// closing type arguments (SYNTAX.md §7a), closeAngle records the remainder
 	// here instead of overwriting the shared toks slice, so the input token
 	// stream stays immutable (it may be cached/re-parsed by the LSP layer).
 	// splitPos == -1 means no override is pending.
@@ -63,7 +63,7 @@ func Parse(src string) (*ast.Module, *diag.Bag) {
 
 // pushSuppress enters a delimited scope — a bracket (`(`/`[`) or a `{}` block or
 // match. A bare `T { … }` record literal is permitted again inside such a scope,
-// so the enclosing noStruct constraint (GRAMMAR.md §9.4) is saved and cleared
+// so the enclosing noStruct constraint (SYNTAX.md §9.4) is saved and cleared
 // here and restored by popSuppress.
 func (p *parser) pushSuppress() {
 	p.savedNoStruct = append(p.savedNoStruct, p.noStruct)
@@ -234,7 +234,7 @@ func desc(t token.Token) string {
 }
 
 // ---------------------------------------------------------------------------
-// Module and declarations (GRAMMAR.md §9.1)
+// Module and declarations (SYNTAX.md §9.1)
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseModule() *ast.Module {
@@ -268,7 +268,7 @@ func (p *parser) parseImport() *ast.Import {
 
 // docFor returns the doc comment attached to a declaration whose first token is at
 // declStart: the run of consecutive `///` line comments ending on the line directly
-// above the declaration (GRAMMAR.md §2). A blank line or a non-doc comment between
+// above the declaration (SYNTAX.md §2). A blank line or a non-doc comment between
 // the run and the declaration detaches it, matching Rust. Comments before declStart
 // are consumed from the monotonic cursor, so each is considered exactly once — a
 // `///` sitting deeper inside a preceding block is skipped, never mis-attached.
@@ -355,7 +355,7 @@ const (
 // trailing comma allowed. It is the single parser for every parameter list — free
 // function, interface method, and impl method — so the `name: Type` grammar, the
 // receiver placement, and the bracket/recovery handling live in exactly one place
-// (GRAMMAR.md §9.1). The returned receiver is RecvNone unless one was parsed.
+// (SYNTAX.md §9.1). The returned receiver is RecvNone unless one was parsed.
 func (p *parser) parseParams(mode receiverMode) (ast.Receiver, []*ast.Param) {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
@@ -385,7 +385,7 @@ func (p *parser) parseParams(mode receiverMode) (ast.Receiver, []*ast.Param) {
 	return recv, params
 }
 
-// parseParam parses one annotated parameter `name: Type` (GRAMMAR.md §9.1).
+// parseParam parses one annotated parameter `name: Type` (SYNTAX.md §9.1).
 func (p *parser) parseParam() *ast.Param {
 	ps := p.at().Pos
 	name := p.expect(token.IDENT)
@@ -470,7 +470,7 @@ func (p *parser) parseTypeDecl(pub bool, start token.Pos, doc string) *ast.TypeD
 }
 
 // parseOptTypeParams parses a type-parameter list `<a, b, …>` — the single parser
-// shared by `type`, `using`, and `impl` headers (GRAMMAR.md §9.1). Parameters are
+// shared by `type`, `using`, and `impl` headers (SYNTAX.md §9.1). Parameters are
 // the lowercase type variables a declaration introduces; a concrete type
 // (UpperIdent) is not a parameter — it would be a specialization, which rei, like
 // Go, has no form for — so it is reported and skipped, and the rest of the header
@@ -570,7 +570,7 @@ func (p *parser) looksLikeSum() bool {
 		case token.RPAREN, token.RBRACK, token.GT:
 			depth--
 		case token.SHR:
-			depth -= 2 // a glued `>>` closes two type-argument lists (GRAMMAR.md §7a)
+			depth -= 2 // a glued `>>` closes two type-argument lists (SYNTAX.md §7a)
 		case token.RBRACE:
 			// A `}` closing a record-variant payload we opened drops depth; a `}`
 			// at the top level ends the type body (so this is not a sum).
@@ -803,7 +803,7 @@ func (p *parser) parseMethod() *ast.Method {
 }
 
 // ---------------------------------------------------------------------------
-// Types (GRAMMAR.md §9.2), including §7a closeAngle
+// Types (SYNTAX.md §9.2), including §7a closeAngle
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseType() ast.Type {
@@ -916,7 +916,7 @@ func (p *parser) parseTypeName() ast.TypeName {
 }
 
 // closeAngle consumes one closing `>`, splitting a glued `>>`/`>=`/`>>=` per
-// GRAMMAR.md §7a. The remainder is recorded as a per-parser override (p.split)
+// SYNTAX.md §7a. The remainder is recorded as a per-parser override (p.split)
 // at the current position rather than written back into p.toks, so the input
 // token stream is never mutated (it may be cached or re-parsed by the LSP).
 func (p *parser) closeAngle() {
@@ -953,7 +953,7 @@ func splitAngle(t token.Token, rest token.Kind) token.Token {
 }
 
 // ---------------------------------------------------------------------------
-// Statements and blocks (GRAMMAR.md §9.3)
+// Statements and blocks (SYNTAX.md §9.3)
 // ---------------------------------------------------------------------------
 
 func (p *parser) parseBlock() *ast.Block {
@@ -969,7 +969,7 @@ func (p *parser) parseBlock() *ast.Block {
 		b.Stmts = append(b.Stmts, p.parseStmt())
 		if p.is(token.RBRACE) {
 			// Final statement with no trailing `;`: an expression statement is the
-			// block's value (GRAMMAR.md §9.3); anything else leaves the block Unit.
+			// block's value (SYNTAX.md §9.3); anything else leaves the block Unit.
 			if n := len(b.Stmts); n > 0 {
 				_, b.HasValue = b.Stmts[n-1].(*ast.ExprStmt)
 			}
@@ -1012,7 +1012,7 @@ func (p *parser) parseStmt() ast.Stmt {
 		if op := p.at().Kind; isAssignOp(op) {
 			p.advance()
 			val := p.parseExpr()
-			// GRAMMAR.md §9.3: the assignment target must be a syntactic LValue
+			// SYNTAX.md §9.3: the assignment target must be a syntactic LValue
 			// (`"*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`). Reject
 			// arbitrary expressions (e.g. `1 + 2 = 3`, `f() = x`) with a precise
 			// diagnostic anchored at the left span.
@@ -1031,7 +1031,7 @@ func (p *parser) parseStmt() ast.Stmt {
 	}
 }
 
-// isLValue reports whether e is a syntactic assignment target per GRAMMAR.md
+// isLValue reports whether e is a syntactic assignment target per SYNTAX.md
 // §9.3: `"*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`. The optional
 // leading `*` (deref through a `&mut`) may appear only once, at the outermost
 // position; the remainder is an identifier with field/index suffixes.
@@ -1093,7 +1093,7 @@ func (p *parser) parseUse(start token.Pos) ast.Stmt {
 }
 
 // endStmt is called after each top-level declaration. Declarations are
-// self-delimiting (each opens with a keyword — GRAMMAR.md §7c), so no separator
+// self-delimiting (each opens with a keyword — SYNTAX.md §7c), so no separator
 // is required between them, though a stray `;` is tolerated. A consumed `;` is a
 // recovery boundary and clears panic mode; otherwise panic mode is left for
 // memberList to synchronize (so a broken declaration yields one diagnostic).
@@ -1107,7 +1107,7 @@ func (p *parser) endStmt() {
 }
 
 // ---------------------------------------------------------------------------
-// Patterns (GRAMMAR.md §9.5)
+// Patterns (SYNTAX.md §9.5)
 // ---------------------------------------------------------------------------
 
 func (p *parser) parsePattern() ast.Pattern {

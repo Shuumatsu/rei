@@ -1,9 +1,9 @@
-// Package lexer turns rei source text into a token stream (GRAMMAR.md §1–§6).
+// Package lexer turns rei source text into a token stream (SYNTAX.md §1–§6).
 //
 // It does no layout analysis: rei uses braces and `;` terminators, and newlines
-// are insignificant whitespace — trivia, like spaces (GRAMMAR.md §1, §7c). The
+// are insignificant whitespace — trivia, like spaces (SYNTAX.md §1, §7c). The
 // lexer also never splits a glued ">>" (token.SHR) — that is the type parser's
-// job (GRAMMAR.md §7a). Comments (including "///" doc comments) are treated as
+// job (SYNTAX.md §7a). Comments (including "///" doc comments) are treated as
 // trivia in v1; attaching doc comments is deferred.
 //
 // The lexer is the single authority on literal well-formedness (§5): it validates
@@ -107,7 +107,7 @@ func (l *Lexer) decodeRune() (rune, int) {
 // advanceRune consumes width bytes of a single rune. Column is advanced by the
 // byte width (not by one), preserving the invariant Offset-(Col-1)==lineStart
 // that the LSP's byte→UTF-16 conversion (lsp position.go) relies on; the
-// canonical span unit is the byte Offset (GRAMMAR.md §1: source is UTF-8). It
+// canonical span unit is the byte Offset (SYNTAX.md §1: source is UTF-8). It
 // must be called with the width returned by decodeRune at the current cursor.
 func (l *Lexer) advanceRune(width int) {
 	l.off += width
@@ -147,7 +147,7 @@ func (l *Lexer) tok(k token.Kind, lit string, start token.Pos) token.Token {
 }
 
 // skipTrivia consumes whitespace (spaces, tabs, carriage returns, and newlines)
-// and comments. Newlines are insignificant in v1 (GRAMMAR.md §1); statements are
+// and comments. Newlines are insignificant in v1 (SYNTAX.md §1); statements are
 // terminated by `;` (§7c). advance() still tracks line/col off the `\n` byte, so
 // positions remain accurate for diagnostics and the LSP.
 func (l *Lexer) skipTrivia() {
@@ -228,7 +228,7 @@ func (l *Lexer) scanNumber(start token.Pos) token.Token {
 		l.peek2() == 'o' || l.peek2() == 'O' || l.peek2() == 'b' || l.peek2() == 'B') {
 		// Hex / octal / binary integer. The digit run is scanned loosely (isHex
 		// covers every radix); validateNumber then rejects a digit that does not
-		// belong to the actual base (GRAMMAR.md §5), keeping the whole malformed
+		// belong to the actual base (SYNTAX.md §5), keeping the whole malformed
 		// span in one token for a clean diagnostic and recovery.
 		l.advance() // 0
 		l.advance() // x/o/b
@@ -266,7 +266,7 @@ func (l *Lexer) scanNumber(start token.Pos) token.Token {
 }
 
 // validateNumber reports a diagnostic when a scanned numeric literal is not
-// well-formed per GRAMMAR.md §5 — a radix prefix with wrong or missing digits, a
+// well-formed per SYNTAX.md §5 — a radix prefix with wrong or missing digits, a
 // missing exponent, a misplaced `_`, or an octal-looking leading zero. The token
 // keeps its INT/FLOAT kind so the parser recovers; reporting here (rather than
 // leaving it to the Go backend, which sees the literal text verbatim) makes the
@@ -300,7 +300,7 @@ func (l *Lexer) validateNumber(kind token.Kind, lit string, start token.Pos) {
 	l.checkDigits(lit, isDigit, "decimal", start)
 }
 
-// validateFloat checks a float literal's mantissa and exponent (GRAMMAR.md §5:
+// validateFloat checks a float literal's mantissa and exponent (SYNTAX.md §5:
 // dec "." dec exp? | dec exp). A leading zero is harmless in a float, so only the
 // digit runs and a present-but-empty exponent are checked.
 func (l *Lexer) validateFloat(lit string, start token.Pos) {
@@ -331,7 +331,7 @@ func (l *Lexer) validateFloat(lit string, start token.Pos) {
 
 // checkDigits reports the first malformed element of a digit run: no digits at
 // all, a digit outside the radix, or a `_` not sitting between two digits
-// (GRAMMAR.md §5: `1_000_000`). It returns false when it reported an error.
+// (SYNTAX.md §5: `1_000_000`). It returns false when it reported an error.
 func (l *Lexer) checkDigits(body string, valid func(byte) bool, radix string, start token.Pos) bool {
 	if body == "" {
 		l.errorf(start, "%s literal has no digits", radix)
@@ -432,7 +432,7 @@ func (l *Lexer) scanByte(start token.Pos) token.Token {
 }
 
 // validateByte checks that a (properly closed) byte literal holds exactly one
-// character or escape — GRAMMAR.md §5: ByteLit := "'" (char | escape) "'". It
+// character or escape — SYNTAX.md §5: ByteLit := "'" (char | escape) "'". It
 // decodes via strlit, the single source of truth for rei escapes, so an escape
 // such as \n counts as one character, and a zero- or multi-character literal is
 // rejected here rather than surfacing later as a Go error on the verbatim literal.
@@ -505,7 +505,7 @@ func (l *Lexer) scanOperator(start token.Pos) token.Token {
 		return l.op(k, 1, start)
 	}
 	// Unrecognized lead byte. Decode a full rune so the diagnostic names the real
-	// character and the span covers exactly one rune (GRAMMAR.md §1: source is
+	// character and the span covers exactly one rune (SYNTAX.md §1: source is
 	// UTF-8), rather than emitting one mojibake ILLEGAL per byte. On a decode
 	// error (utf8.RuneError, width 1) span the single invalid byte and resync to
 	// the next byte boundary.
@@ -542,7 +542,7 @@ func (l *Lexer) op(k token.Kind, n int, start token.Pos) token.Token {
 	return l.tok(k, "", start)
 }
 
-// Identifier policy (GRAMMAR.md §3). The grammar writes `ident := (letter | "_")
+// Identifier policy (SYNTAX.md §3). The grammar writes `ident := (letter | "_")
 // (letter | digit | "_")*`, and §3 makes the *case* of the leading character
 // semantically load-bearing: a lower-case lead is a value/type variable, an
 // upper-case lead is a type/constructor (`token.Lookup` decides this on the lead

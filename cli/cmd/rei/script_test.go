@@ -12,7 +12,7 @@ import (
 // update re-baselines the golden `cmp` blocks in the testscripts to the current
 // emitted Go (run `go test -update`). The generated Go is a change-detector, not a
 // spec: its exact bytes may shift when the code generator improves (e.g. real Go
-// generic methods), so re-baseline once and eyeball the diff (DYNAMICS.md §1 —
+// generic methods), so re-baseline once and eyeball the diff (CODEGEN.md —
 // behavior, not bytes, is normative).
 var update = flag.Bool("update", false, "re-baseline testscript golden output")
 

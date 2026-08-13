@@ -18,7 +18,7 @@ var update = flag.Bool("update", false, "rewrite golden .go files")
 
 // emit compiles src to Go through the core pipeline (elaborate → translate),
 // failing on any front-end or codegen error. The goldens are a change-detector for
-// the core backend's output (behavior, not bytes, is normative — DYNAMICS.md §1).
+// the core backend's output (behavior, not bytes, is normative — CODEGEN.md).
 func emit(t *testing.T, name, src string) string {
 	t.Helper()
 	mod, pbag := parser.Parse(src)

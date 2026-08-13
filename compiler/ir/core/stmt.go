@@ -9,7 +9,7 @@ type Stmt interface {
 
 // Let binds a pattern to a value; the optional type annotation is consumed into the
 // Init's type. Mut is the binding's mutability tier, which mut(lv) needs to decide an
-// Assign (CORE.md §1.3, §3.4). Mut is only ever set for a single BindPat.
+// Assign (CORE_IR.md §1.3, §3.4). Mut is only ever set for a single BindPat.
 type Let struct {
 	Mut  bool
 	Pat  Pattern

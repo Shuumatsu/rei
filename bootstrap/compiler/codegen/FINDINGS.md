@@ -3,7 +3,7 @@
 A running log of rei compiler bugs / limitations and the FFI work done while
 building a code generator *in rei* (`rei.bootstrap/compiler`, packages
 `types`/`core`/`codegen`): it lowers the rei **core IR → real `go/ast` →
-`go/format`**, the intended architecture (DYNAMICS.md §7). The `codegen` package
+`go/format`**, the intended architecture (docs/compiler/ARCHITECTURE.md §2). The `codegen` package
 compiles, its rei unit suite passes (`rei run bootstrap/compiler/codegen`), and
 its *emitted* Go is `go build` + `go vet` + `gofmt` clean.
 
@@ -11,10 +11,10 @@ its *emitted* Go is `go build` + `go vet` + `gofmt` clean.
 
 - **A leading `&` on a statement's own line is read as infix bitwise-and.** ✅ FIXED.
   Root cause: newline-significant statements with a line-continuation heuristic
-  (GRAMMAR.md §7c clause 2) — a line beginning with a binary operator continued the
+  (SYNTAX.md §7c clause 2) — a line beginning with a binary operator continued the
   previous line, and `&` is a binary operator, so `let x = …` followed by `&ast::Foo{…}`
   glued as `x & …`. Resolved by adopting Rust-style statement termination: newlines are
-  now insignificant whitespace and statements are terminated by `;` (GRAMMAR.md §1, §7c;
+  now insignificant whitespace and statements are terminated by `;` (SYNTAX.md §1, §7c;
   the whole continuation heuristic was deleted). Write `let x = …;` and `&ast::Foo{…}` on
   the next line is its own take-reference statement — no `let`-binding workaround needed.
   (`;` is mandatory, so as in Rust a *forgotten* `;` before a `&`/`-`/`*` line still
@@ -29,14 +29,14 @@ its *emitted* Go is `go build` + `go vet` + `gofmt` clean.
   — a self-inflicted codegen bug, noted because it's easy to miss: an exhaustive
   rei `match` has no wildcard, but the Go type-switch it lowers to needs a
   `default: panic("unreachable")` or Go rejects the function ("missing return").
-  DYNAMICS.md §4/§8 mandate exactly this.
+  CODEGEN.md §4/§7 mandate exactly this.
 
 
 ## Stream status
 
 ### Stream 2 — rei↔Go FFI for `go/ast` ✅ implemented (ffi + sema + codegen; ffi/sema/codegen/driver/cli suites green)
 
-`DYNAMICS.md` §6 ("an exported-field Go struct is a literal-constructible rei
+`FFI.md` §3 ("an exported-field Go struct is a literal-constructible rei
 record") and cross-FFI structural satisfaction were unimplemented. Implemented:
 
 - **`ffi`**: `ForeignType` now carries `Fields` (exported struct fields:
@@ -76,7 +76,7 @@ and `go/format` renders it.
 `index` shadows the same-package function `goast::index` (lowered to a bare Go
 `index`), and codegen emits the call `index(...)` resolving to the *local*:
 `cannot call index (variable of type core.Expr): core.Expr is not a function`.
-`DYNAMICS.md` §5 renames shadowing `let`s to fresh Go names; a **match-arm
+`CODEGEN.md` §5 renames shadowing `let`s to fresh Go names; a **match-arm
 pattern binding** that shadows a top-level/same-package function is not renamed
 (nor is the call qualified), so it captures. **Workaround:** don't name a binding
 after a function in scope (`index: idx`).
@@ -119,7 +119,7 @@ fn sum(xs: List<Int>) -> Int {
 ```
 
 **Assessment.** `[]` and `[head, ..tail]` partition `List<τ>` exactly (nil vs.
-cons), so this is genuinely exhaustive. `STATICS.md` §9.2 only enumerates ADTs,
+cons), so this is genuinely exhaustive. `TYPING.md` §9.2 only enumerates ADTs,
 Bool, and the infinite scalar domains; lists aren't listed, so the checker
 appears to fall back to "infinite domain ⇒ wildcard required". Either lists
 should be treated as the two-constructor (nil/cons) ADT they are for
@@ -159,7 +159,7 @@ let _ = print_int(5)   // → `_ = fmt.Println(5)` : "1 variable but fmt.Println
 that lowers to a multi-value Go call (`print_int` → `fmt.Println`, which returns
 `(int, error)`). The discard of a `Unit`-typed expression should lower to an
 **expression statement** (evaluate for effect, bind nothing), matching
-`DYNAMICS.md` §5 ("`_` lowers to Go `_` **or to a discard temporary when a value
+`CODEGEN.md` §5 ("`_` lowers to Go `_` **or to a discard temporary when a value
 must be evaluated for effect**"). Note `let _ = fmt::println(...)` (the FFI path,
 which returns a wrapped rei tuple value) *does* work — the bug is specific to
 zero/multi-value lowerings reaching the `_ =` form. **Workaround:** call
@@ -181,7 +181,7 @@ list::map(xs, a::wrap)        // error: undefined name "a"
 list::map(xs, |x| a::wrap(x)) // OK
 ```
 
-**Assessment.** `GRAMMAR.md` §7d says an unapplied path member is a first-class
+**Assessment.** `SYNTAX.md` §7d says an unapplied path member is a first-class
 function value (`list::map(Counter::get)`), and `MODULES.md` §5 says a path "may
 resolve to a value or function". That holds for `Type::method` and for
 *same-file* top-level functions used bare, but a **sibling-file** `file::fn` used
@@ -295,7 +295,7 @@ to the user function:
 ```
 
 **Assessment.** rei lowers `[x, ..rest]` through Go's predeclared `append`
-(`DYNAMICS.md` §4 / codegen prelude). A user function whose emitted Go name
+(`CODEGEN.md` §4 / codegen prelude). A user function whose emitted Go name
 equals a predeclared identifier the code generator *itself* depends on
 (`append`, and likely `len`, `cap`, `make`, `copy`, `new`, `delete`, `panic`)
 shadows it in package scope and breaks that lowering. Codegen should emit its

@@ -1,4 +1,4 @@
-// Literals and comments — the lexical layer (GRAMMAR.md §2, §5).
+// Literals and comments — the lexical layer (SYNTAX.md §2, §5).
 //
 // Every primitive literal form rei recognizes, plus the three comment kinds.
 // This file is about *spelling* values; the operators that combine them live in

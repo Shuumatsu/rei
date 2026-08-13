@@ -1,4 +1,4 @@
-// Methods (GRAMMAR.md §9.1; STATICS.md §7, §10; DYNAMICS.md §3).
+// Methods (SYNTAX.md §9.1; TYPING.md §7, §10; CODEGEN.md §3).
 //
 // `impl D { … }` adds methods to a record or sum type `D` declared in the same
 // module. A method's first parameter is a receiver: `self` (by value), `&self`

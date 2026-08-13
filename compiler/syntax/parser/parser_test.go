@@ -36,7 +36,7 @@ func TestDeclarations(t *testing.T) {
 		},
 		{
 			// A generic alias whose body ends in a glued `>>` is an alias, not a sum
-			// (exercises looksLikeSum's glued-closer depth counting, GRAMMAR.md §7a).
+			// (exercises looksLikeSum's glued-closer depth counting, SYNTAX.md §7a).
 			"type Dict = Map<k, Slice<v>>",
 			"(type Dict (alias (Map k (Slice v))))",
 		},
@@ -91,7 +91,7 @@ func TestDeclarations(t *testing.T) {
 	}
 }
 
-// TestAngleSplitting exercises GRAMMAR.md §7a: glued `>>` (and `>>=`) closing
+// TestAngleSplitting exercises SYNTAX.md §7a: glued `>>` (and `>>=`) closing
 // nested type-argument lists.
 func TestAngleSplitting(t *testing.T) {
 	got := parseOK(t, "fn f(m: Map<k, List<Option<v>>>) -> Int { 0 }")
@@ -100,7 +100,7 @@ func TestAngleSplitting(t *testing.T) {
 	}
 }
 
-// TestStatementTermination exercises GRAMMAR.md §7c: `;` terminates statements,
+// TestStatementTermination exercises SYNTAX.md §7c: `;` terminates statements,
 // newlines are insignificant whitespace, and a block's value is its final
 // expression written with no trailing `;`.
 func TestStatementTermination(t *testing.T) {
@@ -142,7 +142,7 @@ func TestStatementTermination(t *testing.T) {
 	}
 }
 
-// TestClosureVsBitwise exercises GRAMMAR.md §7b.
+// TestClosureVsBitwise exercises SYNTAX.md §7b.
 func TestClosureVsBitwise(t *testing.T) {
 	// Leading | opens a closure; its body stops at the separating comma.
 	got := parseOK(t, "fn f() -> Int { g(|x| a + b, c) }")
@@ -244,7 +244,7 @@ func TestPathVsProjection(t *testing.T) {
 	}
 }
 
-// TestIfLetElseChains pins the Rust-like behavior (GRAMMAR.md §9.4): an `if let`
+// TestIfLetElseChains pins the Rust-like behavior (SYNTAX.md §9.4): an `if let`
 // may be followed by `else if`, `else if let`, or `else { }`, exactly like a plain
 // `if`. All parse with no diagnostics.
 func TestIfLetElseChains(t *testing.T) {
@@ -332,14 +332,14 @@ func TestRecordLiterals(t *testing.T) {
 		t.Errorf("record update failed: %s", got)
 	}
 	// In an if head a bare record literal collides with the block, so it must be
-	// parenthesized (GRAMMAR.md §9.4) — and then it parses fine.
+	// parenthesized (SYNTAX.md §9.4) — and then it parses fine.
 	got = parseOK(t, "fn f()->Int{ if (Foo { ok: true }).ok { 1 } else { 0 } }")
 	if !strings.Contains(got, "(field (paren (record-lit Foo (ok (lit true)))) ok)") {
 		t.Errorf("parenthesized record in if-head failed: %s", got)
 	}
 }
 
-// TestDocComments pins the Rust-like `///` doc-comment attachment (GRAMMAR.md §2):
+// TestDocComments pins the Rust-like `///` doc-comment attachment (SYNTAX.md §2):
 // a run of `///` lines directly above a declaration attaches to it; a blank line,
 // a plain `//`, or `////` detaches; and a `///` deeper in a preceding block is not
 // mis-attached to the following declaration.
@@ -395,7 +395,7 @@ func TestDocComments(t *testing.T) {
 	}
 }
 
-// TestImplTypeParams pins impl-header type-parameter handling (GRAMMAR.md §9.1,
+// TestImplTypeParams pins impl-header type-parameter handling (SYNTAX.md §9.1,
 // matching Go): the parameters are lowercase type variables, captured on the AST
 // (positional, so typecheck can rename them onto the owner's); a concrete type
 // (UpperIdent) is a specialization, which is rejected with one clear diagnostic

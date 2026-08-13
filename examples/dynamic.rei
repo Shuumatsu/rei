@@ -1,4 +1,4 @@
-// Dynamic and the checked downcast (GRAMMAR.md §9.4; DYNAMICS.md §6).
+// Dynamic and the checked downcast (SYNTAX.md §9.4; FFI.md).
 //
 // `Dynamic` is rei's view of Go's `any`/`interface{}` — the top of the FFI
 // boundary. EVERY rei type coerces *into* Dynamic implicitly (Go auto-boxes any

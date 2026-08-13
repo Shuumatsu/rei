@@ -1,5 +1,9 @@
 # rei — design
 
+> **Status: deprecated — an early discussion draft, kept for history.** It is not a design document, it was never normative, and it is not maintained. The language is defined by [`docs/spec/`](../spec/README.md) and the compiler is described by [`docs/compiler/`](../compiler/README.md); where this draft disagrees with either, assume it is wrong. See [`README.md`](README.md).
+
+---
+
 A transpiler, written in Go, that compiles **rei** (an OCaml-flavored language)
 into **readable, idiomatic Go**.
 
@@ -670,8 +674,8 @@ must. That is *using a dynamic value*, not configuring a binding.
 ### Type mapping (Go → rei), all automatic
 
 The **canonical, normative mapping** — every Go construct's rei correspondence and its
-nil/marshaling behavior — lives in the specification, `docs/spec/DYNAMICS.md` §6 ("FFI
-translation"); that section is authoritative and is not duplicated here. In summary:
+nil/marshaling behavior — lives in the specification, `docs/spec/FFI.md` ("the Go
+boundary"); that document is authoritative and is not duplicated here. In summary:
 primitives, slices/maps, pointers, `(T, error)`, channels, structs, defined types,
 methods, and Go generics each map to their natural rei counterpart, and every nilable Go
 form (`*T`, `error`, an interface, `(T, error)`) is wrapped into `Option`/`Result` at the
@@ -770,16 +774,17 @@ non-nil and wants to skip the wrap. Explicit, greppable, rare.
   (`go.mod`); `rei build` shells out to `go build`. The module system — packages, files as
   namespaces, the `::` path operator, visibility tiers, and imports — is specified
   normatively in `docs/spec/MODULES.md`.
-- **Two trees, one boundary.** Codegen does not consume the surface AST directly: the
-  compiler is `surface AST ──elaborate──▶ core (typed) ──translate──▶ Go`, where
+- **Two IRs, one boundary.** Codegen does not consume the surface IR directly: the
+  compiler is `surface IR ──elaborate──▶ core IR (typed) ──translate──▶ Go`, where
   `elaborate` removes all sugar and resolves every type-directed choice, and `translate` is
-  a total fold over the small core calculus. Both trees are **part of the language
-  specification**, not implementation details: `docs/spec/AST.md` defines the surface tree
-  (as the image of the grammar, plus the fidelity it must keep) and `docs/spec/CORE.md`
-  defines core (its syntax, type language, well-formedness, and the contracts of both
-  transforms); `docs/spec/INTERCHANGE.md` gives the form they are written in and the laws
-  that make the boundaries testable, and `docs/spec/DYNAMICS.md` §1 and §2–§5 define the
-  transforms themselves. `docs/design/IR.md` is the non-normative rationale and records
+  a total fold over the small core calculus. Both are **part of the language
+  specification**, not implementation details, and the specification is organized around
+  them: `docs/spec/SURFACE_IR.md` defines the surface IR (as the image of the grammar, plus
+  the fidelity it must keep) and `docs/spec/CORE_IR.md` defines the core IR (its syntax, type
+  language, well-formedness, and the contracts of both transforms);
+  `docs/compiler/PROTOCOL.md` gives the form they are written in and the laws that make the
+  boundaries testable, and `docs/spec/ELABORATION.md` and `docs/spec/CODEGEN.md` define the
+  transforms themselves. `docs/compiler/IR.md` is the non-normative rationale and records
   where the implementation does not yet conform.
 
 ---

@@ -9,7 +9,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// Import handling (DYNAMICS.md §6): each `import "pkg"` loads the Go package and
+// Import handling (FFI.md): each `import "pkg"` loads the Go package and
 // surfaces its exports; `pkg.fn(ā)` is then a foreign call resolved against the
 // surfaced signatures.
 
@@ -205,7 +205,7 @@ func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
 		return c.fresh()
 	}
 	// An opaque function imported successfully but has a part with no rei form
-	// (DYNAMICS.md §6). It is nameable but uncallable: surface the precise reason.
+	// (FFI.md). It is nameable but uncallable: surface the precise reason.
 	if sig.Opaque != "" {
 		c.bag.Errorf(posOf(e), "cannot call %s.%s: %s", pkg.Name, e.Name, sig.Opaque)
 		return c.fresh()
@@ -224,7 +224,7 @@ func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
 // checkFFIArgs type-checks the arguments of a foreign call against its surfaced
 // parameters. For a non-variadic signature the arity must match exactly. For a
 // variadic Go function the last entry of params is the element type U, and the
-// call is variadic-arity (DYNAMICS.md §6): the leading fixed params are checked
+// call is variadic-arity (FFI.md): the leading fixed params are checked
 // positionally, then ZERO or more trailing args are each checked against U (with
 // coercion, so e.g. anything coerces into a `...any`'s Dynamic). who is the
 // "pkg.name" used in diagnostics.

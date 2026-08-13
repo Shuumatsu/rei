@@ -1,4 +1,4 @@
-// Pattern matching (GRAMMAR.md §9.5; STATICS.md §9).
+// Pattern matching (SYNTAX.md §9.5; TYPING.md §9).
 //
 // Patterns appear in `match` arms, `let`, closure parameters, and `use`. This file
 // is the full pattern language: wildcards, literals, bindings, constructor and

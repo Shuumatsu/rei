@@ -1,8 +1,8 @@
 // Package ast is the rei-authored surface syntax model used by the
 // self-bootstrap parser. It is semantically equivalent to syntax/ast while
 // using ADTs and Option instead of Go interfaces, nils, and presence flags.
-// It is the fidelity layer (GRAMMAR.md); elaboration lowers it to the typed
-// core calculus in package core (docs/design/IR.md).
+// It is the fidelity layer (SYNTAX.md); elaboration lowers it to the typed
+// core calculus in package core (docs/compiler/IR.md).
 
 pub type Pos = { offset: Int, line: Int, col: Int }
 pub type Span = { start: Pos, end: Pos }

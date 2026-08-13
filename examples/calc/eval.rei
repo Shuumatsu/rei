@@ -2,7 +2,7 @@
 //
 // It folds an `expr.Expr` to an Int, recursing over the imported ADT (matched
 // across the module boundary) and short-circuiting division by zero with the
-// `use`/result.try monadic flattener (DYNAMICS.md §5). The error type flows back
+// `use`/result.try monadic flattener (CODEGEN.md §5). The error type flows back
 // in a `Result`; `derive(Show)` lets it render if reported.
 pub type EvalError = DivByZero | Overflow derive(Show)
 

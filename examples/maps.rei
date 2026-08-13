@@ -1,4 +1,4 @@
-// Maps (DYNAMICS.md §2 — `Map<k, v>` is a Go `map[k]v`).
+// Maps (CODEGEN.md §2 — `Map<k, v>` is a Go `map[k]v`).
 //
 // A `Map<k, v>` is a hash map from keys to values; the key type must be
 // `Comparable` (the prelude bound on `Map`). The `map` module builds and queries

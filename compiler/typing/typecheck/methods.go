@@ -8,7 +8,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// This file handles interfaces, impl blocks, methods, and `derive` (STATICS.md
+// This file handles interfaces, impl blocks, methods, and `derive` (TYPING.md
 // §5, §7 S-Method, §11).
 
 // ifaceDef is a declared interface: its parameters, any embedded interfaces, and
@@ -161,7 +161,7 @@ func mergeVars(a, b map[string]*types.Var) map[string]*types.Var {
 // interface's own parameters. A Go interface method cannot be generic, and rei's
 // interface method set must be instantiable at the interface's type arguments, so
 // such a signature has no representation. (Methods in an `impl` block, by contrast,
-// may be generic — they lower to a free function; see collectImpl / DYNAMICS.md
+// may be generic — they lower to a free function; see collectImpl / CODEGEN.md
 // §3.) The check keeps the error early and specific instead of letting a stray
 // rigid variable surface as a confusing downstream mismatch.
 func (c *checker) rejectMethodTypeVars(allowed map[string]*types.Var, params []*ast.Param, result ast.Type, node ast.Node, owner, method string) {
@@ -297,7 +297,7 @@ func (c *checker) declFieldTypes(name string) (fields []types.Type) {
 	return fields
 }
 
-// recordDerives notes a type's derived capabilities (STATICS.md §5 derive table).
+// recordDerives notes a type's derived capabilities (TYPING.md §5 derive table).
 func (c *checker) recordDerives(td *ast.TypeDecl) {
 	if len(td.Derives) == 0 {
 		return
@@ -377,7 +377,7 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 		c.dischargeObligations(obligStart)
 		c.dischargeExhaustive(exhaustStart) // M3: after the body unifies
 	}
-	// No interface-conformance pass: satisfaction is structural (STATICS.md §5,
+	// No interface-conformance pass: satisfaction is structural (TYPING.md §5,
 	// E-Iface), checked where a value flows into an interface or a bound.
 }
 
@@ -481,7 +481,7 @@ func (c *checker) validateConstraints() {
 }
 
 // ---------------------------------------------------------------------------
-// Structural satisfaction (STATICS.md §5, E-Iface)
+// Structural satisfaction (TYPING.md §5, E-Iface)
 // ---------------------------------------------------------------------------
 
 // methodSet returns interface `name`'s full method set — its own signatures plus
@@ -819,7 +819,7 @@ func (c *checker) synthForeignMethodCall(ft *ffi.ForeignType, e *ast.MethodCall)
 		return c.fresh()
 	}
 	// An opaque method imported but uncallable (a part has no rei form,
-	// DYNAMICS.md §6): surface the precise reason rather than "no method".
+	// FFI.md): surface the precise reason rather than "no method".
 	if sig.Opaque != "" {
 		c.bag.Errorf(posOf(e), "cannot call %s.%s: %s", ft.Name, e.Name, sig.Opaque)
 		return c.fresh()

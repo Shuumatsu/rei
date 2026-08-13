@@ -8,7 +8,7 @@ package codegen
 // finalized by runtime() at assembly — which derives transitive flags (a used
 // option./result. combinator pulls in Option/Result) and adds the imports the
 // prelude itself needs — before the prelude and import block are emitted
-// (DYNAMICS.md §2/§3).
+// (CODEGEN.md §2/§3).
 //
 // Fields are kept flat so a transCtx that embeds *Usage resolves `c.usedOption` /
 // `c.imports[...]` without a qualifier.

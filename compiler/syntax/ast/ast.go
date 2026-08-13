@@ -1,4 +1,4 @@
-// Package ast defines the surface syntax tree of rei (GRAMMAR.md §9). Nodes are
+// Package ast defines the surface syntax tree of rei (SYNTAX.md §9). Nodes are
 // pure data carrying source spans; all parsing logic lives in internal/parser
 // and all type information is attached later by typecheck. The full node set
 // for the whole grammar is defined here so later milestones add parsing and
@@ -28,7 +28,7 @@ func (s *span) NewSpanInto(start, end token.Pos) {
 }
 
 // ---------------------------------------------------------------------------
-// Module and declarations (GRAMMAR.md §9.1)
+// Module and declarations (SYNTAX.md §9.1)
 // ---------------------------------------------------------------------------
 
 // Module is a whole source file: imports followed by declarations.
@@ -74,11 +74,11 @@ type Param struct {
 	Type Type
 }
 
-// FnDecl is a top-level function (GRAMMAR.md §9.1). Parameter and return types
+// FnDecl is a top-level function (SYNTAX.md §9.1). Parameter and return types
 // are mandatory by the grammar.
 type FnDecl struct {
 	span
-	Doc    string // `///` doc comment attached to this declaration (GRAMMAR.md §2); "" if none
+	Doc    string // `///` doc comment attached to this declaration (SYNTAX.md §2); "" if none
 	Pub    bool
 	Name   string
 	Params []*Param
@@ -92,7 +92,7 @@ func (*FnDecl) isDecl() {}
 // TypeDecl is `type Name<params> where … = body derive(…)`.
 type TypeDecl struct {
 	span
-	Doc     string // `///` doc comment (GRAMMAR.md §2); "" if none
+	Doc     string // `///` doc comment (SYNTAX.md §2); "" if none
 	Pub     bool
 	Name    string
 	Params  []string // type parameter names (lowerIdent)
@@ -110,7 +110,7 @@ func (*TypeDecl) isDecl() {}
 // `type Name[Ā any] = T`.
 type UsingDecl struct {
 	span
-	Doc    string // `///` doc comment (GRAMMAR.md §2); "" if none
+	Doc    string // `///` doc comment (SYNTAX.md §2); "" if none
 	Pub    bool
 	Name   string
 	Params []string // type parameter names (lowerIdent); nil for a monomorphic alias
@@ -184,7 +184,7 @@ const (
 // included in this one.
 type InterfaceDecl struct {
 	span
-	Doc     string // `///` doc comment (GRAMMAR.md §2); "" if none
+	Doc     string // `///` doc comment (SYNTAX.md §2); "" if none
 	Pub     bool
 	Name    string
 	Params  []string
@@ -208,9 +208,9 @@ type MethodSig struct {
 // covers), so there is no `impl I for T` form.
 type ImplDecl struct {
 	span
-	Doc     string    // `///` doc comment (GRAMMAR.md §2); "" if none
+	Doc     string    // `///` doc comment (SYNTAX.md §2); "" if none
 	Type    *TypeName // the type the methods are defined on
-	Params  []string  // impl-header type-parameter names (lowerIdent), positional: they rename the owner's parameters, e.g. `impl Box<b>` binds b to Box's first parameter (GRAMMAR.md §9.1). nil for a non-generic owner
+	Params  []string  // impl-header type-parameter names (lowerIdent), positional: they rename the owner's parameters, e.g. `impl Box<b>` binds b to Box's first parameter (SYNTAX.md §9.1). nil for a non-generic owner
 	Methods []*Method
 }
 
@@ -230,7 +230,7 @@ type Method struct {
 }
 
 // ---------------------------------------------------------------------------
-// Types (GRAMMAR.md §9.2)
+// Types (SYNTAX.md §9.2)
 // ---------------------------------------------------------------------------
 
 // Type is a type expression.
@@ -285,7 +285,7 @@ type TupleType struct {
 func (*TupleType) isType() {}
 
 // ---------------------------------------------------------------------------
-// Statements and blocks (GRAMMAR.md §9.3)
+// Statements and blocks (SYNTAX.md §9.3)
 // ---------------------------------------------------------------------------
 
 // Stmt is a statement.
@@ -296,7 +296,7 @@ type Stmt interface {
 
 // Block is `{ stmts }`; it is also usable as an expression. Its value is the
 // final expression when HasValue is true (no trailing `;`); otherwise the block
-// evaluates to Unit (GRAMMAR.md §9.3).
+// evaluates to Unit (SYNTAX.md §9.3).
 type Block struct {
 	span
 	Stmts    []Stmt
@@ -317,7 +317,7 @@ type LetStmt struct {
 
 func (*LetStmt) isStmt() {}
 
-// UseStmt is `use p1, … <- call` (GRAMMAR.md §10).
+// UseStmt is `use p1, … <- call` (SYNTAX.md §10).
 type UseStmt struct {
 	span
 	Pats []Pattern
@@ -345,7 +345,7 @@ type ExprStmt struct {
 func (*ExprStmt) isStmt() {}
 
 // ---------------------------------------------------------------------------
-// Patterns (GRAMMAR.md §9.5)
+// Patterns (SYNTAX.md §9.5)
 // ---------------------------------------------------------------------------
 
 // Pattern is a pattern.
@@ -448,7 +448,7 @@ type AsPat struct {
 func (*AsPat) isPattern() {}
 
 // ---------------------------------------------------------------------------
-// Expressions (GRAMMAR.md §9.4) — full set; parsing arrives across M1/M2.
+// Expressions (SYNTAX.md §9.4) — full set; parsing arrives across M1/M2.
 // ---------------------------------------------------------------------------
 
 // Expr is an expression.
@@ -493,7 +493,7 @@ type Ascription struct {
 func (*Ascription) isExpr() {}
 
 // Downcast is `as<T>(e)`: the checked recovery of a concrete type from a Dynamic
-// (Go `any`) value, yielding Option<T> (DYNAMICS.md §6).
+// (Go `any`) value, yielding Option<T> (FFI.md).
 type Downcast struct {
 	span
 	Type Type
@@ -531,7 +531,7 @@ type Unary struct {
 
 func (*Unary) isExpr() {}
 
-// Binary is an infix operator application (GRAMMAR.md §8).
+// Binary is an infix operator application (SYNTAX.md §8).
 type Binary struct {
 	span
 	Op    token.Kind
@@ -541,7 +541,7 @@ type Binary struct {
 
 func (*Binary) isExpr() {}
 
-// Pipe is `lhs |> rhs` (GRAMMAR.md §8 level 13).
+// Pipe is `lhs |> rhs` (SYNTAX.md §8 level 13).
 type Pipe struct {
 	span
 	Left  Expr
@@ -623,7 +623,7 @@ type ClosureParam struct {
 	Type Type
 }
 
-// Closure is `|params| body` or `|params| -> T { block }` (GRAMMAR.md §7b).
+// Closure is `|params| body` or `|params| -> T { block }` (SYNTAX.md §7b).
 type Closure struct {
 	span
 	Params []*ClosureParam

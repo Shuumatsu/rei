@@ -8,7 +8,7 @@ import (
 )
 
 // Expression parsing: a Pratt (precedence-climbing) parser over the operator
-// table of GRAMMAR.md §8, with the §7b closure rules and the §9.4 `(`-form and
+// table of SYNTAX.md §8, with the §7b closure rules and the §9.4 `(`-form and
 // record-literal disambiguations. Assignment (§8 level 14) is handled at the
 // statement level (parser.go), not here.
 
@@ -26,7 +26,7 @@ func (p *parser) parseExprNoStruct() ast.Expr {
 }
 
 // Binding powers come from the shared operator-properties table in package ast
-// (the single source of truth for precedence/associativity, GRAMMAR.md §8).
+// (the single source of truth for precedence/associativity, SYNTAX.md §8).
 // Postfix (level 2) is handled in parsePostfix; prefix (level 3) in parseNud.
 
 // infixBP returns the left binding power of k as a binary operator, or 0 if k is
@@ -113,7 +113,7 @@ func (p *parser) parseNud() ast.Expr {
 }
 
 // parsePostfix applies call, index, field, method, and tuple-field operators
-// (GRAMMAR.md §8 level 2). A method/field chain may span lines: newlines are
+// (SYNTAX.md §8 level 2). A method/field chain may span lines: newlines are
 // insignificant, so a `.` on the next line continues the chain until a `;` ends
 // the statement.
 func (p *parser) parsePostfix(e ast.Expr) ast.Expr {
@@ -239,7 +239,7 @@ func (p *parser) parseArgs() []ast.Expr {
 }
 
 // parseDowncast parses `as<T>(e)` — the checked downcast of a Dynamic value to a
-// concrete type T, yielding Option<T> (GRAMMAR.md §9, DYNAMICS.md §6).
+// concrete type T, yielding Option<T> (SYNTAX.md §9, FFI.md).
 func (p *parser) parseDowncast(start token.Pos) ast.Expr {
 	p.expect(token.AS)
 	p.expect(token.LT)
@@ -330,7 +330,7 @@ func (p *parser) parseAtom() ast.Expr {
 
 // parseConstructorAtom parses an upper-case-led atom, shared by the unqualified
 // (Type…) and module-qualified (mod::Type…) forms so the two never drift apart
-// (GRAMMAR.md §7d, §9.4). name is the already-consumed UpperIdent and module its
+// (SYNTAX.md §7d, §9.4). name is the already-consumed UpperIdent and module its
 // qualifier ("" when unqualified). A trailing "{" makes it a record literal; a
 // trailing "::UpperIdent" a qualified constructor; otherwise an unqualified name is
 // a bare/prelude constructor that a following payload or postfix "::member" (a
@@ -439,7 +439,7 @@ func (p *parser) parseFieldInit() *ast.FieldInit {
 }
 
 // parseParenExpr handles `()` unit, `(e)` grouping, `(e: T)` ascription, and
-// `(e1, e2, …)` tuples (GRAMMAR.md §9.4).
+// `(e1, e2, …)` tuples (SYNTAX.md §9.4).
 func (p *parser) parseParenExpr(start token.Pos) ast.Expr {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
@@ -568,7 +568,7 @@ func (p *parser) parseMatch(start token.Pos) ast.Expr {
 		if p.is(token.RBRACE) {
 			break
 		}
-		// Arms are comma-separated; a trailing comma is allowed (GRAMMAR.md §9.4).
+		// Arms are comma-separated; a trailing comma is allowed (SYNTAX.md §9.4).
 		if _, ok := p.accept(token.COMMA); ok {
 			p.panicking = false
 			continue

@@ -1,4 +1,4 @@
-// Type aliases — `using Name = T` (GRAMMAR.md §9.1).
+// Type aliases — `using Name = T` (SYNTAX.md §9.1).
 //
 // `using Name = T` makes `Name` a *synonym* for `T` — the two are fully
 // interchangeable, with no conversion. This contrasts with `type Name = …`,

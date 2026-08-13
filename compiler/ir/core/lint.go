@@ -14,15 +14,15 @@ type LintEnv interface {
 	// constructor.
 	VariantExists(cr ConRef) bool
 	// VariantCount is how many variants cr's owning type has. A constructor pattern
-	// is irrefutable only at 1 (CORE.md §3.5).
+	// is irrefutable only at 1 (CORE_IR.md §3.5).
 	VariantCount(cr ConRef) int
 }
 
-// Lint decides the well-formedness of CORE.md §3 over a module and returns every
+// Lint decides the well-formedness of CORE_IR.md §3 over a module and returns every
 // violation. A clean module is fully typed, resolved, mutability-sound (§3.4), and free
 // of sugar — the last structurally, since the sugar node kinds do not exist here.
 //
-// Non-conformance (docs/design/IR.md §6): §4.3 wants Lint on the production path, but a
+// Non-conformance (docs/compiler/IR.md §6): §4.3 wants Lint on the production path, but a
 // complete LintEnv is only assembled in tests. And a residual unsolved metavariable is
 // still permitted inside an App/Dispatch TyArgs vector, where §2.3 wants an explicit
 // `elided`; an unsolved principal type on any node is already a violation.
@@ -36,7 +36,7 @@ func Lint(m *Module, env LintEnv) []error {
 
 type linter struct {
 	env  LintEnv
-	g    scope // Γ (CORE.md §3.2), threaded so mut(lv) is decidable — see place.go
+	g    scope // Γ (CORE_IR.md §3.2), threaded so mut(lv) is decidable — see place.go
 	errs []error
 }
 
@@ -45,7 +45,7 @@ func (l *linter) errf(format string, args ...any) {
 }
 
 // inFrame runs body with ps bound as immutable locals in a fresh Γ frame. Parameters are
-// imm (STATICS.md §11, D-Fn); a parameter of reference type is still a mutable place
+// imm (TYPING.md §11, D-Fn); a parameter of reference type is still a mutable place
 // through its deref, which mut(lv) handles.
 func (l *linter) inFrame(ps []Param, body func()) {
 	l.g.push()
@@ -57,7 +57,7 @@ func (l *linter) inFrame(ps []Param, body func()) {
 }
 
 // recvParamType is the type `self` has inside a method body: the owner, or a reference to
-// it, per the receiver kind (CORE.md §3.6, KD-Method).
+// it, per the receiver kind (CORE_IR.md §3.6, KD-Method).
 func recvParamType(m *Method) types.Type {
 	switch m.Recv {
 	case RecvRef:
@@ -100,7 +100,7 @@ func (l *linter) decl(d Decl) {
 			l.typed(m.Result, "method "+m.Name+" result")
 			if m.Body != nil {
 				// `self` is bound at the receiver kind: a &mut self body mutates through
-				// *self, which mut(lv) admits via the reference (STATICS.md §10).
+				// *self, which mut(lv) admits via the reference (TYPING.md §10).
 				l.inFrame(append([]Param{{Name: "self", Ty: recvParamType(m)}}, m.Params...),
 					func() { l.expr(m.Body) })
 			}
@@ -134,7 +134,7 @@ func (l *linter) typeBody(owner string, b TypeBody) {
 	}
 }
 
-// stmt checks one statement and threads its bindings into Γ (CORE.md §3.4).
+// stmt checks one statement and threads its bindings into Γ (CORE_IR.md §3.4).
 func (l *linter) stmt(s Stmt) {
 	switch s := s.(type) {
 	case *Let:
@@ -219,7 +219,7 @@ func (l *linter) expr(e Expr) {
 		for _, arm := range e.Arms {
 			l.pat(arm.Pat)
 			l.g.push()
-			patBindings(arm.Pat, false, &l.g) // arm binders are imm (STATICS.md §9.1)
+			patBindings(arm.Pat, false, &l.g) // arm binders are imm (TYPING.md §9.1)
 			if arm.Guard != nil {
 				l.expr(arm.Guard)
 			}

@@ -273,7 +273,7 @@ func TestOperatorSynthesisSymmetric(t *testing.T) {
 }
 
 // TestDerivedEqIsComparable: a sum type with no derive is not Comparable, but
-// derive(Eq) grants it (STATICS.md §5 — E-Builtin is base/struct only).
+// derive(Eq) grants it (TYPING.md §5 — E-Builtin is base/struct only).
 func TestDerivedEqIsComparable(t *testing.T) {
 	got := checkSrc(t, "type Kind = A | B\nfn f(x: Kind, y: Kind) -> Bool { x == y }")
 	if !strings.Contains(got, "Comparable") {

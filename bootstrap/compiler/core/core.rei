@@ -2,8 +2,8 @@
 // resolved intermediate representation that elaboration emits from the surface AST
 // (package ast) and that code generation lowers to Go —
 // `surface ──elaborate(⇝)──▶ core ──translate(⟦·⟧)──▶ Go`. Core is specified
-// normatively by docs/spec/CORE.md; this package must conform to it (CORE.md §5
-// makes the two implementations comparable). Rationale: docs/design/IR.md.
+// normatively by docs/spec/CORE_IR.md; this package must conform to it.
+// Rationale: docs/compiler/IR.md.
 //
 // Core speaks the smallest language it can. Every sugar of the surface grammar is
 // gone — no `|>`, `$`, `if let`, `use`, `unsafe`, ascription, parentheses, field
@@ -14,7 +14,7 @@
 // `Type` from package types; there is no second, syntactic type representation.
 //
 // Core nodes carry no source span: diagnostics are emitted during elaboration
-// against the surface tree, which keeps the positions (DYNAMICS.md §7).
+// against the surface tree, which keeps the positions (SURFACE_IR.md §2.1).
 
 import "rei.bootstrap/compiler/types" as types
 
@@ -27,7 +27,7 @@ pub type Symbol = { module: Option<String>, name: String, kind: SymbolKind }
 pub type SymbolKind = SymLocal | SymParam | SymTopFn | SymCtor | SymBuiltin
 
 // ConRef resolves a constructor to its owning ADT and variant, so code generation
-// can emit the right struct and type-switch case (DYNAMICS.md §3). The surface
+// can emit the right struct and type-switch case (CODEGEN.md §3). The surface
 // forms — qualified `T::C`, contextual `.C`, bare `C` — have all collapsed to this.
 pub type ConRef = { module: Option<String>, ty: String, variant: String }
 
@@ -49,7 +49,7 @@ pub type BinOp =
 
 // UnOp is the set of prefix operators that survive. `&` and `&mut` collapse to one
 // Ref: the read/write distinction was checked statically and both lower to a Go
-// `&` (DYNAMICS.md §2, §4).
+// `&` (CODEGEN.md §2, §4).
 pub type UnOp = Neg | Not | Deref | Ref
 
 // --- expressions ---------------------------------------------------------------
@@ -80,7 +80,7 @@ pub type ExprKind =
     | Record { fields: Slice<FieldInit> }                                       // the record type is the node's `ty`
     | RecordUpdate { base: Expr, fields: Slice<FieldInit> }
     | Downcast { target: types::Type, x: Expr }                                // as<T> — a genuine runtime operation
-    | Coerce { x: Expr, target: types::Type }                                  // Dynamic-box / FFI nil-wrap, made explicit (DYNAMICS.md §6)
+    | Coerce { x: Expr, target: types::Type }                                  // Dynamic-box / FFI nil-wrap, made explicit (FFI.md)
     | BlockExpr(Block)
 
 pub type MatchArm = { pat: Pattern, guard: Option<Expr>, body: Expr }
@@ -172,7 +172,7 @@ pub type MethodSig = {
 
 // recv is None for an associated function (no receiver). method_params are the
 // method's own type variables — always unbounded; a generic method lowers to a
-// free function (DYNAMICS.md §3).
+// free function (CODEGEN.md §3).
 pub type Method = {
     is_pub: Bool,
     name: String,

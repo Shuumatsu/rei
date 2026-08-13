@@ -5,7 +5,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// Structural satisfaction across the FFI (DYNAMICS.md §6: a Go interface is
+// Structural satisfaction across the FFI (FFI.md: a Go interface is
 // surfaced as a rei interface). A concrete foreign type — or a reference to one —
 // is usable where a foreign interface is expected exactly when its surfaced
 // method set covers the interface's, the same structural rule (E-Iface, STATICS

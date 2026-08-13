@@ -1,4 +1,4 @@
-// Algebraic data types — sum types (GRAMMAR.md §9.1; DYNAMICS.md §3).
+// Algebraic data types — sum types (SYNTAX.md §9.1; CODEGEN.md §3).
 //
 // `type D = C1 | C2(T, …) | C3 { f: T, … }` declares a *sum*: a value is exactly
 // one of finitely many variants. A variant is niladic (`C1`), positional

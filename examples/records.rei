@@ -1,4 +1,4 @@
-// Records (GRAMMAR.md §9.1, §9.4; DYNAMICS.md §3 — a record lowers to a Go struct).
+// Records (SYNTAX.md §9.1, §9.4; CODEGEN.md §3 — a record lowers to a Go struct).
 //
 // A record type `type D = { f: T, … }` is a product with named fields. Construct
 // with `D { f: e, … }`, read with `.field`, and build a modified copy with the

@@ -3,7 +3,7 @@
 // Two go/format passes: format.Node prints the AST (positions are token::noPos, so
 // a fresh FileSet suffices), then format.Source normalizes the bytes to be
 // byte-for-byte gofmt-clean (format.Node alone leaves e.g. a single result
-// parenthesized) — DYNAMICS.md §7.
+// parenthesized).
 import "go/ast"
 import "go/token"
 import "go/format"

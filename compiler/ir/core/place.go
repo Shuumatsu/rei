@@ -6,12 +6,12 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// This file is the place and mutability judgment of STATICS.md §10 read over core's
-// l-value grammar (CORE.md §1.3, §3.4), plus the irrefutability judgment of CORE.md
+// This file is the place and mutability judgment of TYPING.md §10 read over core's
+// l-value grammar (CORE_IR.md §1.3, §3.4), plus the irrefutability judgment of CORE_IR.md
 // §3.5. They are the premises Lint needs that are about a term's *shape* rather than
 // its type, so they live apart from the type walk in lint.go.
 
-// binding is a local's entry in Γ: its type and its mutability tier (CORE.md §3.2).
+// binding is a local's entry in Γ: its type and its mutability tier (CORE_IR.md §3.2).
 type binding struct {
 	ty  types.Type
 	mut bool
@@ -19,7 +19,7 @@ type binding struct {
 
 // scope is Γ as a stack of frames. A frame is one binder group (a function's params, a
 // block, a lambda, a match arm); a later binding in the same frame shadows an earlier
-// one, which is the ⊕ of STATICS.md §8.
+// one, which is the ⊕ of TYPING.md §8.
 type scope []map[string]binding
 
 func (s *scope) push()                       { *s = append(*s, map[string]binding{}) }
@@ -36,7 +36,7 @@ func (s *scope) lookup(name string) (binding, bool) {
 	return binding{}, false
 }
 
-// isLValue reports whether e is in the l-value grammar of CORE.md §1.3 — the subset of
+// isLValue reports whether e is in the l-value grammar of CORE_IR.md §1.3 — the subset of
 // expressions admissible on the left of an assign.
 func isLValue(e Expr) bool {
 	switch e := e.(type) {
@@ -55,7 +55,7 @@ func isLValue(e Expr) bool {
 	}
 }
 
-// mutable is mut(lv) of STATICS.md §10: a local declared mut, a projection of a mutable
+// mutable is mut(lv) of TYPING.md §10: a local declared mut, a projection of a mutable
 // place, or a dereference of a `&mut`. Writing through a `&τ` does not satisfy it.
 func (s *scope) mutable(e Expr) bool {
 	switch e := e.(type) {
@@ -79,7 +79,7 @@ func (s *scope) mutable(e Expr) bool {
 	}
 }
 
-// isMutRef reports whether a type is a `&mut τ`, the case K-Unary (CORE.md §3.3)
+// isMutRef reports whether a type is a `&mut τ`, the case K-Unary (CORE_IR.md §3.3)
 // guards with mut(·).
 func isMutRef(t types.Type) bool {
 	r, ok := types.Force(t).(*types.Ref)
@@ -106,7 +106,7 @@ func describe(e Expr) string {
 	return fmt.Sprintf("%T", e)
 }
 
-// irrefutable is the judgment of CORE.md §3.5: a pattern that cannot fail, hence the
+// irrefutable is the judgment of CORE_IR.md §3.5: a pattern that cannot fail, hence the
 // only kind admissible in a let. A constructor pattern qualifies only when its type has
 // a single variant, which env decides.
 func irrefutable(p Pattern, env LintEnv) bool {
@@ -144,7 +144,7 @@ func allIrrefutable(ps []Pattern, env LintEnv) bool {
 }
 
 // patBindings collects the names a pattern binds, with the tier the enclosing statement
-// gives them (μ(Γ_p) in CORE.md §3.4).
+// gives them (μ(Γ_p) in CORE_IR.md §3.4).
 func patBindings(p Pattern, mut bool, out *scope) {
 	switch p := p.(type) {
 	case *BindPat:

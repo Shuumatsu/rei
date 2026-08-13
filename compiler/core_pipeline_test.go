@@ -18,7 +18,7 @@ type coreLintEnv struct{ variants map[string]bool }
 
 func (e coreLintEnv) VariantExists(cr core.ConRef) bool { return e.variants[cr.Ty+"."+cr.Variant] }
 
-// VariantCount counts the variants recorded for cr's owning type (CORE.md §3.5).
+// VariantCount counts the variants recorded for cr's owning type (CORE_IR.md §3.5).
 func (e coreLintEnv) VariantCount(cr core.ConRef) int {
 	n := 0
 	for k := range e.variants {
@@ -80,7 +80,7 @@ func runCore(t *testing.T, src string) string {
 
 // runCoreProgram compiles the emitted Go for a `main` program and runs it,
 // returning its stdout. This is the behavioral gate: the program's observable
-// behavior is the behavior of the compiled Go (DYNAMICS.md §1).
+// behavior is the behavior of the compiled Go (CODEGEN.md §1).
 func runCoreProgram(t *testing.T, src string) string {
 	t.Helper()
 	goSrc := runCore(t, src)
@@ -404,7 +404,7 @@ pub fn scale(x: Float, k: Float) -> Float {
 	}
 }
 
-// TestCorePipelineMutability is the behavioral gate for CORE.md §3.4: elaborate must
+// TestCorePipelineMutability is the behavioral gate for CORE_IR.md §3.4: elaborate must
 // produce core whose writes satisfy mut(lv), which requires the explicit deref through a
 // `&mut` receiver (§1.5) — `c.value = …` on `c: &mut Counter` is a write *through the
 // reference*, and only the deref node says so. runCore lints, so a missing deref or a

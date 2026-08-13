@@ -1,4 +1,4 @@
-// Package typecheck is the static-semantics engine (STATICS.md): it builds the
+// Package typecheck is the static-semantics engine (TYPING.md): it builds the
 // program signature Σ (pass 1), then bidirectionally checks each declaration
 // (pass 2), decorating expressions with their types for code generation.
 //
@@ -29,17 +29,17 @@ type Info struct {
 	// case (needed especially for contextual `.C`, whose owner comes from typing).
 	Cons map[ast.Node]*ConRef
 	// Pipes maps each `x |> f(…)` to its desugared application `f(x, …)`, so
-	// codegen emits the call directly (DYNAMICS.md §1).
+	// codegen emits the call directly (ELABORATION.md).
 	Pipes map[*ast.Pipe]ast.Expr
 	// Apps maps each `f $ x` to its desugared application `f(x)`, so codegen emits
 	// the call directly. `$` is low-precedence right-associative function
-	// application (GRAMMAR.md §8), typed and lowered through the ordinary Call path.
+	// application (SYNTAX.md §8), typed and lowered through the ordinary Call path.
 	Apps map[*ast.Binary]ast.Expr
 	// Uses maps each `use p̄ <- f(ā)` to its desugared call `f(ā, |p̄| { rest })`
-	// (GRAMMAR.md §10), which codegen emits either directly or — for a recognized
-	// Result/Option combinator — as an early return (DYNAMICS.md §5).
+	// (SYNTAX.md §10), which codegen emits either directly or — for a recognized
+	// Result/Option combinator — as an early return (CODEGEN.md §5).
 	Uses map[*ast.UseStmt]*UseInfo
-	// FFI maps an imported module name to its loaded Go package (DYNAMICS.md §6),
+	// FFI maps an imported module name to its loaded Go package (FFI.md),
 	// so codegen can emit the real call with boundary marshaling.
 	FFI map[string]*ffi.Package
 	// ReiModules maps an imported rei-module local name to its interface (the Go
@@ -66,7 +66,7 @@ type Info struct {
 	CallTypeArgs map[ast.Node][]types.Type
 }
 
-// IdentKind classifies how an identifier expression resolved (S-Var, STATICS.md §7).
+// IdentKind classifies how an identifier expression resolved (S-Var, TYPING.md §7).
 type IdentKind uint8
 
 const (
@@ -139,7 +139,7 @@ func CheckModuleConfig(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadC
 	c.dir = cfg.Dir
 	c.loader = cfg.Loader
 	c.registerPrelude()     // built-in Option/Result before user declarations
-	c.loadImports(m)        // surface Go packages and rei modules (DYNAMICS.md §6)
+	c.loadImports(m)        // surface Go packages and rei modules (FFI.md)
 	c.collect(m)            // pass 1
 	c.validateConstraints() // every interface is now registered; reject unknown where bounds
 	c.validateDerives(m)    // derive(Ord) needs every field to be Ord (codegen comparator)
@@ -383,7 +383,7 @@ func (c *checker) collect(m *ast.Module) {
 func (c *checker) collectFn(fn *ast.FnDecl) {
 	// Type variables are implicit: they are the lowerIdent names appearing in the
 	// signature, in order of first appearance; the `where` clause only constrains
-	// them (STATICS.md §11).
+	// them (TYPING.md §11).
 	vars, byName, bounds := c.signatureVars(fn)
 	c.tvars = byName
 	c.xi = bounds
@@ -938,7 +938,7 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 	}
 }
 
-// synthField types `e.f` against a record type (STATICS.md §7, S-Field).
+// synthField types `e.f` against a record type (TYPING.md §7, S-Field).
 func (c *checker) synthField(e *ast.FieldAccess) types.Type {
 	// `Type.member` where the receiver is a bare type name is a first-class static
 	// member — a method or associated function as a function value (form A, the
@@ -963,7 +963,7 @@ func (c *checker) synthField(e *ast.FieldAccess) types.Type {
 		}
 	}
 	rt := types.Force(c.synthExpr(e.Recv))
-	// Look through a reference: field access auto-derefs (STATICS.md §10).
+	// Look through a reference: field access auto-derefs (TYPING.md §10).
 	if ref, ok := rt.(*types.Ref); ok {
 		rt = types.Force(ref.Elem)
 	}
@@ -1005,7 +1005,7 @@ func (c *checker) recordKey(tn ast.TypeName) string {
 	return tn.Name
 }
 
-// synthRecordLit types `T { f: e, … }` (STATICS.md §7, record literal).
+// synthRecordLit types `T { f: e, … }` (TYPING.md §7, record literal).
 func (c *checker) synthRecordLit(e *ast.RecordLit) types.Type {
 	key := c.recordKey(e.Type)
 	def, ok := c.records[key]
@@ -1117,7 +1117,7 @@ func (c *checker) synthIdent(e *ast.Ident) types.Type {
 
 // instantiate replaces a scheme's quantified variables with fresh metas and
 // records each variable's bound as an obligation to discharge once the metas are
-// solved (STATICS.md §7, S-Var: Σ;Ξ ⊨ θQ).
+// solved (TYPING.md §7, S-Var: Σ;Ξ ⊨ θQ).
 func (c *checker) instantiate(sch *types.Scheme, pos token.Pos) types.Type {
 	t, _ := c.instantiateArgs(sch, pos)
 	return t
@@ -1187,7 +1187,7 @@ func (c *checker) checkArgs(args []ast.Expr, params []types.Type, sub map[*types
 }
 
 // pipeDesugar rewrites `x |> rhs` into a plain application with x prepended
-// (DYNAMICS.md §1): `x |> f(ā) ⇝ f(x, ā)`, `x |> r.m(ā) ⇝ r.m(x, ā)`,
+// (ELABORATION.md): `x |> f(ā) ⇝ f(x, ā)`, `x |> r.m(ā) ⇝ r.m(x, ā)`,
 // `x |> f ⇝ f(x)`.
 func pipeDesugar(p *ast.Pipe) ast.Expr {
 	start, end := p.Span()
@@ -1223,7 +1223,7 @@ func (c *checker) synthPipe(p *ast.Pipe) types.Type {
 }
 
 // ---------------------------------------------------------------------------
-// Blocks (STATICS.md §8, S-Block) — value is the trailing expression
+// Blocks (TYPING.md §8, S-Block) — value is the trailing expression
 // ---------------------------------------------------------------------------
 
 func (c *checker) checkBlock(b *ast.Block, expected types.Type) {

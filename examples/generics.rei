@@ -1,4 +1,4 @@
-// Generics (GRAMMAR.md §9.1; STATICS.md §4–§5, §7).
+// Generics (SYNTAX.md §9.1; TYPING.md §4–§5, §7).
 //
 // Type variables are lowercase and *implicit*: a definition is generic whenever
 // its signature mentions one — there is no `[T]` / `<T>` parameter list to

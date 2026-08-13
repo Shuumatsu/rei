@@ -1,4 +1,4 @@
-# FFI Error (DYNAMICS.md §6): the prelude `Error` interface is a first-class rei
+# FFI Error (FFI.md): the prelude `Error` interface is a first-class rei
 # type whose runtime representation is Go's builtin `error`. A Go (T, error)
 # result marshals to Result<T, Error>; Error's `.error()` lowers to Go's
 # `.Error()`; and a rei type that defines `error(&self) -> String` structurally

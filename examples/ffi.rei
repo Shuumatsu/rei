@@ -1,4 +1,4 @@
-// Foreign function interface — calling Go (DYNAMICS.md §6).
+// Foreign function interface — calling Go (FFI.md).
 //
 // `import "pkg"` loads a Go package and surfaces every export with a deterministic
 // type mapping; a Go export's leading capital is lowercased (`Itoa` -> `itoa`).

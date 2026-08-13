@@ -1,4 +1,4 @@
-// Tuples (GRAMMAR.md §9.2, §9.4, §9.5).
+// Tuples (SYNTAX.md §9.2, §9.4, §9.5).
 //
 // A tuple is a fixed-size, heterogeneous, anonymous product. `(a, b)` is a pair;
 // `(a, b, c)` a triple; a 1-tuple is written `(x,)` with a trailing comma (plain

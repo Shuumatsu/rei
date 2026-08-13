@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestFFIDynamicDowncast exercises the dynamic boundary (DYNAMICS.md §6): a Go
+// TestFFIDynamicDowncast exercises the dynamic boundary (FFI.md): a Go
 // `any` surfaces as rei Dynamic, and `as<T>(d)` recovers the concrete type as
 // Option<T> (Some on a match, None otherwise). It builds, compiles, and runs.
 func TestFFIDynamicDowncast(t *testing.T) {

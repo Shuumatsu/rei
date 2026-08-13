@@ -6,7 +6,7 @@ import (
 )
 
 // Typing for closures (C-Lam), tuples (S-Tup), list literals (C-List), indexing,
-// and tuple projection (STATICS.md §7).
+// and tuple projection (TYPING.md §7).
 
 // checkClosure checks a closure against an expected function type (C-Lam).
 func (c *checker) checkClosure(e *ast.Closure, expected types.Type) {
@@ -100,7 +100,7 @@ func (c *checker) synthSliceLit(e *ast.SliceLit) types.Type {
 // checkSliceLit checks a slice literal against an expected `Slice<elem>`, pushing the
 // element type into each element. This lets a heterogeneous slice of concrete types
 // be a `Slice<Iface>`: each element coerces to the interface element type
-// (DESIGN.md §7, `Slice<Show>`).
+// (TYPING.md §6, C-Slice).
 func (c *checker) checkSliceLit(e *ast.SliceLit, elem types.Type) {
 	for _, el := range e.Elems {
 		c.checkExpr(el, elem)

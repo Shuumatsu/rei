@@ -1,14 +1,14 @@
 // Package types is the rei-authored semantic type representation: the bootstrap
-// mirror of typesys (STATICS.md §2). It is the single source of truth for the
+// mirror of typesys (TYPING.md §2). It is the single source of truth for the
 // types shared by the checker, the core calculus (package core), and code
 // generation — the core tree annotates every node with a Type from here, so there
-// is no second, syntactic type representation (CORE.md §2). Like the Go
+// is no second, syntactic type representation (CORE_IR.md §2). Like the Go
 // original there is no generalization: schemes come only from top-level `fn`
 // annotations, and locals are monomorphic.
 
-// Type is a rei type (STATICS.md §2). `&`/`&mut` survive here because the
+// Type is a rei type (TYPING.md §2). `&`/`&mut` survive here because the
 // read/write distinction is checked statically; code generation erases both to a
-// Go pointer (DYNAMICS.md §2).
+// Go pointer (CODEGEN.md §2).
 pub type Type =
     | Con { name: String, args: Slice<Type> }   // base (Int…), builtin (Slice<a>, Map<k,v>), or a declared record/ADT D<τ̄>
     | Var(String)                               // a rigid type variable from a signature and its `where` clause
@@ -25,6 +25,6 @@ pub type Constraint = { name: String, args: Slice<Type> }
 // VarBounds pairs one quantified variable with its declared constraints.
 pub type VarBounds = { var: String, constraints: Slice<Constraint> }
 
-// Scheme is a top-level signature ∀ā. Q ⇒ τ (STATICS.md §2): the quantified
+// Scheme is a top-level signature ∀ā. Q ⇒ τ (TYPING.md §2): the quantified
 // variables, their bounds, and the body type.
 pub type Scheme = { vars: Slice<String>, bounds: Slice<VarBounds>, ty: Type }

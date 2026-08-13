@@ -1,4 +1,4 @@
-// Operators and precedence (GRAMMAR.md §6, §8).
+// Operators and precedence (SYNTAX.md §6, §8).
 //
 // Every operator rei has, grouped by kind, with the precedence notes that matter
 // in practice. Arithmetic is numeric-only (there is no `+` on String — join with

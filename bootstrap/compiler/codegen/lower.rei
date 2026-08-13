@@ -2,8 +2,8 @@
 // builders. This is the heart of the module, the analogue of the Go `codegen`
 // package. Every function is a total, structural map from a core node to a
 // go/ast node; the interesting cases are result-placement (a rei block/if/match
-// is an expression, a Go one is a statement — DYNAMICS.md §4) and `match` on an
-// ADT lowering to a Go type-switch (DYNAMICS.md §3).
+// is an expression, a Go one is a statement — CODEGEN.md §4) and `match` on an
+// ADT lowering to a Go type-switch (CODEGEN.md §3).
 import "rei.bootstrap/compiler/core" as core
 import "rei.bootstrap/compiler/types" as types
 import "go/ast"
@@ -23,7 +23,7 @@ fn place(dest: Dest, e: ast::Expr) -> ast::Stmt {
     }
 }
 
-// --- types (DYNAMICS.md §2) --------------------------------------------------
+// --- types (CODEGEN.md §2) --------------------------------------------------
 
 pub fn lower_type(t: types::Type) -> ast::Expr {
     match t {
@@ -103,7 +103,7 @@ fn lower_unary(op: core::UnOp, x: core::Expr) -> ast::Expr {
     }
 }
 
-// --- expressions (DYNAMICS.md §4) -------------------------------------------
+// --- expressions (CODEGEN.md §4) -------------------------------------------
 
 // lower_expr maps a core expression that has a direct Go-expression form. A
 // block/if/match in expression position is wrapped in an immediately-invoked
@@ -166,13 +166,13 @@ fn lower_if(cond: core::Expr, then_: core::Expr, else_: core::Expr, dest: Dest) 
 }
 
 // lower_match lowers a `match` on an ADT scrutinee to a Go type-switch
-// (DYNAMICS.md §3–§4): each constructor arm becomes a `case VariantStruct:` that
+// (CODEGEN.md §3–§4): each constructor arm becomes a `case VariantStruct:` that
 // binds the variant's fields and places its body into `dest`.
 fn lower_match(scrutinee: core::Expr, arms: Slice<core::MatchArm>, dest: Dest) -> ast::Stmt {
     let cases = slice::map(arms, |arm| lower_arm(arm, dest));
     // An exhaustive match (no wildcard) gets a `default: panic(...)` so the emitted
     // Go type-switch satisfies Go's control-flow analysis; the arm is proven
-    // unreachable by rei's exhaustiveness check (DYNAMICS.md §4, §8).
+    // unreachable by rei's exhaustiveness check (CODEGEN.md §4, §7).
     let all = if has_default_arm(arms) { cases } else { util::cat(cases, [panic_default()]) };
     goast::type_switch("__s", lower_expr(scrutinee), all)
 }
@@ -257,7 +257,7 @@ fn lower_stmts(stmts: Slice<core::Stmt>, dest: Dest) -> Slice<ast::Stmt> {
     }
 }
 
-// --- declarations (DYNAMICS.md §3) ------------------------------------------
+// --- declarations (CODEGEN.md §3) ------------------------------------------
 
 pub fn lower_decl(d: core::Decl) -> Slice<ast::Decl> {
     match d {
@@ -276,7 +276,7 @@ fn lower_fn(name: String, params: Slice<core::Param>, result: types::Type, body:
 }
 
 // lower_type_decl lowers a record to a struct and an ADT to a sealed interface
-// plus one struct per variant with an `isD()` marker (DYNAMICS.md §3).
+// plus one struct per variant with an `isD()` marker (CODEGEN.md §3).
 fn lower_type_decl(name: String, body: core::TypeBody) -> Slice<ast::Decl> {
     match body {
         .RecordBody(fields) -> [goast::struct_decl(name, slice::map(fields, |f| goast::named_field(f.name, lower_type(f.ty))))],
@@ -300,7 +300,7 @@ fn lower_variant(adt: String, marker: String, v: core::Variant) -> Slice<ast::De
     [struct_, method]
 }
 
-// A variant's positional fields are named F0, F1, … (DYNAMICS.md §3).
+// A variant's positional fields are named F0, F1, … (CODEGEN.md §3).
 fn lower_variant_fields(fields: Slice<core::Field>, i: Int) -> Slice<Option<&ast::Field>> {
     match fields {
         [] -> ([] : Slice<Option<&ast::Field>>),

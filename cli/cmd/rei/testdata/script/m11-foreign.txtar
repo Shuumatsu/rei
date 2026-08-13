@@ -1,4 +1,4 @@
-# FFI foreign named types + methods (DYNAMICS.md §6): a Go named/defined type
+# FFI foreign named types + methods (FFI.md): a Go named/defined type
 # surfaces as a nominal pkg.T whose method set is callable (v.method() ->
 # v.Method()); a pointer-returning constructor yields Option<&T>, and methods are
 # called on the reference. Covers consts of a foreign type, value receivers, and

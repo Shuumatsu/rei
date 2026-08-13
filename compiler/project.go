@@ -236,7 +236,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 	cfg := typecheck.LoadConfig{Dir: dir, Loader: ctx.loader}
 	// Elaborate the whole package to the typed core IR (which also checks it) and get
 	// its importer-facing interface for the .d.rei. The core pipeline is the sole
-	// backend (docs/spec/DYNAMICS.md §1).
+	// backend (docs/spec/ELABORATION.md).
 	cm, pkgIface, lerr, sbag := elaborate.ElaboratePackage(ps.files, reiExtern, cfg)
 	if sbag.HasErrors() {
 		hasErr = true

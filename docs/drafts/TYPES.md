@@ -1,14 +1,13 @@
 # rei — type system & checker
 
-Third design doc, after `DESIGN.md` (what/why) and `GRAMMAR.md` (surface syntax).
-This turns every decision so far into **checkable rules**: inference, declared bounds,
-subsumption, exhaustiveness, mutability/no-nil, interfaces, and the
-codegen-facing type→Go mappings.
+> **Status: deprecated — an early discussion draft, kept for history.** It is not a design document, it was never normative, and it is not maintained. The language is defined by [`docs/spec/`](../spec/README.md) and the compiler is described by [`docs/compiler/`](../compiler/README.md); where this draft disagrees with either, assume it is wrong. See [`README.md`](README.md).
 
-> **Status of this doc:** rationale + worked examples (the readable account). The
-> **formal source of truth** for the checker is `STATICS.md` (typing judgments); the
-> dynamic semantics is `DYNAMICS.md` (translation to Go). If this prose and `STATICS.md`
-> ever disagree, `STATICS.md` wins.
+---
+
+An early readable account of the type system: inference, declared bounds, subsumption,
+exhaustiveness, mutability/no-nil, interfaces, and the codegen-facing type→Go mappings.
+The rules themselves are `docs/spec/TYPING.md`; the type mapping is
+`docs/spec/CODEGEN.md` §2.
 
 Notation: `Γ` is the typing environment; `synth(Γ, e) = T` is type **synthesis**
 (infer a type), `check(Γ, e, T)` is type **checking** (verify `e` has expected `T`).
@@ -161,7 +160,7 @@ fn keys(m: Map<k, v>) -> Slice<k>  where k: Comparable { … }   // satisfies Ma
 
 Types relate by **equality** (unification, §4). There is exactly one non-identity
 relation — **interface assignability**, Go's structural rule — and it is the language's
-only coercion (`STATICS.md` §6):
+only coercion (`TYPING.md` §6):
 
 ```
 ⊢ τ ⪯ τ                                       (C-Refl: structural identity, via unify)

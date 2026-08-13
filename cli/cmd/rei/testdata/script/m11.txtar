@@ -1,6 +1,6 @@
 # FFI: import Go stdlib and call it. The compiler surfaces (T, error) as the
 # nil-safe (T, Option<Error>); result.from_go folds that to a Result on demand
-# (the compiler never folds the convention automatically — DYNAMICS.md §6).
+# (the compiler never folds the convention automatically — FFI.md).
 exec rei build ffi.rei
 stdout 'strconv.Atoi'
 stdout 'strings.ToUpper'

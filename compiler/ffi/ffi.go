@@ -1,5 +1,5 @@
 // Package ffi loads Go packages with go/packages and surfaces their exports as
-// rei signatures via go/types (DYNAMICS.md §6). It maps Go's exported functions,
+// rei signatures via go/types (FFI.md). It maps Go's exported functions,
 // constants, variables, and named types (with their methods) to rei: the full
 // numeric width set, strings/bools, slices and maps (zero-copy — a rei Slice<T> is
 // a Go []T and Map<K,V> a Go map[K]V), pointers (→ Option<&T>), multi-return
@@ -33,12 +33,12 @@ import (
 // feature. A rei caller writes `f(t, u1, u2, …)` with zero or more trailing args,
 // each checked against U; codegen emits them directly into the Go call —
 // `pkg.F(t, u1, u2)` — letting Go handle the variadic natively (no list, no
-// `xs...`). So with Dynamic a universal coercion target (DYNAMICS.md §6), plain
+// `xs...`). So with Dynamic a universal coercion target (FFI.md), plain
 // `fmt.println("hi")` / `fmt.println("a", "b")` surface and run. The fixed
 // parameters (Params[:len-1] when Variadic) are checked positionally as usual.
 //
 // A function with a parameter or result that has no rei representation is NOT
-// dropped (DYNAMICS.md §6: "becomes opaque; the import still succeeds"). It is
+// dropped (FFI.md: "becomes opaque; the import still succeeds"). It is
 // surfaced opaque-with-reason: Opaque holds the precise reason (e.g. "parameter 2
 // has unsupported type uintptr"); Params/Result are nil. The import succeeds and
 // the name resolves, but *calling* it is a precise error naming the offending
@@ -72,7 +72,7 @@ type ForeignType struct {
 	Methods    map[string]*FnSig // rei method name (lower-cased) → signature
 
 	// IsStruct marks a type whose underlying is a struct: it is a literal-
-	// constructible rei record (DYNAMICS.md §6). Fields holds its EXPORTED fields in
+	// constructible rei record (FFI.md). Fields holds its EXPORTED fields in
 	// declaration order — a rei `pkg::T { f: v }` checks against them and `e.f`
 	// projects them; codegen maps the rei field name back to GoName.
 	IsStruct bool
@@ -191,7 +191,7 @@ func load(path, dir string) (*Package, error) {
 				continue
 			}
 			// Always surface the function: a partially-unmappable one becomes
-			// opaque-with-reason (DYNAMICS.md §6), never dropped.
+			// opaque-with-reason (FFI.md), never dropped.
 			out.Funcs[lowerFirst(name)] = out.mapSignature(name, sig)
 		case *gotypes.Const, *gotypes.Var:
 			// A surfaced constant or package var, referenced as `pkg.name`.
@@ -214,7 +214,7 @@ func load(path, dir string) (*Package, error) {
 // mapSignature converts a Go function signature to a rei one. It always returns a
 // non-nil FnSig: a part with no rei representation makes the function opaque (the
 // returned FnSig has Opaque set to the precise reason and nil Params/Result), so
-// the import still succeeds (DYNAMICS.md §6) and a CALL surfaces that exact reason
+// the import still succeeds (FFI.md) and a CALL surfaces that exact reason
 // rather than a misleading "no exported function". A generic function's type
 // parameters become rei type variables and their Go constraints become rei
 // bounds; an unrepresentable constraint (a `~T`/union type set, or a method
@@ -456,11 +456,11 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 			continue // a generic method has no monomorphic rei form yet
 		}
 		// Always surface the method: a variadic one accepts 0+ trailing args at the
-		// call site, a partially-unmappable one is opaque-with-reason (DYNAMICS.md §6)
+		// call site, a partially-unmappable one is opaque-with-reason (FFI.md)
 		// — never dropped.
 		ft.Methods[lowerFirst(m.Name())] = p.mapSignature(m.Name(), msig)
 	}
-	// Surface the type's *shape* (DYNAMICS.md §6). A struct becomes a literal-
+	// Surface the type's *shape* (FFI.md). A struct becomes a literal-
 	// constructible record: its exported fields are surfaced (recursively surfacing
 	// any types they mention into p.Types). A field whose type has no rei form is
 	// omitted — it stays Go-zero on construction and is unreadable from rei. An

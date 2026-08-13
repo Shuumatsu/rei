@@ -3,8 +3,8 @@ version: '3'
 silent: true
 
 vars:
-  MODULE_DIRS: shared syntax typesys ffi stdlib sema codegen driver cli lsp
-  GO_PACKAGES: ./shared/... ./syntax/... ./typesys/... ./ffi/... ./stdlib/... ./sema/... ./codegen/... ./driver/... ./cli/... ./lsp/...
+  MODULE_DIRS: compiler cli lsp
+  GO_PACKAGES: ./compiler/... ./cli/... ./lsp/...
 
 tasks:
   default:

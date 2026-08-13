@@ -123,7 +123,7 @@ func errsString(errs []error) string {
 }
 
 // TestLintRejectsImmutableAssign: `let x = 1; x = 2` writes to an imm binding, which
-// mut(lv) forbids (CORE.md §3.4). Go has no immutable reference, so nothing downstream
+// mut(lv) forbids (CORE_IR.md §3.4). Go has no immutable reference, so nothing downstream
 // would catch this — Lint is the only place it can be caught.
 func TestLintRejectsImmutableAssign(t *testing.T) {
 	x := core.Symbol{Name: "x", Kind: core.SymLocal}
@@ -148,7 +148,7 @@ func TestLintRejectsImmutableAssign(t *testing.T) {
 }
 
 // TestLintRejectsRefutableLet: a literal pattern cannot fail-safely bind, and translate
-// panics on one (CORE.md §3.5, §4.2.3) — so Lint must decide it.
+// panics on one (CORE_IR.md §3.5, §4.2.3) — so Lint must decide it.
 func TestLintRejectsRefutableLet(t *testing.T) {
 	body := &core.Block{
 		Typed: core.Typed{T: types.Int},
@@ -165,7 +165,7 @@ func TestLintRejectsRefutableLet(t *testing.T) {
 	}
 }
 
-// TestLintRejectsNonLValue: only the l-value grammar of CORE.md §1.3 may sit left of an
+// TestLintRejectsNonLValue: only the l-value grammar of CORE_IR.md §1.3 may sit left of an
 // assign.
 func TestLintRejectsNonLValue(t *testing.T) {
 	body := &core.Block{

@@ -1,4 +1,4 @@
-// The pipe operator `|>` (GRAMMAR.md §7c, §8; DYNAMICS.md §1).
+// The pipe operator `|>` (SYNTAX.md §7c, §8; ELABORATION.md).
 //
 // `x |> f` is `f(x)`, and `x |> f(a, …)` is `f(x, a, …)` — the left value becomes
 // the FIRST argument. `|>` is left-associative and binds looser than every other

@@ -1,4 +1,4 @@
-// References and mutability (GRAMMAR.md §9.2, §9.3; STATICS.md §10).
+// References and mutability (SYNTAX.md §9.2, §9.3; TYPING.md §10).
 //
 // rei has no `Ref` type and no nil. Mutability is `let mut` together with two
 // reference forms: `&x` is a shared (read-only) reference, `&mut x` a read-write

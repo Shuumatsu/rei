@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestFFIExportToGo exercises the export direction (DYNAMICS.md §6): a Go program
+// TestFFIExportToGo exercises the export direction (FFI.md): a Go program
 // calls a rei `pub fn` returning Result<Int, Error> and folds it to idiomatic
 // (int, error) with the Go-side bridge goffi.ToGo — the mirror of rei's
 // result.from_go. The rei function keeps its Result signature (so rei→rei calls

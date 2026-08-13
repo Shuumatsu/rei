@@ -1,4 +1,4 @@
-// A recursive, generic algebraic data type (GRAMMAR.md §9.1; STATICS.md §9).
+// A recursive, generic algebraic data type (SYNTAX.md §9.1; TYPING.md §9).
 //
 // `Tree<a>` is generic in its element type and *recursive* — a `Node` holds two
 // sub-`Tree<a>`s. Operations are recursive functions whose `match` peels one layer;

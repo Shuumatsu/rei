@@ -8,7 +8,7 @@ import (
 // This file emits constructors and control-flow expressions (match, if, block).
 // Because Go statements are not expressions, a match/if/block used as a value is
 // lowered to an immediately-invoked function literal (IIFE) whose body uses
-// result-placement (DYNAMICS.md §4). The expression/statement emitters return
+// result-placement (CODEGEN.md §4). The expression/statement emitters return
 // go/ast nodes, so no output buffer is threaded through them.
 
 type patLowering struct {

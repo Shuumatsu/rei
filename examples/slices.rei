@@ -1,4 +1,4 @@
-// Slices (GRAMMAR.md §9.4, §9.5; DYNAMICS.md §2 — `Slice<T>` is a Go slice).
+// Slices (SYNTAX.md §9.4, §9.5; CODEGEN.md §2 — `Slice<T>` is a Go slice).
 //
 // A `Slice<T>` is the built-in ordered, homogeneous sequence: a Go `[]T`, with
 // O(1) indexing and length. Literals use `[…]`, with an optional spread tail

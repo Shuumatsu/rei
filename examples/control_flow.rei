@@ -1,4 +1,4 @@
-// Control flow as expressions (GRAMMAR.md §9.4, STATICS.md §7).
+// Control flow as expressions (SYNTAX.md §9.4, TYPING.md §7).
 //
 // rei v1 has no statement-level loops or early `return` (those keywords are
 // reserved). Control flow is `if`, `match`, and blocks — all *expressions* that

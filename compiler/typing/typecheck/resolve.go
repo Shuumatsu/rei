@@ -1,4 +1,4 @@
-// Type resolution (STATICS.md §3, §6): converting a surface ast.Type to a
+// Type resolution (TYPING.md §3, §6): converting a surface ast.Type to a
 // semantic types.Type, including transparent-alias expansion and well-formedness
 // checks. This file is a cohesive slice of the checker, extracted from checker.go as
 // a pure move.

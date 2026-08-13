@@ -1,6 +1,6 @@
 // Package core is the reified typed intermediate representation of rei, specified
-// normatively by docs/spec/CORE.md; remaining deviations are recorded in
-// docs/design/IR.md §6. It sits between the surface syntax tree (syntax/ast) and Go
+// normatively by docs/spec/CORE_IR.md; remaining deviations are recorded in
+// docs/compiler/IR.md §6. It sits between the surface syntax tree (syntax/ast) and Go
 // code generation:
 //
 //	surface AST ──elaborate──▶ core (typed) ──translate──▶ Go
@@ -16,7 +16,7 @@
 // Node representation follows the syntax/ast convention: each node kind is its
 // own struct implementing a sealed interface (Expr/Stmt/Pattern/Decl/TypeBody).
 // Every Expr and Pattern embeds Typed and so answers Ty(); the invariant "every
-// node is fully typed and resolved" is decided by Lint (CORE.md §3, §4.3).
+// node is fully typed and resolved" is decided by Lint (CORE_IR.md §3, §4.3).
 package core
 
 import "rei.dev/compiler/typing/types"
@@ -32,7 +32,7 @@ type Typed struct {
 // Ty returns the node's solved type.
 func (t Typed) Ty() types.Type { return t.T }
 
-// SymbolKind classifies how a resolved value name binds (STATICS.md §7, S-Var).
+// SymbolKind classifies how a resolved value name binds (TYPING.md §7, S-Var).
 // SymUnknown is the zero value and is never valid in lint-clean core.
 type SymbolKind uint8
 
@@ -65,7 +65,7 @@ type ConRef struct {
 	Variant string
 }
 
-// LitKind is the kind of a literal (mirrors the base types of STATICS.md §2).
+// LitKind is the kind of a literal (mirrors the base types of TYPING.md §2).
 type LitKind uint8
 
 const (

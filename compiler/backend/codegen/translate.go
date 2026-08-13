@@ -14,8 +14,8 @@ import (
 	typesys "rei.dev/compiler/typing/types"
 )
 
-// Translate lowers a typed core module to Go source — the ⟦·⟧ half of
-// docs/spec/DYNAMICS.md §1. Unlike the legacy surface-walking generator, it is a
+// Translate lowers a typed core module to Go source — the ⟦·⟧ of
+// docs/spec/CODEGEN.md. Unlike the legacy surface-walking generator, it is a
 // total fold over the core tree: every type and resolution is read off the node,
 // never from a side table. It reuses the low-level go/ast builders, the name
 // policy, and the runtime/prelude machinery of this package.
@@ -168,7 +168,7 @@ func (t *transCtx) declaresType(name string) bool {
 	return ok
 }
 
-// Shadow-renaming (DYNAMICS.md §5), mirroring the legacy backend: rei allows
+// Shadow-renaming (CODEGEN.md §5), mirroring the legacy backend: rei allows
 // re-binding a name in one block, Go does not, so a within-scope clash gets a
 // fresh Go name and references resolve to the binding currently in scope.
 
@@ -480,7 +480,7 @@ func (t *transCtx) implDecl(id *core.ImplDecl) []goast.Decl {
 
 // implDeclADT lowers methods on a sum type: a Go interface cannot be a receiver,
 // so the body is emitted once as a shared free function and each variant carries
-// a delegating method that forwards to it (DYNAMICS.md §3).
+// a delegating method that forwards to it (CODEGEN.md §3).
 func (t *transCtx) implDeclADT(id *core.ImplDecl) []goast.Decl {
 	var decls []goast.Decl
 	owner := t.qualType(id.Stem, id.Type)
@@ -582,7 +582,7 @@ func (t *transCtx) method(m *core.Method) *goast.FuncDecl {
 	recvT := t.goType(m.RecvType) // owner[params] — the receiver clause declares the owner's type params
 	// Only `&mut self` needs a Go pointer receiver (to mutate). `&self` (shared) and
 	// `self` (owned) are value receivers, so the value type still satisfies an
-	// interface / where-bound whose method takes `&self` (DYNAMICS.md §3).
+	// interface / where-bound whose method takes `&self` (CODEGEN.md §3).
 	if m.Recv == core.RecvRefMut {
 		recvT = &goast.StarExpr{X: recvT}
 	}
@@ -760,7 +760,7 @@ func (t *transCtx) cmpFieldExpr(ty typesys.Type, x, y goast.Expr) goast.Expr {
 
 // adtDecl emits an ADT as a sealed interface plus a struct per variant with an
 // unexported marker method, so each variant value satisfies the interface by
-// Go's structural rule (DYNAMICS.md §3). Methods and derives arrive later.
+// Go's structural rule (CODEGEN.md §3). Methods and derives arrive later.
 func (t *transCtx) adtDecl(td *core.TypeDecl, sum *core.SumBody) []goast.Decl {
 	tn := t.qualType(td.Stem, td.Name)
 	tps := t.typeParams(td.TypeParams)
@@ -768,7 +768,7 @@ func (t *transCtx) adtDecl(td *core.TypeDecl, sum *core.SumBody) []goast.Decl {
 		{Names: []*goast.Ident{ident("is" + tn)}, Type: &goast.FuncType{Params: &goast.FieldList{}}},
 	}}}
 	// The ADT interface lists the instance methods defined on it, so a value
-	// satisfies any interface those cover (DYNAMICS.md §3); each variant carries a
+	// satisfies any interface those cover (CODEGEN.md §3); each variant carries a
 	// delegating method (emitted in implDeclADT).
 	for _, m := range t.methodsOf[tn] {
 		if len(m.TypeParams) > 0 {
@@ -1455,8 +1455,8 @@ func (t *transCtx) debugPrintf(args []core.Expr) goast.Expr {
 
 // selBase lowers a selector receiver, eliding one explicit core deref: Go's selector
 // dereferences a pointer implicitly, so `(*c).Value` would be noise where `c.Value` is
-// the same program (DYNAMICS.md §7). The deref exists in core because mut(lv) is stated
-// over it (CORE.md §3.4); choosing not to print it is the back end's call. Index and
+// the same program (CODEGEN.md §1). The deref exists in core because mut(lv) is stated
+// over it (CORE_IR.md §3.4); choosing not to print it is the back end's call. Index and
 // slice receivers are NOT elided — Go cannot index through a pointer to a slice.
 func (t *transCtx) selBase(e core.Expr) goast.Expr {
 	if u, ok := e.(*core.Unary); ok && u.Op == core.Deref {
@@ -1549,7 +1549,7 @@ func (t *transCtx) goTypeArgs(args []typesys.Type) []goast.Expr {
 }
 
 // downcast lowers `as<T>(x)` to a checked type assertion yielding Option<T>
-// (DYNAMICS.md §6): func() Option[T] { if v, ok := x.(T); ok { return Some }; return None }().
+// (FFI.md): func() Option[T] { if v, ok := x.(T); ok { return Some }; return None }().
 func (t *transCtx) downcast(e *core.Downcast) goast.Expr {
 	t.usedOption = true
 	target := t.goType(e.Target)
@@ -1574,7 +1574,7 @@ func (t *transCtx) downcast(e *core.Downcast) goast.Expr {
 }
 
 // foreignCall emits a call to an imported Go function with boundary marshaling
-// derived from the rei result type (DYNAMICS.md §6): a Result/Option leaf coming
+// derived from the rei result type (FFI.md): a Result/Option leaf coming
 // from a Go pointer/error is nil-wrapped, and a multi-return is packed into a tuple.
 // Variadics pass their trailing args straight into the native Go variadic.
 func (t *transCtx) foreignCall(e *core.ForeignCall) goast.Expr {
@@ -1585,7 +1585,7 @@ func (t *transCtx) foreignCall(e *core.ForeignCall) goast.Expr {
 
 // marshalResult wraps a Go call into its rei value by structural nil-safety only:
 // a nilable leaf (Option<&T>, Option<Error>) is wrapped so no nil enters rei; a
-// multi-return is packed into a tuple, marshaling each element (DYNAMICS.md §6).
+// multi-return is packed into a tuple, marshaling each element (FFI.md).
 func (t *transCtx) marshalResult(goCall goast.Expr, resT typesys.Type) goast.Expr {
 	if tup, ok := typesys.Force(resT).(*typesys.Tuple); ok {
 		return t.marshalTuple(goCall, tup)
@@ -2074,7 +2074,7 @@ func patNeedsChain(p core.Pattern, top bool) bool {
 }
 
 // chainMatch lowers a match to a sequence of `prologue; if cond { binds; body }`
-// (DYNAMICS.md §5), handling guards and arbitrarily-nested refutable patterns.
+// (CODEGEN.md §5), handling guards and arbitrarily-nested refutable patterns.
 func (t *transCtx) chainMatch(x *core.Match, place placement) []goast.Stmt {
 	tmp := t.freshTmp()
 	// An inline-constructor scrutinee is presented as the ADT interface (its ConPat

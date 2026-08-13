@@ -6,7 +6,7 @@ import (
 	"rei.dev/compiler/typing/types"
 )
 
-// This file types constructors, `match`, `if`, and patterns (STATICS.md §7, §9).
+// This file types constructors, `match`, `if`, and patterns (TYPING.md §7, §9).
 
 // ---------------------------------------------------------------------------
 // Constructors (S-Con, C-DotCon)
@@ -186,7 +186,7 @@ func (c *checker) checkConstructorRecordFields(e *ast.Constructor, adt *adtDef, 
 }
 
 // ---------------------------------------------------------------------------
-// if / if let (C-If; `if let` is sugar for match, STATICS.md §7)
+// if / if let (C-If; `if let` is sugar for match, TYPING.md §7)
 // ---------------------------------------------------------------------------
 
 func (c *checker) synthIf(e *ast.IfExpr) types.Type {
@@ -248,7 +248,7 @@ func (c *checker) checkMatch(e *ast.MatchExpr, expected types.Type) {
 }
 
 // ---------------------------------------------------------------------------
-// Pattern typing (STATICS.md §9.1)
+// Pattern typing (TYPING.md §9.1)
 // ---------------------------------------------------------------------------
 
 // checkPattern checks p against the scrutinee type t, binding its variables.
@@ -281,7 +281,7 @@ func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
 }
 
 // checkOrPattern checks an or-pattern p₁|p₂|… against scrutinee type t, enforcing
-// P-Or (STATICS.md §9.1): every alternative must bind the **same** set of names at
+// P-Or (TYPING.md §9.1): every alternative must bind the **same** set of names at
 // the **same** types. Each alternative is checked in its own candidate scope; the
 // resulting binding maps are then required to be equal as sets of (name -> type),
 // unifying the types (a name present on only one side, or one whose types do not

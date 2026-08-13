@@ -1,4 +1,4 @@
-// Deriving capabilities (GRAMMAR.md §9.1; STATICS.md §5).
+// Deriving capabilities (SYNTAX.md §9.1; TYPING.md §5).
 //
 // `derive(…)` on a `type` synthesizes standard capabilities so a user type gains
 // built-in behavior. `derive(Eq)` provides structural equality (`==` / `!=`);
