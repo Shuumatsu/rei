@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"rei.dev/compiler/typing/types"
+	"rei.dev/compiler/ir/types"
 )
 
 // LintEnv is the resolution context Lint needs to verify the "resolved"
@@ -22,10 +22,12 @@ type LintEnv interface {
 // violation. A clean module is fully typed, resolved, mutability-sound (§3.4), and free
 // of sugar — the last structurally, since the sugar node kinds do not exist here.
 //
+// Invariant (4), "no solver state", is structural rather than checked: core's type
+// language has no unsolved form (§2.2.1) and a TypeArgs vector is complete or Elided
+// (§2.3), so there is nothing left for Lint to decide.
+//
 // Non-conformance (docs/compiler/IR.md §6): §4.3 wants Lint on the production path, but a
-// complete LintEnv is only assembled in tests. And a residual unsolved metavariable is
-// still permitted inside an App/Dispatch TyArgs vector, where §2.3 wants an explicit
-// `elided`; an unsolved principal type on any node is already a violation.
+// complete LintEnv is only assembled in tests.
 func Lint(m *Module, env LintEnv) []error {
 	l := &linter{env: env}
 	for _, d := range m.Decls {
@@ -69,14 +71,11 @@ func recvParamType(m *Method) types.Type {
 	}
 }
 
-// typed checks a principal type: it must be present and fully solved.
+// typed checks a principal type: it must be present. Whether it is *solved* is not
+// a question Lint can ask — ir/types has no unsolved form (§2.2.1).
 func (l *linter) typed(t types.Type, what string) {
 	if t == nil {
 		l.errf("%s: nil type", what)
-		return
-	}
-	if _, unsolved := types.Force(t).(*types.Meta); unsolved {
-		l.errf("%s: unsolved metavariable type %s", what, t)
 	}
 }
 

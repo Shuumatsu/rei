@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"rei.dev/compiler/ir/iface"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -61,8 +62,8 @@ type ProjectResult struct {
 	// (no `main`, no `.rei` files, workspace load failure). They render as plain
 	// `rei: <message>` lines rather than a misleading file:0:0: anchor.
 	globalErrs  []string
-	ifaces      map[string]*typecheck.ModuleIface // full Go import path -> checked interface
-	depProjects []*ProjectResult                  // source projects compiled from the active go.work
+	ifaces      map[string]*iface.Module // full Go import path -> checked interface
+	depProjects []*ProjectResult         // source projects compiled from the active go.work
 	// entryModule is the name of the module defining `fn main`, resolved once during
 	// the build (assignBindings) instead of re-scanned at run time (REVIEW.md L12).
 	// Empty when the project has no entry (a library, or an error build).
@@ -107,7 +108,7 @@ func BuildProject(dir string) *ProjectResult {
 	}
 	ctx, err := newProjectBuildContext(abs)
 	if err != nil {
-		pr := &ProjectResult{Dir: abs, Bag: &diag.Bag{}, file: source.New(abs, ""), ifaces: map[string]*typecheck.ModuleIface{}}
+		pr := &ProjectResult{Dir: abs, Bag: &diag.Bag{}, file: source.New(abs, ""), ifaces: map[string]*iface.Module{}}
 		pr.globalErrf("cannot load Go workspace: %v", err)
 		return pr
 	}
@@ -126,7 +127,7 @@ func BuildProjectTests(dir string) *ProjectResult {
 	}
 	ctx, err := newProjectBuildContext(abs)
 	if err != nil {
-		pr := &ProjectResult{Dir: abs, Bag: &diag.Bag{}, file: source.New(abs, ""), ifaces: map[string]*typecheck.ModuleIface{}}
+		pr := &ProjectResult{Dir: abs, Bag: &diag.Bag{}, file: source.New(abs, ""), ifaces: map[string]*iface.Module{}}
 		pr.globalErrf("cannot load Go workspace: %v", err)
 		return pr
 	}
@@ -144,9 +145,9 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 		return pr
 	}
 	if !ctx.enter(dir) {
-		return &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*typecheck.ModuleIface{}}
+		return &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*iface.Module{}}
 	}
-	pr := &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*typecheck.ModuleIface{}}
+	pr := &ProjectResult{Dir: dir, Bag: &diag.Bag{}, file: source.New(dir, ""), ifaces: map[string]*iface.Module{}}
 	defer ctx.leave(dir, pr)
 
 	ps, err := discoverPackageFiles(dir, includeTests)
@@ -162,7 +163,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 	// Cross-package dependencies: imports naming another rei package (a sibling
 	// file in the same directory is implicit, MODULES.md §4, §7).
 	importPaths := packageImportPaths(ps)
-	reiExtern := map[string]*typecheck.ModuleIface{}
+	reiExtern := map[string]*iface.Module{}
 
 	// In-module packages (a subdirectory of this package's own module) are built
 	// from source through the build context, with cycle detection; everything else
@@ -253,9 +254,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 		} else {
 			mb.Go = goSrc
 		}
-		if drei, derr := typecheck.EmitDRei(pkgIface); derr == nil {
-			mb.DRei = drei
-		}
+		mb.DRei = iface.Emit(pkgIface)
 	}
 	pr.Modules = append(pr.Modules, mb)
 	return pr

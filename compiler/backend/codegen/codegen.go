@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode"
 
-	types "rei.dev/compiler/typing/types"
+	types "rei.dev/compiler/ir/types"
 )
 
 // unreachable reports a codegen invariant violation — a state that core.Lint and
@@ -80,46 +80,6 @@ func varDecl(name string, goType, value goast.Expr) goast.Stmt {
 		spec.Values = []goast.Expr{value}
 	}
 	return &goast.DeclStmt{Decl: &goast.GenDecl{Tok: gotoken.VAR, Specs: []goast.Spec{spec}}}
-}
-
-// allResolved reports whether every type is fully solved (no unbound unification
-// variable remains), so it can be emitted as a concrete Go type argument.
-func allResolved(ts []types.Type) bool {
-	for _, t := range ts {
-		if hasUnboundMeta(t) {
-			return false
-		}
-	}
-	return true
-}
-
-func hasUnboundMeta(t types.Type) bool {
-	switch t := types.Force(t).(type) {
-	case *types.Meta:
-		return true // Force returns a bare *Meta only when it is unbound
-	case *types.Con:
-		for _, a := range t.Args {
-			if hasUnboundMeta(a) {
-				return true
-			}
-		}
-	case *types.Fn:
-		for _, p := range t.Params {
-			if hasUnboundMeta(p) {
-				return true
-			}
-		}
-		return hasUnboundMeta(t.Result)
-	case *types.Ref:
-		return hasUnboundMeta(t.Elem)
-	case *types.Tuple:
-		for _, el := range t.Elems {
-			if hasUnboundMeta(el) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // exported maps a rei value/field/function name to its exported Go name. rei
@@ -205,7 +165,7 @@ func goScalar(name string) (goast.Expr, bool) {
 // isSliceType reports whether t is the builtin Slice<…> (Go []T). References over
 // it are codegen no-ops (Go slice headers already alias their backing array).
 func isSliceType(t types.Type) bool {
-	con, ok := types.Force(t).(*types.Con)
+	con, ok := t.(*types.Con)
 	return ok && con.Name == "Slice"
 }
 

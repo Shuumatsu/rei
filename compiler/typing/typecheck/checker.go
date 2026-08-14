@@ -9,6 +9,7 @@
 package typecheck
 
 import (
+	"rei.dev/compiler/ir/iface"
 	"slices"
 
 	"rei.dev/compiler/base/diag"
@@ -45,11 +46,11 @@ type Info struct {
 	// ReiModules maps an imported rei-module local name to its interface (the Go
 	// binding plus exported schemes), so cross-module `mod.fn(…)` calls resolve and
 	// codegen can emit the qualified Go call and its import.
-	ReiModules map[string]*ModuleIface
+	ReiModules map[string]*iface.Module
 	// ReiTypeModules contains every surfaced rei module, including transitive
 	// dependencies that are available types-only. Codegen uses it to import a
 	// dependency type exposed through another module's public signature.
-	ReiTypeModules map[string]*ModuleIface
+	ReiTypeModules map[string]*iface.Module
 	// Idents records how each identifier expression resolved during checking
 	// (local/parameter vs top-level function vs built-in). It exists for editor
 	// tooling (the LSP semantic-token highlighter) so a use site can be classified
@@ -126,14 +127,14 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 // returns the decorations codegen consumes, the module's own exported interface,
 // and diagnostics. FFI imports resolve from the default go/packages context; use
 // CheckModuleConfig to supply the project directory explicitly.
-func CheckModule(m *ast.Module, reiDeps map[string]*ModuleIface) (*Info, *ModuleIface, *diag.Bag) {
+func CheckModule(m *ast.Module, reiDeps map[string]*iface.Module) (*Info, *iface.Module, *diag.Bag) {
 	return CheckModuleConfig(m, reiDeps, LoadConfig{})
 }
 
 // CheckModuleConfig is CheckModule with an explicit LoadConfig, so the driver can
 // thread the project directory down to the FFI loader (a project-local Go package
 // resolves relative to cfg.Dir, never the process cwd).
-func CheckModuleConfig(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadConfig) (*Info, *ModuleIface, *diag.Bag) {
+func CheckModuleConfig(m *ast.Module, reiDeps map[string]*iface.Module, cfg LoadConfig) (*Info, *iface.Module, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := newChecker(bag, reiDeps)
 	c.dir = cfg.Dir
@@ -147,7 +148,7 @@ func CheckModuleConfig(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadC
 	return c.info, c.exportedIface(m), bag
 }
 
-func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
+func newChecker(bag *diag.Bag, reiDeps map[string]*iface.Module) *checker {
 	return &checker{
 		bag:            bag,
 		sigma:          map[string]*types.Scheme{},
@@ -162,7 +163,7 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 		imports:        map[string]*ffi.Package{},
 		foreignTypes:   map[string]*ffi.ForeignType{},
 		reiDeps:        reiDeps,
-		reiModules:     map[string]*ModuleIface{},
+		reiModules:     map[string]*iface.Module{},
 		shadowed:       map[ast.Node]bool{},
 		info: &Info{
 			Types:          map[ast.Expr]types.Type{},
@@ -172,8 +173,8 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*ModuleIface) *checker {
 			Apps:           map[*ast.Binary]ast.Expr{},
 			Uses:           map[*ast.UseStmt]*UseInfo{},
 			FFI:            map[string]*ffi.Package{},
-			ReiModules:     map[string]*ModuleIface{},
-			ReiTypeModules: map[string]*ModuleIface{},
+			ReiModules:     map[string]*iface.Module{},
+			ReiTypeModules: map[string]*iface.Module{},
 			Idents:         map[*ast.Ident]IdentInfo{},
 			CallTypeArgs:   map[ast.Node][]types.Type{},
 		},
@@ -201,8 +202,8 @@ type checker struct {
 	derives         map[string]map[string]bool        // type -> derived capability
 	imports         map[string]*ffi.Package           // imported module name -> Go package
 	foreignTypes    map[string]*ffi.ForeignType       // qualified "pkg.T" -> surfaced Go named type
-	reiDeps         map[string]*ModuleIface           // import path -> dependency interface (project build)
-	reiModules      map[string]*ModuleIface           // local import name -> rei module interface
+	reiDeps         map[string]*iface.Module          // import path -> dependency interface (project build)
+	reiModules      map[string]*iface.Module          // local import name -> rei module interface
 	siblings        map[string]bool                   // in-package sibling file stems: lenient type resolution in the interface pass (MODULES.md §4)
 	info            *Info
 	shadowed        map[ast.Node]bool // decls reported as redeclarations; the first wins, the rest are not checked
@@ -626,9 +627,9 @@ func (c *checker) reexportScheme(e ast.Expr) *types.Scheme {
 		return c.sigma[e.Name]
 	case *ast.FieldAccess:
 		if id, ok := e.Recv.(*ast.Ident); ok {
-			if iface := c.reiModules[id.Name]; iface != nil {
-				if sch, ok := iface.Funcs[e.Name]; ok {
-					return qualifyScheme(sch, iface.localTypeNames(), iface.GoPkgName)
+			if dep := c.reiModules[id.Name]; dep != nil {
+				if sch, ok := dep.Funcs[e.Name]; ok {
+					return newImporter(dep.LocalTypeNames(), dep.GoPkgName).scheme(sch)
 				}
 			}
 		}

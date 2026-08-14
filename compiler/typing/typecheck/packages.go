@@ -3,8 +3,8 @@ package typecheck
 import (
 	"maps"
 
+	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/syntax/ast"
-	types "rei.dev/compiler/typing/types"
 )
 
 // packageInterface assembles a package's external interface — what another package
@@ -20,9 +20,9 @@ import (
 // A `pub` in a regular file is package-internal — visible to siblings as `stem::item`,
 // never to other packages — and a package with no `package.rei` has no external
 // surface at all (it is an entry/`main` or internal-only package).
-func packageInterface(ifaces map[string]*ModuleIface) (*ModuleIface, map[string]bool) {
+func packageInterface(ifaces map[string]*iface.Module) (*iface.Module, map[string]bool) {
 	external := map[string]bool{}
-	out := newModuleIface()
+	out := iface.New()
 	root, ok := ifaces["package"]
 	if !ok {
 		return out, external // no package.rei → no external surface (MODULES.md §6.1)
@@ -57,7 +57,7 @@ func packageInterface(ifaces map[string]*ModuleIface) (*ModuleIface, map[string]
 // name joins the file's Funcs with the target function's scheme, so the package
 // interface — assembled from these per-file interfaces — exposes it like any exported
 // function (and codegen emits the forwarding `var`).
-func resolveValueReexports(stems []string, files map[string]*ast.Module, ifaces map[string]*ModuleIface) {
+func resolveValueReexports(stems []string, files map[string]*ast.Module, ifaces map[string]*iface.Module) {
 	for _, stem := range stems {
 		f := files[stem]
 		if f == nil {
@@ -82,7 +82,7 @@ func resolveValueReexports(stems []string, files map[string]*ast.Module, ifaces 
 // an importer (construct/destructure), per MODULES.md §6.2 — the type analogue of
 // resolveValueReexports. A parameterized or structural `using` (e.g.
 // `using Parser<a> = fn(…)`) is a genuine transparent alias and is left untouched.
-func resolveTypeReexports(files map[string]*ast.Module, ifaces map[string]*ModuleIface) {
+func resolveTypeReexports(files map[string]*ast.Module, ifaces map[string]*iface.Module) {
 	pkg, root := files["package"], ifaces["package"]
 	if pkg == nil || root == nil {
 		return
@@ -120,16 +120,16 @@ func resolveTypeReexports(files map[string]*ast.Module, ifaces map[string]*Modul
 // reexportSchemeFromIfaces resolves a value re-export target — a sibling function
 // (`sib::item`) or a same-file one (`item`) — to its scheme via the per-file
 // interfaces. Returns nil if it does not name an exported function.
-func reexportSchemeFromIfaces(e ast.Expr, stem string, ifaces map[string]*ModuleIface) *types.Scheme {
+func reexportSchemeFromIfaces(e ast.Expr, stem string, ifaces map[string]*iface.Module) *iface.Scheme {
 	switch e := e.(type) {
 	case *ast.Ident:
-		if iface := ifaces[stem]; iface != nil {
-			return iface.Funcs[e.Name]
+		if sib := ifaces[stem]; sib != nil {
+			return sib.Funcs[e.Name]
 		}
 	case *ast.FieldAccess:
 		if id, ok := e.Recv.(*ast.Ident); ok {
-			if iface := ifaces[id.Name]; iface != nil {
-				return iface.Funcs[e.Name]
+			if sib := ifaces[id.Name]; sib != nil {
+				return sib.Funcs[e.Name]
 			}
 		}
 	}

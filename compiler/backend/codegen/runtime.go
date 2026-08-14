@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	types "rei.dev/compiler/typing/types"
+	types "rei.dev/compiler/ir/types"
 )
 
 // Prelude/stdlib code generation: closures, tuples, lists, module-function calls,
@@ -51,11 +51,11 @@ const (
 )
 
 func optionWrap(t types.Type) optionWrapKind {
-	con, ok := types.Force(t).(*types.Con)
+	con, ok := t.(*types.Con)
 	if !ok || con.Name != "Option" || len(con.Args) != 1 {
 		return wrapNone
 	}
-	switch a := types.Force(con.Args[0]).(type) {
+	switch a := con.Args[0].(type) {
 	case *types.Ref:
 		return wrapPtr
 	case *types.Con:

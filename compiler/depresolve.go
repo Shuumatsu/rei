@@ -11,11 +11,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"rei.dev/compiler/ir/iface"
 	"strings"
 
 	"golang.org/x/mod/modfile"
-
-	"rei.dev/compiler/typing/typecheck"
 )
 
 // depError is a dependency-resolution error that remembers the import path it
@@ -35,8 +34,8 @@ func (e depError) Unwrap() error { return e.err }
 // but fails to parse is reported as an error rather than silently degraded — a
 // malformed dependency interface otherwise surfaces as confusing, far-removed
 // type errors at the use site.
-func resolveReiDeps(projDir string, importPaths []string) (map[string]*typecheck.ModuleIface, []error) {
-	out := map[string]*typecheck.ModuleIface{}
+func resolveReiDeps(projDir string, importPaths []string) (map[string]*iface.Module, []error) {
+	out := map[string]*iface.Module{}
 	data, err := os.ReadFile(filepath.Join(projDir, "go.mod"))
 	if err != nil {
 		return out, nil // no go.mod → no external rei deps
@@ -68,7 +67,7 @@ func resolveReiDeps(projDir string, importPaths []string) (map[string]*typecheck
 		if err != nil {
 			continue // no interface file → not a (resolvable) rei dependency
 		}
-		iface, err := typecheck.LoadDRei(string(text))
+		iface, err := iface.Load(string(text))
 		if err != nil {
 			// Only a file that self-identifies as a rei interface (opens with a
 			// `(module …)` form) is a malformed dependency worth failing on; a Go FFI

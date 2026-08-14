@@ -1,6 +1,6 @@
 package core
 
-import "rei.dev/compiler/typing/types"
+import "rei.dev/compiler/ir/types"
 
 // Pattern is a typed core pattern. Like Expr, every pattern embeds Typed and is
 // fully resolved: a ConPat carries its ConRef and its sub-patterns in declared
@@ -16,11 +16,10 @@ type WildcardPat struct {
 	Typed
 }
 
-// LitPat matches a literal.
+// LitPat matches a literal, carrying its decoded value (CORE_IR.md §1.4).
 type LitPat struct {
 	Typed
-	Kind LitKind
-	Text string
+	Value
 }
 
 // BindPat binds a name.

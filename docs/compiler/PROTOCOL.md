@@ -1,6 +1,6 @@
 # rei — protocol laws and interchange form
 
-> **Status: non-normative.** This is a toolchain design document, not part of the language specification. It defines what makes a rei representation a **protocol**, the laws one satisfies, and the form its values take when they leave the process that built them. Nothing here constrains what a rei program means; `docs/spec/` does that. `docs/compiler/IR.md` §2 and §6.5 are the companion rationale and status.
+> **Status: non-normative.** This is a toolchain design document, not part of the language specification. It defines what makes a rei representation a **protocol**, the laws one satisfies, and the form its values take when they leave the process that built them. Nothing here constrains what a rei program means; `docs/spec/` does that. `docs/compiler/IR.md` §2 and §6.3 are the companion rationale and status.
 
 Three of rei's representations are **protocols**: a producer and a consumer meet at each, and neither knows the other.
 

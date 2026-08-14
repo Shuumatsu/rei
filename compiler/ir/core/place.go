@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"rei.dev/compiler/typing/types"
+	"rei.dev/compiler/ir/types"
 )
 
 // This file is the place and mutability judgment of TYPING.md §10 read over core's
@@ -72,7 +72,7 @@ func (s *scope) mutable(e Expr) bool {
 		if e.Op != Deref {
 			return false
 		}
-		r, ok := types.Force(e.X.Ty()).(*types.Ref)
+		r, ok := e.X.Ty().(*types.Ref)
 		return ok && r.Mut
 	default:
 		return false
@@ -82,7 +82,7 @@ func (s *scope) mutable(e Expr) bool {
 // isMutRef reports whether a type is a `&mut τ`, the case K-Unary (CORE_IR.md §3.3)
 // guards with mut(·).
 func isMutRef(t types.Type) bool {
-	r, ok := types.Force(t).(*types.Ref)
+	r, ok := t.(*types.Ref)
 	return ok && r.Mut
 }
 

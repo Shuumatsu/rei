@@ -1,6 +1,7 @@
 package typecheck
 
 import (
+	"rei.dev/compiler/ir/iface"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +70,7 @@ pub type Box<a> = { item: a }
 impl Box { fn get(self) -> a { self.item } }
 pub fn ident(x: a) -> a { x }
 `)
-	deps := map[string]*ModuleIface{"rei.test/lib": lib}
+	deps := map[string]*iface.Module{"rei.test/lib": lib}
 
 	standalone := "type Opt = N | S(Int)\n" +
 		"fn f(o: Opt) -> Int { match o { .N -> 0, .S(n) -> n } }\n" +

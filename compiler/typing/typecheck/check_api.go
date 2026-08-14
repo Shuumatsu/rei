@@ -2,6 +2,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/base/diag"
+	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/syntax/ast"
 )
 
@@ -18,7 +19,7 @@ type CheckedFile struct {
 // constraint/derive validation, body check) and returns the resolved model for
 // elaboration. prelude registers the built-in Option/Result (off for the stdlib
 // module that defines them); cfg supplies the FFI import directory + loader.
-func CheckFile(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadConfig, prelude bool) (*CheckedFile, *diag.Bag) {
+func CheckFile(m *ast.Module, reiDeps map[string]*iface.Module, cfg LoadConfig, prelude bool) (*CheckedFile, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := newChecker(bag, reiDeps)
 	c.dir, c.loader = cfg.Dir, cfg.Loader
@@ -41,7 +42,7 @@ func CheckFile(m *ast.Module, reiDeps map[string]*ModuleIface, cfg LoadConfig, p
 type CheckedPackage struct {
 	Stems    []string
 	Files    map[string]*CheckedFile
-	Iface    *ModuleIface
+	Iface    *iface.Module
 	External map[string]bool
 }
 
@@ -50,7 +51,7 @@ type CheckedPackage struct {
 // and facade set. Pass 1 computes each file's exported interface (siblings not
 // yet surfaced) and resolves re-exports; pass 2 checks each file's bodies with
 // its siblings surfaced. The elaborator lifts each file from the result.
-func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleIface, cfg LoadConfig) (*CheckedPackage, *diag.Bag) {
+func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*iface.Module, cfg LoadConfig) (*CheckedPackage, *diag.Bag) {
 	bag := &diag.Bag{}
 	stems := sortedMapKeys(files)
 	siblingSet := make(map[string]bool, len(files))
@@ -59,7 +60,7 @@ func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*ModuleI
 	}
 
 	// Pass 1 — each file's interface (siblings not yet surfaced).
-	ifaces := make(map[string]*ModuleIface, len(files))
+	ifaces := make(map[string]*iface.Module, len(files))
 	for _, stem := range stems {
 		c := newChecker(&diag.Bag{}, externalDeps)
 		c.dir, c.loader, c.siblings = cfg.Dir, cfg.Loader, siblingSet

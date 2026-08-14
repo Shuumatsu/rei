@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"rei.dev/compiler/ir/core"
-	"rei.dev/compiler/typing/types"
+	"rei.dev/compiler/ir/types"
 )
 
 // testEnv is a minimal LintEnv: a set of known "Ty.Variant" constructor keys.
@@ -26,8 +26,8 @@ func (e testEnv) VariantCount(cr core.ConRef) int {
 	return n
 }
 
-func intLit(v string) *core.Lit {
-	return &core.Lit{Typed: core.Typed{T: types.Int}, Kind: core.LitInt, Text: v}
+func intLit(v uint64) *core.Lit {
+	return &core.Lit{Typed: core.Typed{T: types.Int}, Value: core.IntValue(v)}
 }
 
 // TestLintCleanModule: a fully-typed, resolved module has no violations.
@@ -39,7 +39,7 @@ func TestLintCleanModule(t *testing.T) {
 		Stmts: []core.Stmt{
 			&core.Let{
 				Pat:  &core.BindPat{Typed: core.Typed{T: types.Int}, Name: "x"},
-				Init: intLit("42"),
+				Init: intLit(42),
 			},
 		},
 		Result: &core.Var{Typed: core.Typed{T: types.Int}, Sym: x},
@@ -55,8 +55,9 @@ func TestLintCleanModule(t *testing.T) {
 	}
 }
 
-// TestLintCatchesViolations: unresolved symbol, nil type, unsolved metavariable,
-// and unknown constructor are each reported.
+// TestLintCatchesViolations: unresolved symbol, nil type, and unknown constructor
+// are each reported. There is no "unsolved metavariable" case to test: ir/types has
+// no such form, so CORE_IR.md §3.1's invariant (4) is structural (§2.2.1).
 func TestLintCatchesViolations(t *testing.T) {
 	adt := &types.Con{Name: "Color"}
 	body := &core.Block{
@@ -66,8 +67,6 @@ func TestLintCatchesViolations(t *testing.T) {
 			&core.ExprStmt{X: &core.Var{Typed: core.Typed{T: types.Int}, Sym: core.Symbol{Name: "y"}}},
 			// nil principal type
 			&core.ExprStmt{X: &core.Var{Sym: core.Symbol{Name: "z", Kind: core.SymLocal}}},
-			// unsolved metavariable on a principal type
-			&core.ExprStmt{X: &core.Lit{Typed: core.Typed{T: &types.Meta{ID: 1}}, Kind: core.LitInt, Text: "0"}},
 			// constructor naming an unknown variant
 			&core.ExprStmt{X: &core.Con{Typed: core.Typed{T: adt}, Con: core.ConRef{Ty: "Color", Variant: "Mauve"}}},
 		},
@@ -83,7 +82,6 @@ func TestLintCatchesViolations(t *testing.T) {
 	for _, want := range []string{
 		"unresolved symbol kind",
 		"nil type",
-		"unsolved metavariable",
 		"unknown variant",
 	} {
 		if !strings.Contains(joined, want) {
@@ -92,16 +90,16 @@ func TestLintCatchesViolations(t *testing.T) {
 	}
 }
 
-// TestLintResidualMetaInTyArgsAllowed: an unsolved metavariable inside an
-// App.TyArgs vector is permitted (translate drops it and lets Go infer); only a
-// principal-type meta is a violation.
-func TestLintResidualMetaInTyArgsAllowed(t *testing.T) {
-	// id(42) with an unsolved TyArg — the call's own type is solved (Int).
+// TestLintElidedTyArgsAllowed: an elided type-argument vector is well-formed
+// (CORE_IR.md §2.3) — it is how "let Go infer the instantiation" is recorded, and
+// it replaces the residual unsolved metavariable the vector used to carry.
+func TestLintElidedTyArgsAllowed(t *testing.T) {
+	// id(42) with the instantiation left to Go — the call's own type is solved (Int).
 	call := &core.App{
 		Typed:  core.Typed{T: types.Int},
 		Fn:     &core.Var{Typed: core.Typed{T: &types.Fn{Params: []types.Type{types.Int}, Result: types.Int}}, Sym: core.Symbol{Name: "id", Kind: core.SymTopFn}},
-		Args:   []core.Expr{intLit("42")},
-		TyArgs: []types.Type{&types.Meta{ID: 7}}, // residual — allowed
+		Args:   []core.Expr{intLit(42)},
+		TyArgs: core.Elided,
 	}
 	mod := &core.Module{
 		Path: "m",
@@ -131,8 +129,8 @@ func TestLintRejectsImmutableAssign(t *testing.T) {
 	body := &core.Block{
 		Typed: core.Typed{T: types.Int},
 		Stmts: []core.Stmt{
-			&core.Let{Pat: &core.BindPat{Typed: core.Typed{T: types.Int}, Name: "x"}, Init: intLit("1")},
-			&core.Assign{LValue: xref(), Value: intLit("2")},
+			&core.Let{Pat: &core.BindPat{Typed: core.Typed{T: types.Int}, Name: "x"}, Init: intLit(1)},
+			&core.Assign{LValue: xref(), Value: intLit(2)},
 		},
 		Result: xref(),
 	}
@@ -154,11 +152,11 @@ func TestLintRejectsRefutableLet(t *testing.T) {
 		Typed: core.Typed{T: types.Int},
 		Stmts: []core.Stmt{
 			&core.Let{
-				Pat:  &core.LitPat{Typed: core.Typed{T: types.Int}, Kind: core.LitInt, Text: "1"},
-				Init: intLit("1"),
+				Pat:  &core.LitPat{Typed: core.Typed{T: types.Int}, Value: core.IntValue(1)},
+				Init: intLit(1),
 			},
 		},
-		Result: intLit("0"),
+		Result: intLit(0),
 	}
 	if errs := core.Lint(mod1(body), testEnv{}); !hasErr(errs, "refutable pattern") {
 		t.Fatalf("want a refutable-pattern violation, got %v", errs)
@@ -170,8 +168,8 @@ func TestLintRejectsRefutableLet(t *testing.T) {
 func TestLintRejectsNonLValue(t *testing.T) {
 	body := &core.Block{
 		Typed:  core.Typed{T: types.Int},
-		Stmts:  []core.Stmt{&core.Assign{LValue: intLit("1"), Value: intLit("2")}},
-		Result: intLit("0"),
+		Stmts:  []core.Stmt{&core.Assign{LValue: intLit(1), Value: intLit(2)}},
+		Result: intLit(0),
 	}
 	if errs := core.Lint(mod1(body), testEnv{}); !hasErr(errs, "not an l-value") {
 		t.Fatalf("want an l-value violation, got %v", errs)

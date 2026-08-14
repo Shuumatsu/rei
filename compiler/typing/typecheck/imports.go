@@ -1,6 +1,7 @@
 package typecheck
 
 import (
+	"rei.dev/compiler/ir/iface"
 	"strconv"
 	"strings"
 
@@ -87,10 +88,10 @@ func (c *checker) loadFFI(path string) (*ffi.Package, error) {
 // it came from an in-process sibling or was decoded from a `.d.rei`, so this one
 // projection serves both — there is no separate "external dependency" path that
 // could surface a different view.
-func (c *checker) surfaceReiModule(name string, iface *ModuleIface) {
-	c.reiModules[name] = iface
-	c.info.ReiModules[name] = iface
-	c.surfaceReiTypes(iface)
+func (c *checker) surfaceReiModule(name string, dep *iface.Module) {
+	c.reiModules[name] = dep
+	c.info.ReiModules[name] = dep
+	c.surfaceReiTypes(dep)
 }
 
 // surfaceReiTypes registers a rei module's types, methods, and aliases under their
@@ -98,101 +99,51 @@ func (c *checker) surfaceReiModule(name string, iface *ModuleIface) {
 // surfacing that applies even to a transitively-referenced dependency (one this
 // module does not import directly): the types become inspectable, but there is no
 // local name to call `mod.fn(…)` or write `mod.T` through.
-func (c *checker) surfaceReiTypes(iface *ModuleIface) {
-	local, pkg := iface.localTypeNames(), iface.GoPkgName
+func (c *checker) surfaceReiTypes(dep *iface.Module) {
+	local, pkg := dep.LocalTypeNames(), dep.GoPkgName
 	if pkg != "" {
-		c.info.ReiTypeModules[pkg] = iface
+		c.info.ReiTypeModules[pkg] = dep
 	}
-	qual := func(t types.Type) types.Type { return qualifyType(t, local, pkg) }
-	qualCon := func(con *types.Con) *types.Con { return qual(con).(*types.Con) }
-	qualBounds := func(pb [][]*types.Con) [][]*types.Con {
-		if pb == nil {
-			return nil
+	// One importer per owner type, reused when that type's methods are imported below,
+	// so a method signature mentioning the owner's parameters resolves to the owner's
+	// binders. Each importer allocates fresh Vars, which is what makes these
+	// definitions private to this checker (the published interface stays immutable and
+	// shareable — many importers, and the LSP concurrently, read the same value).
+	imps := map[string]*importer{}
+	imp := func(tn string) *importer {
+		if im, ok := imps[tn]; ok {
+			return im
 		}
-		out := make([][]*types.Con, len(pb))
-		for i, caps := range pb {
-			for _, cc := range caps {
-				out[i] = append(out[i], qualCon(cc))
-			}
-		}
-		return out
+		im := newImporter(local, pkg)
+		imps[tn] = im
+		return im
 	}
-
-	// Every def is deep-copied (cloneADT/Record/Iface/Alias) BEFORE qualification,
-	// so each importing checker owns a private copy with its own fresh parameter
-	// Vars rather than aliasing the published *ModuleIface (which many importers, and
-	// the LSP concurrently, share). Qualification then rewrites the copy's type
-	// references in place — Vars are left untouched by qual, so the clone's
-	// parameter identity survives (M2). An owner type and its methods are cloned with
-	// the SAME parameter renaming (ownerSub) so paramSubVars still lines up.
-	ownerSub := map[string]map[*types.Var]types.Type{}
-	for tn, a := range iface.ADTs {
+	for tn, a := range dep.ADTs {
 		q := pkg + "." + tn
-		cl, sub := cloneADTSub(a)
-		ownerSub[tn] = sub
-		for _, v := range cl.variants {
-			for j, ft := range v.fields {
-				v.fields[j] = qual(ft)
-			}
-		}
-		c.adts[q] = &adtDef{name: q, params: cl.params, paramBounds: qualBounds(cl.paramBounds), derives: cl.derives, variants: cl.variants}
-		if cl.derives != nil {
-			c.derives[q] = cl.derives
+		c.adts[q] = imp(tn).adt(q, a)
+		if a.Derives != nil {
+			c.derives[q] = cloneCaps(a.Derives)
 		}
 	}
-	for tn, r := range iface.Records {
+	for tn, r := range dep.Records {
 		q := pkg + "." + tn
-		cl, sub := cloneRecordSub(r)
-		ownerSub[tn] = sub
-		for i, f := range cl.fields {
-			cl.fields[i].typ = qual(f.typ)
-		}
-		c.records[q] = &recordDef{name: q, params: cl.params, paramBounds: qualBounds(cl.paramBounds), derives: cl.derives, fields: cl.fields}
-		if cl.derives != nil {
-			c.derives[q] = cl.derives
+		c.records[q] = imp(tn).record(q, r)
+		if r.Derives != nil {
+			c.derives[q] = cloneCaps(r.Derives)
 		}
 	}
-	for tn, d := range iface.Interfaces {
+	for tn, d := range dep.Interfaces {
 		q := pkg + "." + tn
-		cl := cloneIface(d)
-		embeds := make([]*types.Con, len(cl.embeds))
-		for i, e := range cl.embeds {
-			embeds[i] = qualCon(e)
-		}
-		methods := make([]*methodInfo, len(cl.methods))
-		for i, m := range cl.methods {
-			methods[i] = qualMethod(m, qual)
-		}
-		c.ifaces[q] = &ifaceDef{name: q, params: cl.params, embeds: embeds, methods: methods}
+		c.ifaces[q] = imp(tn).iface(q, d)
 	}
-	for owner, ms := range iface.Methods {
-		q := pkg + "." + owner
-		cl := cloneMethods(ms, ownerSub[owner])
-		qm := make(map[string]*methodInfo, len(cl))
-		for mn, m := range cl {
-			qm[mn] = qualMethod(m, qual)
-		}
-		c.methods[q] = qm
+	for owner, ms := range dep.Methods {
+		c.methods[pkg+"."+owner] = imp(owner).methods(ms)
 	}
-	for name, ad := range iface.Aliases {
-		// A transparent alias: record its parameters and (qualified) target so
-		// `mod.Alias<ā>` expands to it. resolveType consults c.reiAliases before
-		// treating mod.T as nominal. The alias is deep-copied (fresh params) and only
-		// the target's references to this module's types are qualified.
-		cl := cloneAlias(ad)
-		c.reiAliases[pkg+"."+name] = &aliasDef{params: cl.params, target: qual(cl.target)}
+	// A transparent alias: record its parameters and target so `mod.Alias<ā>` expands to
+	// it. resolveType consults c.reiAliases before treating mod.T as nominal.
+	for name, a := range dep.Aliases {
+		c.reiAliases[pkg+"."+name] = newImporter(local, pkg).alias(a)
 	}
-}
-
-// qualMethod returns a copy of a method's signature with its parameter and result
-// types qualified (its receiver kind and the owner/interface type variables it
-// references are left intact).
-func qualMethod(m *methodInfo, qual func(types.Type) types.Type) *methodInfo {
-	params := make([]types.Type, len(m.params))
-	for i, p := range m.params {
-		params[i] = qual(p)
-	}
-	return &methodInfo{name: m.name, recv: m.recv, params: params, result: qual(m.result)}
 }
 
 // synthFFICall types a foreign call `pkg.fn(ā)` against the surfaced signature. A

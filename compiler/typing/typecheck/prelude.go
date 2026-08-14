@@ -1,7 +1,7 @@
 package typecheck
 
 import (
-	"maps"
+	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/syntax/strlit"
 	"sync"
 
@@ -31,8 +31,8 @@ var bareConstructors = map[string]bareCtor{
 // (internal/stdlib): the Option/Result ADTs and the option/result combinator
 // schemes. slice/map remain compiler primitives (see moduleFn).
 type preludeData struct {
-	adts    map[string]*adtDef                  // "Option", "Result"
-	schemes map[string]map[string]*types.Scheme // module -> fn -> scheme
+	adts    map[string]*iface.ADT               // "Option", "Result"
+	schemes map[string]map[string]*iface.Scheme // module -> fn -> scheme
 }
 
 var (
@@ -45,14 +45,16 @@ var (
 // embedded source is part of the toolchain), so it panics.
 func loadPrelude() preludeData {
 	preludeOnce.Do(func() {
-		preludeDat = preludeData{adts: map[string]*adtDef{}, schemes: map[string]map[string]*types.Scheme{}}
+		preludeDat = preludeData{adts: map[string]*iface.ADT{}, schemes: map[string]map[string]*iface.Scheme{}}
 		for _, m := range stdlib.Modules() {
-			_, iface, bag := CheckBootstrap(m.AST, nil)
+			_, dep, bag := CheckBootstrap(m.AST, nil)
 			if bag.HasErrors() {
 				panic("stdlib: type errors in prelude module " + m.Name)
 			}
-			maps.Copy(preludeDat.adts, iface.ADTs)
-			preludeDat.schemes[m.Name] = iface.Funcs
+			for name, a := range dep.ADTs {
+				preludeDat.adts[name] = a
+			}
+			preludeDat.schemes[m.Name] = dep.Funcs
 		}
 	})
 	return preludeDat
@@ -62,10 +64,10 @@ func loadPrelude() preludeData {
 // internal/stdlib and loaded once, plus the Error interface.
 func (c *checker) registerPrelude() {
 	for name, a := range loadPrelude().adts {
-		// Deep-copy: the prelude is built once (sync.Once) and shared by every
-		// checker, so each checker must own a private copy rather than alias the
-		// global *adtDef (M2).
-		c.adts[name] = cloneADT(a)
+		// Importing allocates, so each checker owns private definitions with their own
+		// parameter Vars rather than aliasing the once-built prelude (M2). The prelude's
+		// types are registered under bare names, so nothing is qualified.
+		c.adts[name] = preludeImporter().adt(name, a)
 	}
 	// Error is the prelude's open error interface; its sole method
 	// `error(&self) -> String` mirrors Go's `error`, which is also its runtime
@@ -94,7 +96,7 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	if module == "option" || module == "result" {
 		if fns, ok := loadPrelude().schemes[module]; ok {
 			if sch, ok := fns[name]; ok {
-				return sch, true
+				return preludeImporter().scheme(sch), true
 			}
 		}
 		return nil, false
@@ -251,3 +253,7 @@ func (c *checker) synthDebugCall(e *ast.MethodCall) types.Type {
 func formatHoles(quoted string) int {
 	return len(strlit.FormatSegments(quoted)) - 1
 }
+
+// preludeImporter imports a prelude definition. The prelude is registered under bare
+// names — it is the ambient module, not an import — so there is nothing to qualify.
+func preludeImporter() *importer { return newImporter(nil, "") }

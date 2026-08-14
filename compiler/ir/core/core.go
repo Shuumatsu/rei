@@ -19,7 +19,7 @@
 // node is fully typed and resolved" is decided by Lint (CORE_IR.md §3, §4.3).
 package core
 
-import "rei.dev/compiler/typing/types"
+import "rei.dev/compiler/ir/types"
 
 // Typed is embedded in every Expr and Pattern. It holds the node's solved type
 // and provides the Ty() accessor the Expr/Pattern interfaces require. It is a
@@ -76,6 +76,34 @@ const (
 	LitBool
 	LitUnit
 )
+
+// Value is a literal's decoded value ν (CORE_IR.md §1.7): core holds no source
+// text, so escapes, raw strings, radix prefixes and digit separators are already
+// discharged. Kind selects the one field that carries the value:
+//
+//	LitInt, LitByte    Int
+//	LitFloat           Float
+//	LitString          Str
+//	LitBool            Bool
+//	LitUnit            none
+//
+// Int is unsigned because a rei integer literal is — negation is a unary node over
+// it, never part of it — so one field spans every width including Uint64.
+type Value struct {
+	Kind  LitKind
+	Int   uint64
+	Float float64
+	Str   string
+	Bool  bool
+}
+
+// Constructors per kind, so no caller can pair a Kind with the wrong field.
+func IntValue(v uint64) Value    { return Value{Kind: LitInt, Int: v} }
+func FloatValue(v float64) Value { return Value{Kind: LitFloat, Float: v} }
+func StringValue(s string) Value { return Value{Kind: LitString, Str: s} }
+func ByteValue(b byte) Value     { return Value{Kind: LitByte, Int: uint64(b)} }
+func BoolValue(b bool) Value     { return Value{Kind: LitBool, Bool: b} }
+func UnitValue() Value           { return Value{Kind: LitUnit} }
 
 // BinOp is a binary operator that Go supports natively on the operand type.
 // Operators that require a capability method (derived Eq/Ord on composite types)

@@ -1,6 +1,7 @@
 package typecheck
 
 import (
+	"rei.dev/compiler/ir/iface"
 	"sync"
 
 	"rei.dev/compiler/stdlib"
@@ -16,15 +17,15 @@ import (
 
 var (
 	stdLibsOnce sync.Once
-	stdLibsData map[string]*ModuleIface
+	stdLibsData map[string]*iface.Module
 )
 
 // loadStdLibs checks the shipped standard-library packages once and returns their
 // interfaces keyed by import path. A type error here is a compiler bug (the source
 // is part of the toolchain), so it panics.
-func loadStdLibs() map[string]*ModuleIface {
+func loadStdLibs() map[string]*iface.Module {
 	stdLibsOnce.Do(func() {
-		stdLibsData = map[string]*ModuleIface{}
+		stdLibsData = map[string]*iface.Module{}
 		for _, lib := range stdlib.Libraries() {
 			_, iface, bag := CheckModule(lib.AST, nil)
 			if bag.HasErrors() {
@@ -41,7 +42,7 @@ func loadStdLibs() map[string]*ModuleIface {
 
 // stdLibIface returns the interface of a shipped standard-library package by its
 // import path, if path names one.
-func stdLibIface(path string) (*ModuleIface, bool) {
+func stdLibIface(path string) (*iface.Module, bool) {
 	i, ok := loadStdLibs()[path]
 	return i, ok
 }

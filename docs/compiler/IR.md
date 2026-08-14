@@ -15,8 +15,10 @@ Each representation has one job, and shrinks the language it speaks:
 | Representation | Package | Job | Keeps |
 |---|---|---|---|
 | **surface IR** (`SURFACE_IR.md`) | `syntax/ast` (bootstrap: `bootstrap/ast`) | **fidelity** — what the user wrote | all sugar: `\|>`, `$`, `if let`, `use`, `unsafe`, ascription, parens, field punning, contextual `.C`, the `::`/`.` distinction |
-| **core IR** (`CORE_IR.md`) | `ir/core` (bootstrap: `bootstrap/compiler/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its type |
+| **core IR** (`CORE_IR.md`) | `ir/core` over `ir/types` (bootstrap: `bootstrap/compiler/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its type |
 | **Go AST** | `go/ast`, built by `backend/codegen` | **target** | Go |
+
+The module interface (`MODULES.md` §8) is the fourth representation and the one that crosses a compilation boundary rather than a phase boundary: `ir/iface` over `ir/types`, with `.d.rei` as its serialized form.
 
 The surface IR exists because the **LSP** reasons about source exactly as written: go-to-definition on `pkg::item` needs to know it was a path, and hover and semantic tokens need to see the sugar (`|>`, `use`, contextual constructors) rather than its desugaring. Sugar and the surface namespacing therefore survive into the representation the front-end tooling consumes.
 
@@ -42,7 +44,7 @@ That shape is a **split-brain**: the program's meaning is recorded twice — onc
 
 Reifying core deletes the side-tables: the facts become **structure**, queried by walking the tree. `elaborate` is then the single place desugaring and resolution live, `translate` becomes a total fold with no `Info` lookups, and core is independently checkable (`CORE_IR.md` §3). "Add a core AST" therefore closed a spec/impl gap rather than inventing a layer.
 
-`Info` serves two audiences: the **checker**, which needs working state, and the **LSP**, which needs facts keyed by surface syntax. Neither is on the path to code generation, which is the boundary that matters. `SURFACE_IR.md` §4.2 covers the LSP's structural half — the surface IR is the language server's contract, and reading it as written is what its fidelity fields are for. Its **semantic** half remains the checker's own struct, which is why `lsp/` imports `typing/typecheck` (§6.6). That index is tooling rather than language, so it belongs outside the specification and inside a protocol package.
+`Info` serves two audiences: the **checker**, which needs working state, and the **LSP**, which needs facts keyed by surface syntax. Neither is on the path to code generation, which is the boundary that matters. `SURFACE_IR.md` §4.2 covers the LSP's structural half — the surface IR is the language server's contract, and reading it as written is what its fidelity fields are for. Its **semantic** half remains the checker's own struct, which is why `lsp/` imports `typing/typecheck` (§6). That index is tooling rather than language, so it belongs outside the specification.
 
 ---
 
@@ -99,59 +101,41 @@ With `SURFACE_IR.md` and `CORE_IR.md` normative, that mapping is an **obligation
 
 ---
 
-## 6. Implementation status against the specifications
+## 6. The layering, and what is still missing
 
-The Go implementation predates these documents. Each entry below is a conformance defect with a spec citation.
+The type language is split: `ir/types` holds the solved types of `CORE_IR.md` §2 and nothing else — no metavariable, variables by name, structurally comparable — while `Meta`, unification and substitution stay private to the checker. `types.Solved` is the one-way door, applied at the elaboration boundary and when publishing an interface, and it fails on anything unsolved. The consequences are the point of the split:
 
-### 6.1 Solver state in core (`CORE_IR.md` §2.2.1, §2.3, §4.2, §6)
+- A core node is a value. It cannot hold a pointer into solver state, so `CORE_IR.md` §3.1's fourth invariant ("no solver state") is structural rather than checked, and `Lint` no longer has a case for it.
+- "Let Go infer this instantiation" is `core.TypeArgs.Elided` (§2.3), not a residual metavariable the back end pattern-matches for. The `hasUnboundMeta` walk that guarded six emit sites is gone.
+- Literals carry decoded values (§1.7). Format-literal splitting happens in elaboration and reaches the back end structurally, as alternating segments and values.
+- **`backend/codegen` imports `ir/core` and `ir/types`, and nothing else.** It reads core, with no access to surface syntax, the checker, or its solver.
+- `ir/iface` carries the module interface, with the `.d.rei` codec beside it. Its encoder is total, because there is no unrepresentable type to reject; its decoder needs no variable-interning scope, because a published parameter is a name. Interning happens where identity is actually required — the importing checker — which is also what makes an imported definition private to that checker.
 
-- `ir/core` depends on `typing/types`, whose `Type` includes `Meta` — a unification variable whose `bound` field is filled in place by the solver. A core node therefore holds a pointer into the checker's mutable state, making core a view rather than a value.
-- `types.Var` has identity semantics ("two `Var`s are equal iff they are the same `*Var`") and `types.Scheme.Bounds` is keyed by `*Var`. The cost is visible in `drei.go`, which re-interns variables by name on decode (`varResolver`).
-- `TyArgs` encodes "let Go infer" as a residual unsolved `Meta` rather than as the `elided` of §2.3. Three places pay for this: `codegen.hasUnboundMeta`, the six `allResolved(TyArgs)` guards in `translate.go`, and `Lint`'s exemption for unsolved metavariables inside `TyArgs`.
-- `backend/codegen` calls `types.Force` in four places, reading the front end's solver state.
+`compiler/layering_test.go` asserts these edges. The rule it enforces is that a protocol package (`ir/types`, `ir/core`, `ir/iface`, `syntax/ast`, `syntax/strlit`, `base/*`) imports no phase package:
 
-*Resolution:* split the solved type language into `ir/types` (no `Meta`, variables by name, structurally comparable) and keep `Meta`/unification/substitution private to the checker; zonk at the elaboration boundary, failing on anything unsolved; represent `elided` explicitly.
+```
+protocol   ir/types    ir/core → ir/types    ir/iface → ir/types    syntax/ast → base/token
+phase      syntax/{lexer,parser}    typing/{types,typecheck}    ir/elaborate    backend/codegen    ffi
+```
 
-### 6.2 Literals carry lexemes (`CORE_IR.md` §1.7)
+`ir/elaborate` is the one pass that spans two representations — it reads the surface IR and emits core — and the only package that may name the checker (§3, §4). `lsp/` imports the checker for its semantic index, which is tooling rather than language (§1).
 
-- `core.Lit.Text` is undecoded source text. `translate` calls `strlit.Decode` for strings and passes numerics through as raw text, which relies on rei's numeric surface syntax coinciding with Go's.
-- `debug.printf`'s `{}` interpolation is split in the back end (`strlit.FormatSegments`), so rei surface syntax is parsed during code generation. The back end then `panic`s on a non-literal format argument, on an invariant no document states. `debug` appears in no specification.
-
-*Resolution:* decode literals to values in the front end; move format splitting into elaboration and represent the result structurally. This also removes the `backend/codegen → syntax/strlit` dependency.
-
-### 6.3 Target detail inside core (`CORE_IR.md` §1.1, §1.2, §1.6)
+### 6.1 Target detail inside core (`CORE_IR.md` §1.1, §1.2, §1.6)
 
 - `core.Module.Foreign` and `core.ForeignType.Name` identify an imported type by its Go selector-qualified name (`"syntax.Shape"`) rather than by (module path, type name).
 - `core.ForeignCall.Sel` is a Go selector the back end derives from `Path`.
-- The doc comments on `AliasDecl`, `ReexportDecl`, `ExportLevel` and `Symbol.Stem` define those fields by their Go lowering rather than by the program fact they record. `Symbol`'s intent is already right ("the naming policy lives in the Resolver, never on the Symbol"), and the Resolver lives in the back end, described there as "a minimal Resolver until the full one lands".
+- The doc comments on `AliasDecl`, `ReexportDecl`, `ExportLevel` and `Symbol.Stem` define those fields by their Go lowering rather than by the program fact they record.
 
-### 6.4 `Lint` is not on the production path (`CORE_IR.md` §4.3)
+### 6.2 `Lint` is not on the production path (`CORE_IR.md` §4.3)
 
-`Lint` is documented as a test/debug oracle whose `LintEnv` is "only assembled in tests". §4.3 requires both the procedure and a complete `Σ` reachable from the module itself, so that a violation convicts the elaborator at the boundary instead of surfacing as uncompilable Go or a back-end panic.
+`Lint` is a test oracle whose `LintEnv` is only assembled in tests. §4.3 requires both the procedure and a complete `Σ` reachable from the module itself, so that a violation convicts the elaborator at the boundary instead of surfacing as uncompilable Go or a back-end panic.
 
-### 6.5 No interchange form (`PROTOCOL.md` §3)
+### 6.3 Core has no interchange form (`PROTOCOL.md` §3)
 
-`PROTOCOL.md` requires each protocol to have an encoder **and** a decoder, satisfying its three laws, through **one** shared codec. The current state:
+`PROTOCOL.md` requires each protocol to have an encoder **and** a decoder satisfying its three laws. The current state:
 
-- Core has no codec, so no law is tested — including consumer invariance, the operative test of decoupling.
+- Core has no codec, so no law is tested — including consumer invariance, `translate(dec(enc(M))) = translate(M)`, the operative test of decoupling (§2).
 - The surface IR has `ast.Print`, an encoder. It already backs recorded expectations (`parser/testdata/parse/*.sexp`), which is the job `PROTOCOL.md` §2.1's `spans` elision set serves; a decoder completes it.
-- The package interface's `.d.rei` codec satisfies its laws (`decode ∘ encode = identity`, proven by test), as a third implementation of the same encoding.
+- The module interface's codec satisfies its laws, proven by round-trip test, as a second implementation of the same encoding.
 
-So the encoding is implemented twice, specified once, and core has neither half.
-
-### 6.6 The module interface is trapped in the checker (`MODULES.md` §8, `PROTOCOL.md` §3)
-
-`ModuleIface` — the interface `.d.rei` encodes, and the separate-compilation half of the same protocol — lives in `typing/typecheck` with unexported payload types (`adtDef`, `recordDef`, `ifaceDef`, `methodInfo`, `aliasDef`). The driver (`project.go`, `workspace.go`, `depresolve.go`) and the LSP therefore import the checker to orchestrate a build. It also carries `GoImportPath`, `GoPkgName` and `SamePackage`, the same fact/policy split as §6.3.
-
-### 6.7 The import graph, once the above lands
-
-`backend/codegen` imports `typing/types` and `syntax/strlit`. Both edges disappear with §6.1 and §6.2, at which point the layering is *enforced* rather than observed:
-
-```
-protocol      ir/types    ir/core → ir/types    ir/iface → ir/types    syntax/ast → base/token
-phase         syntax/{lexer,parser}   frontend (checker private)   backend/codegen   ffi
-rule          a protocol package imports no phase package;
-              a phase package imports no other phase package.
-```
-
-A test asserting these edges is what keeps the decoupling from decaying, as `PROTOCOL.md` §1's consumer-invariance law is what establishes it.
+So the encoding is implemented twice, specified once, and core has neither half. Core's codec is the remaining piece that would make its decoupling a tested property rather than an enforced import graph.

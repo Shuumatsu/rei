@@ -1,6 +1,6 @@
 package core
 
-import "rei.dev/compiler/typing/types"
+import "rei.dev/compiler/ir/types"
 
 // Expr is a typed core expression. Every node embeds Typed (so Ty() is answered
 // uniformly) and marks itself with isExpr(). The sugar nodes of the surface tree
@@ -11,20 +11,37 @@ type Expr interface {
 	isExpr()
 }
 
+// TypeArgs is a type-argument vector ⟨τ̄⟩ (CORE_IR.md §2.3): the empty vector when
+// the reference is not generic, a fully solved instantiation in the callee's
+// type-parameter order, or Elided when instantiation is left to Go at the call
+// site. There is no partially solved form — core has no unsolved type (§2.2.1), so
+// "let Go infer this" is recorded here rather than left as a residual variable for
+// the back end to detect.
+type TypeArgs struct {
+	Args   []types.Type
+	Elided bool
+}
+
+// Elided is the vector that delegates instantiation to Go.
+var Elided = TypeArgs{Elided: true}
+
+// Explicit reports whether this vector is an instantiation to emit. An empty
+// vector and an elided one both emit nothing; they differ in why.
+func (t TypeArgs) Explicit() bool { return !t.Elided && len(t.Args) > 0 }
+
 // Var is a resolved value reference (TYPING.md §7, S-Var). TyArgs are the
 // explicit instantiation type arguments when a generic function is used as a
 // value (empty otherwise).
 type Var struct {
 	Typed
 	Sym    Symbol
-	TyArgs []types.Type
+	TyArgs TypeArgs
 }
 
-// Lit is a scalar literal. Text is the raw lexeme (decoded by translate).
+// Lit is a scalar literal carrying its decoded value (CORE_IR.md §1.7).
 type Lit struct {
 	Typed
-	Kind LitKind
-	Text string
+	Value
 }
 
 // Tuple is `(e1, …, en)` (n ≥ 2).
@@ -68,13 +85,13 @@ type Binary struct {
 }
 
 // App is a call of a function value or a top-level/static function. TyArgs are
-// the instantiation type arguments in scheme-variable order; a residual unsolved
-// Meta in TyArgs is permitted (translate drops it and lets Go infer).
+// the instantiation type arguments in the callee's type-parameter order, or
+// Elided where translate lets Go infer them (CORE_IR.md §2.3).
 type App struct {
 	Typed
 	Fn     Expr
 	Args   []Expr
-	TyArgs []types.Type
+	TyArgs TypeArgs
 }
 
 // Dispatch is a method call `recv.method(args)`. It covers both concrete-receiver
@@ -86,7 +103,7 @@ type Dispatch struct {
 	Recv   Expr
 	Method string
 	Args   []Expr
-	TyArgs []types.Type
+	TyArgs TypeArgs
 }
 
 // Index is `recv[i]`.

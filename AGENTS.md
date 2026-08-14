@@ -13,8 +13,9 @@
 
 - git history does not make sense. focus on current codes
 - be simple on git commit messages
-- write comments in a conservative and restrained manner
+- do not drop comments everywhere. write comments in a conservative and restrained manner
 - do not wrap texts
+- codes/comments should be self-contained, do not cite externals unless asked
 
 ---
 

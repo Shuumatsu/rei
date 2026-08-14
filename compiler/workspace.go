@@ -7,13 +7,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"rei.dev/compiler/ir/iface"
 	"sort"
 	"strings"
 
 	"golang.org/x/mod/modfile"
 
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/typing/typecheck"
 )
 
 // workspaceTarget is one rei package provided by a Go workspace module.
@@ -145,8 +145,8 @@ func findUp(dir, name string) string {
 	}
 }
 
-func (ctx *projectBuildContext) sourceInterfaces(projectDir string, importPaths []string) (map[string]*typecheck.ModuleIface, []error) {
-	out := map[string]*typecheck.ModuleIface{}
+func (ctx *projectBuildContext) sourceInterfaces(projectDir string, importPaths []string) (map[string]*iface.Module, []error) {
+	out := map[string]*iface.Module{}
 	if ctx.workspace == nil {
 		return out, nil
 	}

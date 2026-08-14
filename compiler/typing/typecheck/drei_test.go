@@ -6,15 +6,21 @@ import (
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/token"
+	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/stdlib"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/types"
 )
 
-// richModule exercises every part of a module's public surface that the .d.rei
-// codec must carry: generics with `where` bounds, a derive list, parameter
-// bounds on a type, positional and record-form variants, an interface, and impl
-// methods on an exported type.
+// The checker's half of the interface protocol: that a real module's whole public
+// surface reaches the published interface, and that importing one back yields
+// definitions this checker can instantiate. The codec's own laws are tested in
+// ir/iface.
+
+// richModule exercises every part of a module's public surface that the interface
+// must carry: generics with `where` bounds, a derive list, parameter bounds on a
+// type, positional and record-form variants, an interface, and impl methods on an
+// exported type.
 const richModule = `
 pub type Color = Red | Green | Blue derive(Eq, Ord, Show)
 
@@ -51,13 +57,13 @@ pub fn identity(x: a) -> a { x }
 
 // ifaceFromSrc parses and checks src and returns its exported interface with a Go
 // binding assigned, failing the test on any parse or typecheck error.
-func ifaceFromSrc(t *testing.T, src string) *ModuleIface {
+func ifaceFromSrc(t *testing.T, src string) *iface.Module {
 	t.Helper()
 	mod, pbag := parser.Parse(src)
 	if pbag.HasErrors() {
 		t.Fatalf("parse errors: %v", pbag.All())
 	}
-	_, iface, bag := CheckModule(mod, nil)
+	_, dep, bag := CheckModule(mod, nil)
 	if bag.HasErrors() {
 		var msgs []string
 		for _, d := range bag.All() {
@@ -65,138 +71,90 @@ func ifaceFromSrc(t *testing.T, src string) *ModuleIface {
 		}
 		t.Fatalf("typecheck errors:\n%s", strings.Join(msgs, "\n"))
 	}
-	iface.GoImportPath = "rei.test/lib"
-	iface.GoPkgName = "lib"
-	return iface
+	dep.GoImportPath = "rei.test/lib"
+	dep.GoPkgName = "lib"
+	return dep
 }
 
-// TestDReiRoundTripStable asserts the codec is an isomorphism: re-serializing a
-// loaded interface reproduces the exact text. If any field stopped being carried,
-// the second emission would differ (or LoadDRei would error), so this single
-// property guards the whole surface against drift.
-func TestDReiRoundTripStable(t *testing.T) {
-	iface := ifaceFromSrc(t, richModule)
-
-	text, err := EmitDRei(iface)
+// TestExportedIfaceRoundTrips asserts a checked module's published interface survives
+// the codec unchanged. Producing and serializing are separate steps, and this is what
+// keeps them agreeing.
+func TestExportedIfaceRoundTrips(t *testing.T) {
+	text := iface.Emit(ifaceFromSrc(t, richModule))
+	back, err := iface.Load(text)
 	if err != nil {
-		t.Fatalf("EmitDRei: %v", err)
+		t.Fatalf("Load: %v\n--- text ---\n%s", err, text)
 	}
-	back, err := LoadDRei(text)
-	if err != nil {
-		t.Fatalf("LoadDRei: %v\n--- text ---\n%s", err, text)
-	}
-	text2, err := EmitDRei(back)
-	if err != nil {
-		t.Fatalf("EmitDRei(reloaded): %v", err)
-	}
-	if text2 != text {
+	if text2 := iface.Emit(back); text2 != text {
 		t.Errorf("round-trip not stable:\n--- first ---\n%s\n--- second ---\n%s", text, text2)
 	}
 }
 
-// TestDReiCarriesFullSurface checks that each kind of public-surface element
-// survives the round-trip with its meaning intact (not merely its name).
-func TestDReiCarriesFullSurface(t *testing.T) {
-	text, err := EmitDRei(ifaceFromSrc(t, richModule))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := LoadDRei(text)
-	if err != nil {
-		t.Fatalf("LoadDRei: %v", err)
-	}
+// TestExportedIfaceCarriesSurface checks that each kind of public-surface element
+// reaches the interface with its meaning intact, not merely its name.
+func TestExportedIfaceCarriesSurface(t *testing.T) {
+	m := ifaceFromSrc(t, richModule)
 
-	// Binding.
-	if m.GoImportPath != "rei.test/lib" || m.GoPkgName != "lib" {
-		t.Errorf("binding lost: %q %q", m.GoImportPath, m.GoPkgName)
-	}
-
-	// derive(...) — capabilities are part of the surface.
-	if d := m.ADTs["Color"]; d == nil || !d.derives["Eq"] || !d.derives["Ord"] || !d.derives["Show"] {
+	if d := m.ADTs["Color"]; d == nil || !d.Derives["Eq"] || !d.Derives["Ord"] || !d.Derives["Show"] {
 		t.Errorf("Color derives not preserved: %+v", d)
 	}
-
-	// Positional + record-form variants, with labels.
 	shape := m.ADTs["Shape"]
-	if shape == nil || len(shape.variants) != 2 {
+	if shape == nil || len(shape.Variants) != 2 {
 		t.Fatalf("Shape variants not preserved: %+v", shape)
 	}
-	rect, ok := shape.variant("Rect")
-	if !ok || !rect.isRecord || len(rect.fieldNames) != 2 || rect.fieldNames[0] != "width" {
+	rect, ok := shape.Variant("Rect")
+	if !ok || !rect.IsRecord || len(rect.FieldNames) != 2 || rect.FieldNames[0] != "width" {
 		t.Errorf("Rect record-form variant not preserved: %+v", rect)
 	}
-
-	// Parameter bounds on a type (`where k: Comparable`).
-	keyed := m.Records["Keyed"]
-	if keyed == nil || len(keyed.paramBounds) == 0 || len(keyed.paramBounds[0]) != 1 || keyed.paramBounds[0][0].Name != "Comparable" {
-		t.Errorf("Keyed parameter bound not preserved: %+v", keyed)
+	// `where k: Comparable` binds only the first parameter; the second stays unbounded.
+	if keyed := m.Records["Keyed"]; keyed == nil || len(keyed.Params) != 2 ||
+		len(keyed.Params[0].Bounds) != 1 || keyed.Params[0].Bounds[0].Name != "Comparable" ||
+		len(keyed.Params[1].Bounds) != 0 {
+		t.Errorf("Keyed parameter bounds not preserved: %+v", keyed)
 	}
-
-	// Interface with a method.
-	drawable := m.Interfaces["Drawable"]
-	if drawable == nil || len(drawable.methods) != 1 || drawable.methods[0].name != "draw" {
-		t.Errorf("Drawable interface not preserved: %+v", drawable)
+	if d := m.Interfaces["Drawable"]; d == nil || len(d.Methods) != 1 || d.Methods[0].Name != "draw" {
+		t.Errorf("Drawable interface not preserved: %+v", d)
 	}
-
-	// impl methods on an exported type.
-	shapeMethods := m.Methods["Shape"]
-	if shapeMethods["area"] == nil || shapeMethods["draw"] == nil {
-		t.Errorf("Shape methods not preserved: %+v", shapeMethods)
+	if ms := m.Methods["Shape"]; ms["area"] == nil || ms["draw"] == nil {
+		t.Errorf("Shape methods not preserved: %+v", ms)
 	}
-
-	// Transparent aliases: monomorphic and generic (with a parameter).
-	if id := m.Aliases["Id"]; id == nil || len(id.params) != 0 {
+	if id := m.Aliases["Id"]; id == nil || len(id.Params) != 0 {
 		t.Errorf("monomorphic alias Id not preserved: %+v", id)
 	}
-	if mk := m.Aliases["Maker"]; mk == nil || len(mk.params) != 1 {
+	if mk := m.Aliases["Maker"]; mk == nil || len(mk.Params) != 1 {
 		t.Errorf("generic alias Maker not preserved: %+v", mk)
 	}
-
-	// fn `where` bound.
 	largest := m.Funcs["largest"]
-	if largest == nil || len(largest.Bounds) != 1 {
-		t.Fatalf("largest bound not preserved: %+v", largest)
-	}
-	var hasOrd bool
-	for _, caps := range largest.Bounds {
-		for _, c := range caps {
-			hasOrd = hasOrd || c.Name == "Ord"
-		}
-	}
-	if !hasOrd {
-		t.Errorf("largest's Ord bound not preserved: %+v", largest.Bounds)
+	if largest == nil || len(largest.Params) != 1 || len(largest.Params[0].Bounds) != 1 ||
+		largest.Params[0].Bounds[0].Name != "Ord" {
+		t.Errorf("largest's Ord bound not preserved: %+v", largest)
 	}
 }
 
-// TestDReiVarIdentity is the regression test for the bug that made every
-// published generic unusable: after a round-trip a scheme's quantified variable
-// and the occurrences of it in the body (and bounds) must be the *same* *Var
-// pointer, so instantiation (which substitutes by identity) actually replaces it.
-func TestDReiVarIdentity(t *testing.T) {
-	text, err := EmitDRei(ifaceFromSrc(t, richModule))
+// TestImportInternsVars is the regression test for the bug that made every published
+// generic unusable. A published parameter is a name; the checker's is a *Var compared
+// by identity, so the importer must resolve every occurrence of a name to one binder.
+// Interning is now the import boundary's job — the codec has no scope to get wrong.
+func TestImportInternsVars(t *testing.T) {
+	dep, err := iface.Load(iface.Emit(ifaceFromSrc(t, richModule)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Load: %v", err)
 	}
-	m, err := LoadDRei(text)
-	if err != nil {
-		t.Fatalf("LoadDRei: %v", err)
-	}
+	im := newImporter(dep.LocalTypeNames(), dep.GoPkgName)
 
-	// Structural check: every Var in identity's body is one of its binders.
-	id := m.Funcs["identity"]
-	if id == nil || len(id.Vars) != 1 {
+	// Structural: every Var in identity's body is its binder.
+	id := im.scheme(dep.Funcs["identity"])
+	if len(id.Vars) != 1 {
 		t.Fatalf("identity scheme malformed: %+v", id)
 	}
-	binders := map[*types.Var]bool{id.Vars[0]: true}
 	for v := range bodyVars(id.Type) {
-		if !binders[v] {
-			t.Errorf("body var %p (%s) is not the binder %p — identity broken", v, v.Name, id.Vars[0])
+		if v != id.Vars[0] {
+			t.Errorf("body var %p (%s) is not the binder %p — interning broken", v, v.Name, id.Vars[0])
 		}
 	}
 
-	// Semantic check: instantiating the loaded scheme yields fn(?m) -> ?m with the
-	// SAME fresh meta in both positions. Before the fix the body kept a rigid Var
-	// distinct from the binder, so substitution was a no-op and this failed.
+	// Semantic: instantiating yields fn(?m) -> ?m with the SAME fresh meta in both
+	// positions. Without interning, substitution is a no-op and this fails.
 	c := newChecker(&diag.Bag{}, nil)
 	inst := types.Force(c.instantiate(id, token.Pos{}))
 	ft, ok := inst.(*types.Fn)
@@ -207,21 +165,21 @@ func TestDReiVarIdentity(t *testing.T) {
 		t.Errorf("instantiation did not link param and result: %s -> %s", ft.Params[0], ft.Result)
 	}
 
-	// The subtlest interning path: a method on a generic type references the
-	// owner's type parameter. After the round-trip the method's result Var must be
-	// the SAME pointer as the owner record's parameter, or method-call substitution
-	// (paramSubVars by identity) would silently fail to substitute.
-	box := m.Records["Box"]
-	get := m.Methods["Box"]["get"]
+	// The subtlest path: a method on a generic type references the owner's parameter,
+	// so the owner and its methods must be imported through the SAME importer, or
+	// method-call substitution (paramSubVars, by identity) silently fails.
+	own := newImporter(dep.LocalTypeNames(), dep.GoPkgName)
+	box := own.record("lib.Box", dep.Records["Box"])
+	get := own.methods(dep.Methods["Box"])["get"]
 	if box == nil || get == nil || len(box.params) != 1 {
-		t.Fatalf("Box/get not preserved: box=%+v get=%+v", box, get)
+		t.Fatalf("Box/get not imported: box=%+v get=%+v", box, get)
 	}
 	if types.Force(get.result) != box.params[0] {
 		t.Errorf("method result var %p is not the owner param %p — owner-param interning broken", get.result, box.params[0])
 	}
 }
 
-// varsOf returns the set of type variables occurring in t, reusing the structural
+// bodyVars returns the set of type variables occurring in t, reusing the structural
 // transformer so the walk lives in one place.
 func bodyVars(t types.Type) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
@@ -234,67 +192,55 @@ func bodyVars(t types.Type) map[*types.Var]bool {
 	return out
 }
 
-// TestDReiPreludeRoundTrip keeps the original real-world fixture (the option
-// prelude) passing through the new codec.
-func TestDReiPreludeRoundTrip(t *testing.T) {
+// TestPreludeIfaceRoundTrip keeps the real-world fixture (the option prelude) passing
+// through the codec.
+func TestPreludeIfaceRoundTrip(t *testing.T) {
 	optAST := stdlib.Modules()[0].AST // "option" sorts first
-	_, iface, bag := CheckBootstrap(optAST, nil)
+	_, dep, bag := CheckBootstrap(optAST, nil)
 	if bag.HasErrors() {
 		t.Fatal("option failed to bootstrap")
 	}
-	iface.GoImportPath = "rei.dev/std/option"
-	iface.GoPkgName = "option"
+	dep.GoImportPath = "rei.dev/std/option"
+	dep.GoPkgName = "option"
 
-	text, err := EmitDRei(iface)
-	if err != nil {
-		t.Fatalf("EmitDRei: %v", err)
-	}
+	text := iface.Emit(dep)
 	for _, want := range []string{"(module", "(adt Option", "(variant Some", "(variant None", "(fn map", "(fn then", "(fn or"} {
 		if !strings.Contains(text, want) {
 			t.Errorf(".d.rei missing %q in:\n%s", want, text)
 		}
 	}
-	back, err := LoadDRei(text)
+	back, err := iface.Load(text)
 	if err != nil {
-		t.Fatalf("LoadDRei: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
-	if back.GoImportPath != iface.GoImportPath || back.ADTs["Option"] == nil || len(back.Funcs) != len(iface.Funcs) {
+	if back.GoImportPath != dep.GoImportPath || back.ADTs["Option"] == nil || len(back.Funcs) != len(dep.Funcs) {
 		t.Errorf("interface not preserved: %d funcs, Option=%v", len(back.Funcs), back.ADTs["Option"])
 	}
-	text2, err := EmitDRei(back)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text2 != text {
+	if text2 := iface.Emit(back); text2 != text {
 		t.Errorf("round-trip not stable:\n--- first ---\n%s\n--- second ---\n%s", text, text2)
 	}
 }
 
-// TestCrossModuleAlias checks that a `pub using` alias survives the .d.rei
-// round-trip and resolves transparently in a consumer: `mod.Id` is usable exactly
-// as its target type.
+// TestCrossModuleAlias checks that a `pub using` alias survives the round-trip and
+// resolves transparently in a consumer: `mod.Id` is usable exactly as its target.
 func TestCrossModuleAlias(t *testing.T) {
 	lib := ifaceFromSrc(t, "pub type Box<a> = { item: a }\npub type P = { x: Int }\n"+
 		"pub using Id = Int\npub using PAlias = P\npub using BoxAlias<a> = Box<a>\npub fn make() -> Id { 0 }")
 
-	text, err := EmitDRei(lib)
+	dep, err := iface.Load(iface.Emit(lib))
 	if err != nil {
-		t.Fatalf("EmitDRei: %v", err)
-	}
-	dep, err := LoadDRei(text)
-	if err != nil {
-		t.Fatalf("LoadDRei: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 	if dep.Aliases["Id"] == nil || dep.Aliases["PAlias"] == nil {
 		t.Fatalf("aliases not serialized: %+v", dep.Aliases)
 	}
-	if ba := dep.Aliases["BoxAlias"]; ba == nil || len(ba.params) != 1 {
+	if ba := dep.Aliases["BoxAlias"]; ba == nil || len(ba.Params) != 1 {
 		t.Fatalf("generic alias BoxAlias not serialized: %+v", ba)
 	}
 
-	// A consumer uses lib.Id where an Int is wanted (transparency), lib.PAlias where
-	// the underlying record's field is read, and the GENERIC lib.BoxAlias<Int>
-	// (which expands to lib.Box<Int>, whose `item` field is then read).
+	// A consumer uses lib.Id where an Int is wanted (transparency), lib.PAlias where the
+	// underlying record's field is read, and the GENERIC lib.BoxAlias<Int> (which
+	// expands to lib.Box<Int>, whose `item` field is then read).
 	src := "import \"lib\"\n" +
 		"fn use_id(x: lib::Id) -> Int { x + 1 }\n" +
 		"fn use_alias(p: lib::PAlias) -> Int { p.x }\n" +
@@ -303,52 +249,12 @@ func TestCrossModuleAlias(t *testing.T) {
 	if pbag.HasErrors() {
 		t.Fatalf("parse: %v", pbag.All())
 	}
-	_, _, bag := CheckModule(mod, map[string]*ModuleIface{"lib": dep})
+	_, _, bag := CheckModule(mod, map[string]*iface.Module{"lib": dep})
 	if bag.HasErrors() {
 		var msgs []string
 		for _, d := range bag.All() {
 			msgs = append(msgs, d.Msg)
 		}
 		t.Errorf("consumer using cross-module aliases should type-check, got:\n%s", strings.Join(msgs, "\n"))
-	}
-}
-
-// TestLoadDReiMalformed asserts the loader rejects broken input with an error
-// instead of panicking (the artifact is a trust boundary loaded from disk).
-func TestLoadDReiMalformed(t *testing.T) {
-	cases := []string{
-		"(adt)",
-		"(adt Foo)",
-		"(fn f ())",
-		"(record Foo () bar)",
-		"((nested))",
-		"(fn f () (con))",
-		"(bogus x)",
-		"(adt Foo () (parambounds) (derives) (variant",
-		// Truncated tagged forms must error, not panic (the loader is a trust
-		// boundary): an empty list where (bounds/parambounds/derives/embeds …) is
-		// expected previously sliced items[1:] out of range.
-		"(fn f (a) (var a) ())",       // empty bounds form
-		"(adt A () () (derives))",     // empty parambounds form
-		"(adt A () (parambounds) ())", // empty derives form
-		"(interface I () ())",         // empty embeds form
-	}
-	for _, in := range cases {
-		if _, err := LoadDRei(in); err == nil {
-			t.Errorf("LoadDRei(%q) = nil error, want an error", in)
-		}
-	}
-}
-
-// TestLoadDReiTolerant accepts reformatting and comments (the reader is not
-// line-oriented).
-func TestLoadDReiTolerant(t *testing.T) {
-	text := "; a published interface\n(module \"x/y\" \"y\")\n(adt Big ()\n  (parambounds)\n  (derives)\n  (variant A Int)\n  (variant B))\n"
-	m, err := LoadDRei(text)
-	if err != nil {
-		t.Fatalf("LoadDRei (tolerant) errored: %v", err)
-	}
-	if m.GoPkgName != "y" || m.ADTs["Big"] == nil || len(m.ADTs["Big"].variants) != 2 {
-		t.Errorf("tolerant parse lost data: %+v", m.ADTs["Big"])
 	}
 }

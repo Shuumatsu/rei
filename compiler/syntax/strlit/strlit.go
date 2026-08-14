@@ -24,7 +24,28 @@ func Decode(lit string) string {
 		}
 		return lit[2+hashes : len(lit)-1-hashes] // between the opening " and its closer
 	}
-	body := lit[1 : len(lit)-1] // strip the surrounding quotes
+	return decodeEscapes(lit[1 : len(lit)-1]) // strip the surrounding quotes
+}
+
+// DecodeByte returns the byte denoted by a rei byte literal's source text (quotes
+// included), and whether it denotes exactly one byte. The lexer has already checked
+// that the literal holds a single character or escape (SYNTAX.md §5); a multi-byte
+// character such as 'é' passes that check but does not fit a Byte, and the second
+// result is what reports it.
+func DecodeByte(lit string) (byte, bool) {
+	if len(lit) < 2 {
+		return 0, false
+	}
+	s := decodeEscapes(lit[1 : len(lit)-1])
+	if len(s) != 1 {
+		return 0, false
+	}
+	return s[0], true
+}
+
+// decodeEscapes processes rei's escapes over a literal's body — the text inside
+// the quotes — shared by the string and byte forms so they cannot disagree.
+func decodeEscapes(body string) string {
 	var b strings.Builder
 	for i := 0; i < len(body); i++ {
 		if body[i] != '\\' {

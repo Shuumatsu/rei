@@ -10,8 +10,7 @@ import (
 	"strings"
 
 	"rei.dev/compiler/ir/core"
-	"rei.dev/compiler/syntax/strlit"
-	typesys "rei.dev/compiler/typing/types"
+	typesys "rei.dev/compiler/ir/types"
 )
 
 // Translate lowers a typed core module to Go source — the ⟦·⟧ of
@@ -341,7 +340,7 @@ func (t *transCtx) buildNames(m *core.Module) {
 // Option/Result, Dynamic, or a declared interface), so a binding of it must carry
 // the interface type rather than an inferred concrete variant.
 func (t *transCtx) isInterfaceType(ty typesys.Type) bool {
-	c, ok := typesys.Force(ty).(*typesys.Con)
+	c, ok := ty.(*typesys.Con)
 	if !ok {
 		return false
 	}
@@ -749,7 +748,7 @@ func (t *transCtx) cmpFields(fields []fieldCmpCore) []goast.Stmt {
 // cmpFieldExpr compares one field: a base scalar/String via cmp.Compare, a nested
 // Ord type via its own comparator.
 func (t *transCtx) cmpFieldExpr(ty typesys.Type, x, y goast.Expr) goast.Expr {
-	if c, ok := typesys.Force(ty).(*typesys.Con); ok {
+	if c, ok := ty.(*typesys.Con); ok {
 		if gn := t.typeKey(c.Name); t.ordTypes[gn] {
 			return call(ident("reiCmp_"+gn), x, y)
 		}
@@ -959,7 +958,7 @@ func (t *transCtx) blockStmts(b *core.Block, place placement) []goast.Stmt {
 // integral other than Int or any floating other than Float. Such a binding needs an
 // explicit `var name T =` to pin the width.
 func isNonDefaultNumeric(ty typesys.Type) bool {
-	c, ok := typesys.Force(ty).(*typesys.Con)
+	c, ok := ty.(*typesys.Con)
 	if !ok {
 		return false
 	}
@@ -1263,8 +1262,8 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 		} else {
 			base = ident(t.goName(e.Sym))
 		}
-		if len(e.TyArgs) > 0 && allResolved(e.TyArgs) {
-			base = instantiate(base, t.goTypeArgs(e.TyArgs)) // generic function used as a value
+		if e.TyArgs.Explicit() {
+			base = instantiate(base, t.goTypeArgs(e.TyArgs.Args)) // generic function used as a value
 		}
 		return base
 	case *core.Lit:
@@ -1281,7 +1280,7 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 		// Ordering on a derive(Ord) type uses its generated comparator:
 		// `reiCmp_T(a, b) <op> 0`.
 		if isOrderOp(e.Op) {
-			if c, ok := typesys.Force(e.L.Ty()).(*typesys.Con); ok {
+			if c, ok := e.L.Ty().(*typesys.Con); ok {
 				if gn := t.typeKey(c.Name); t.ordTypes[gn] {
 					return &goast.BinaryExpr{X: call(ident("reiCmp_"+gn), x, y), Op: coreBinTok[e.Op], Y: intLit(0)}
 				}
@@ -1295,7 +1294,7 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 	case *core.Block:
 		return t.blockValue(e)
 	case *core.Tuple:
-		tt := typesys.Force(e.Ty()).(*typesys.Tuple)
+		tt := e.Ty().(*typesys.Tuple)
 		t.usedTuples[len(tt.Elems)] = true
 		return &goast.CompositeLit{
 			Type: instantiate(ident(tupleName(len(tt.Elems))), t.goTypeArgs(tt.Elems)),
@@ -1334,7 +1333,7 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 	case *core.Downcast:
 		return t.downcast(e)
 	case *core.Coerce:
-		if c, ok := typesys.Force(e.Ty()).(*typesys.Con); ok && c.Name == "Dynamic" {
+		if c, ok := e.Ty().(*typesys.Con); ok && c.Name == "Dynamic" {
 			return call(ident("any"), t.expr(e.X)) // box a concrete value into Dynamic
 		}
 		return t.expr(e.X) // interface widening / other coercions Go performs implicitly
@@ -1364,8 +1363,8 @@ func (t *transCtx) app(a *core.App) goast.Expr {
 		}
 	}
 	fn := t.expr(a.Fn)
-	if len(a.TyArgs) > 0 && allResolved(a.TyArgs) {
-		fn = instantiate(fn, t.goTypeArgs(a.TyArgs)) // explicit type args for a generic call
+	if a.TyArgs.Explicit() {
+		fn = instantiate(fn, t.goTypeArgs(a.TyArgs.Args)) // explicit type args for a generic call
 	}
 	return call(fn, t.exprs(a.Args)...)
 }
@@ -1411,15 +1410,15 @@ func (t *transCtx) builtin(a *core.App, name string) (goast.Expr, bool) {
 			// Explicit type arguments where Go cannot infer them (e.g. result.Map's
 			// error type occurs only inside its Result argument). The core node's
 			// TyArgs are in scheme-variable order, matching the std signature.
-			if len(a.TyArgs) > 0 && allResolved(a.TyArgs) {
-				callee = instantiate(callee, t.goTypeArgs(a.TyArgs))
+			if a.TyArgs.Explicit() {
+				callee = instantiate(callee, t.goTypeArgs(a.TyArgs.Args))
 			}
 			return call(callee, t.exprs(a.Args)...), true
 		case "slice", "list", "map", "chan":
 			t.usedModuleF[name] = true
 			prim := goast.Expr(ident("reilib_" + mod + "_" + fn))
-			if len(a.TyArgs) > 0 && allResolved(a.TyArgs) {
-				prim = instantiate(prim, t.goTypeArgs(a.TyArgs))
+			if a.TyArgs.Explicit() {
+				prim = instantiate(prim, t.goTypeArgs(a.TyArgs.Args))
 			}
 			return call(prim, t.exprs(a.Args)...), true
 		}
@@ -1431,26 +1430,31 @@ func stderrWrite(arg goast.Expr) goast.Expr {
 	return call(sel(sel(ident("os"), "Stderr"), "WriteString"), arg)
 }
 
-// debugPrintf expands `debug.printf("… {} …", ā)` into a string-concatenation
-// chain with one reiShow(arg) per `{}` hole (mirrors the legacy backend).
+// debugPrintf expands `debug.printf("… {} …", ā)` into a string-concatenation chain
+// with one reiShow(arg) per `{}` hole. Elaborate already split the format literal,
+// so args alternate segment, value, segment, … beginning and ending with a segment
+// (ELABORATION.md §6.3); this only interleaves them, parsing no rei syntax.
 func (t *transCtx) debugPrintf(args []core.Expr) goast.Expr {
 	t.usedShow = true
 	t.imports["os"] = true
-	lit, ok := args[0].(*core.Lit)
-	if !ok || lit.Kind != core.LitString {
-		panic(unreachable("debug.printf non-literal format — the type checker rejects this upstream"))
+	if len(args)%2 == 0 {
+		panic(unreachable("debug.printf takes 2n+1 interleaved args, found %d", len(args)))
 	}
-	segs := strlit.FormatSegments(lit.Text)
-	rest := args[1:]
-	expr := goast.Expr(strLit(segs[0]))
-	for i := 1; i < len(segs); i++ {
-		hole := goast.Expr(strLit(""))
-		if i-1 < len(rest) {
-			hole = call(ident("reiShow"), t.expr(rest[i-1]))
-		}
-		expr = &goast.BinaryExpr{X: &goast.BinaryExpr{X: expr, Op: gotoken.ADD, Y: hole}, Op: gotoken.ADD, Y: strLit(segs[i])}
+	expr := goast.Expr(t.segment(args[0]))
+	for i := 1; i < len(args); i += 2 {
+		hole := call(ident("reiShow"), t.expr(args[i]))
+		expr = &goast.BinaryExpr{X: &goast.BinaryExpr{X: expr, Op: gotoken.ADD, Y: hole}, Op: gotoken.ADD, Y: t.segment(args[i+1])}
 	}
 	return stderrWrite(expr)
+}
+
+// segment emits one literal piece of a split format string.
+func (t *transCtx) segment(e core.Expr) goast.Expr {
+	lit, ok := e.(*core.Lit)
+	if !ok || lit.Kind != core.LitString {
+		panic(unreachable("debug.printf format segment is %T, not a string literal", e))
+	}
+	return strLit(lit.Str)
 }
 
 // selBase lowers a selector receiver, eliding one explicit core deref: Go's selector
@@ -1475,11 +1479,11 @@ func (t *transCtx) exprs(xs []core.Expr) []goast.Expr {
 }
 
 func (t *transCtx) lit(l *core.Lit) goast.Expr {
-	return t.litValue(l.Kind, l.Text)
+	return t.litValue(l.Value)
 }
 
 func (t *transCtx) goType(ty typesys.Type) goast.Expr {
-	switch ct := typesys.Force(ty).(type) {
+	switch ct := ty.(type) {
 	case *typesys.Con:
 		if g, ok := goScalar(ct.Name); ok {
 			return g
@@ -1533,7 +1537,10 @@ func (t *transCtx) goType(ty typesys.Type) goast.Expr {
 	case *typesys.Var:
 		return ident(exported(ct.Name))
 	default:
-		return ident("any")
+		// ir/types is sealed and holds no unsolved form, so this fold is total: the
+		// case that used to land here was the checker's unbound metavariable, which
+		// was emitted as `any` and hoped for the best. It cannot arrive any more.
+		panic(unreachable("core type %T has no Go translation", ty))
 	}
 }
 
@@ -1580,14 +1587,14 @@ func (t *transCtx) downcast(e *core.Downcast) goast.Expr {
 func (t *transCtx) foreignCall(e *core.ForeignCall) goast.Expr {
 	t.imports[e.Path] = true
 	goCall := call(qualified(e.Sel, e.GoName), t.exprs(e.Args)...)
-	return t.marshalResult(goCall, typesys.Force(e.Ty()))
+	return t.marshalResult(goCall, e.Ty())
 }
 
 // marshalResult wraps a Go call into its rei value by structural nil-safety only:
 // a nilable leaf (Option<&T>, Option<Error>) is wrapped so no nil enters rei; a
 // multi-return is packed into a tuple, marshaling each element (FFI.md).
 func (t *transCtx) marshalResult(goCall goast.Expr, resT typesys.Type) goast.Expr {
-	if tup, ok := typesys.Force(resT).(*typesys.Tuple); ok {
+	if tup, ok := resT.(*typesys.Tuple); ok {
 		return t.marshalTuple(goCall, tup)
 	}
 	return t.marshalLeaf(goCall, resT)
@@ -1648,12 +1655,12 @@ func (t *transCtx) dispatch(e *core.Dispatch) goast.Expr {
 	// A generic method on an ADT isn't in the interface (Go forbids type params in
 	// interface methods), so call its shared function directly with the receiver
 	// as the zeroth argument and explicit type args.
-	if c, ok := typesys.Force(e.Recv.Ty()).(*typesys.Con); ok {
+	if c, ok := e.Recv.Ty().(*typesys.Con); ok {
 		if owner := t.goTypeName(c.Name); t.adtNames[owner] {
 			if m := t.findMethod(owner, e.Method); m != nil && len(m.TypeParams) > 0 {
 				fn := goast.Expr(ident(adtMethodFn(owner, e.Method)))
-				if len(e.TyArgs) > 0 && allResolved(e.TyArgs) {
-					fn = instantiate(fn, t.goTypeArgs(e.TyArgs))
+				if e.TyArgs.Explicit() {
+					fn = instantiate(fn, t.goTypeArgs(e.TyArgs.Args))
 				}
 				return call(fn, append([]goast.Expr{t.expr(e.Recv)}, t.exprs(e.Args)...)...)
 			}
@@ -1664,13 +1671,13 @@ func (t *transCtx) dispatch(e *core.Dispatch) goast.Expr {
 	// parameters — the receiver's are bound by the receiver value. e.TyArgs is
 	// [owner…, method…], so drop the leading owner args before instantiating.
 	tyArgs := e.TyArgs
-	if c, ok := typesys.Force(e.Recv.Ty()).(*typesys.Con); ok {
-		if n := len(t.adtTypeParams[t.typeKey(c.Name)]); n > 0 && n <= len(tyArgs) {
-			tyArgs = tyArgs[n:]
+	if c, ok := e.Recv.Ty().(*typesys.Con); ok {
+		if n := len(t.adtTypeParams[t.typeKey(c.Name)]); n > 0 && n <= len(tyArgs.Args) {
+			tyArgs.Args = tyArgs.Args[n:]
 		}
 	}
-	if len(tyArgs) > 0 && allResolved(tyArgs) {
-		fn = instantiate(fn, t.goTypeArgs(tyArgs))
+	if tyArgs.Explicit() {
+		fn = instantiate(fn, t.goTypeArgs(tyArgs.Args))
 	}
 	return call(fn, t.exprs(e.Args)...)
 }
@@ -1694,7 +1701,7 @@ func (t *transCtx) lam(e *core.Lam) goast.Expr {
 	}
 	goft := &goast.FuncType{Params: params}
 	resultTy := typesys.Type(typesys.Unit)
-	if ft, ok := typesys.Force(e.Ty()).(*typesys.Fn); ok {
+	if ft, ok := e.Ty().(*typesys.Fn); ok {
 		resultTy = ft.Result
 	}
 	place := placement{bare: true}
@@ -1731,7 +1738,7 @@ func (t *transCtx) unary(e *core.Unary) goast.Expr {
 // sliceLit lowers a Slice literal to a Go `[]T{…}` (with append for a spread).
 func (t *transCtx) sliceLit(e *core.SliceLit) goast.Expr {
 	var elemGo goast.Expr = ident("any")
-	if ct, ok := typesys.Force(e.Ty()).(*typesys.Con); ok && len(ct.Args) == 1 {
+	if ct, ok := e.Ty().(*typesys.Con); ok && len(ct.Args) == 1 {
 		elemGo = t.goType(ct.Args[0])
 	}
 	lit := &goast.CompositeLit{Type: &goast.ArrayType{Elt: elemGo}, Elts: t.exprs(e.Elems)}
@@ -1761,7 +1768,7 @@ func (t *transCtx) slice(e *core.Slice) goast.Expr {
 // in declared field order); type arguments come from the constructed ADT type.
 func (t *transCtx) con(e *core.Con) goast.Expr {
 	var targs []goast.Expr
-	if con, ok := typesys.Force(e.Ty()).(*typesys.Con); ok {
+	if con, ok := e.Ty().(*typesys.Con); ok {
 		targs = t.goTypeArgs(con.Args)
 	}
 	return &goast.CompositeLit{
@@ -1822,7 +1829,7 @@ func (t *transCtx) switchStmts(x *core.Match, place placement) []goast.Stmt {
 	if needsChain(x) {
 		return t.chainMatch(x, place)
 	}
-	scrutT := typesys.Force(x.Scrutinee.Ty())
+	scrutT := x.Scrutinee.Ty()
 	if con, ok := scrutT.(*typesys.Con); ok && t.adtNames[t.typeKey(con.Name)] {
 		return t.typeSwitch(x, con, place)
 	}
@@ -1962,7 +1969,7 @@ func (t *transCtx) bindIrrefutable(sub core.Pattern, path goast.Expr) []goast.St
 		// variant struct, then bind its fields. (The type-switch path binds without
 		// an assert because its temp is the already-asserted concrete value.)
 		var targs []goast.Expr
-		if con, ok := typesys.Force(sp.Ty()).(*typesys.Con); ok {
+		if con, ok := sp.Ty().(*typesys.Con); ok {
 			targs = t.goTypeArgs(con.Args)
 		}
 		v := t.freshTmp()
@@ -1998,7 +2005,7 @@ func (t *transCtx) valueSwitch(x *core.Match, place placement) []goast.Stmt {
 		for _, pat := range distributeOr(arm.Pat) {
 			switch p := pat.(type) {
 			case *core.LitPat:
-				lits = append(lits, t.litValue(p.Kind, p.Text))
+				lits = append(lits, t.litValue(p.Value))
 			case *core.WildcardPat, *core.BindPat:
 				isDefault = true
 			default:
@@ -2141,7 +2148,7 @@ func (t *transCtx) lowerPattern(p core.Pattern, path goast.Expr) patLowering {
 	case *core.BindPat:
 		return patLowering{binds: t.bindName(p.Name, path)}
 	case *core.LitPat:
-		return patLowering{cond: &goast.BinaryExpr{X: path, Op: gotoken.EQL, Y: t.litValue(p.Kind, p.Text)}}
+		return patLowering{cond: &goast.BinaryExpr{X: path, Op: gotoken.EQL, Y: t.litValue(p.Value)}}
 	case *core.AsPat:
 		lo := t.lowerPattern(p.Pat, path)
 		lo.binds = append(lo.binds, t.bindName(p.Name, path)...)
@@ -2179,7 +2186,7 @@ func (lo *patLowering) merge(s patLowering) {
 
 func (t *transCtx) lowerConPattern(p *core.ConPat, path goast.Expr) patLowering {
 	var targs []goast.Expr
-	if con, ok := typesys.Force(p.Ty()).(*typesys.Con); ok {
+	if con, ok := p.Ty().(*typesys.Con); ok {
 		targs = t.goTypeArgs(con.Args)
 	}
 	valueTmp, okTmp := t.freshTmp(), t.freshTmp()
@@ -2347,22 +2354,38 @@ func anyPatternBinds(ps []core.Pattern) bool {
 	return false
 }
 
-// litValue builds the Go literal for a core literal's kind/text — the single
-// source of truth shared by literal expressions (lit) and literal patterns, so a
-// value and the pattern that matches it always lower to identical Go.
-func (t *transCtx) litValue(kind core.LitKind, text string) goast.Expr {
-	switch kind {
-	case core.LitInt, core.LitFloat, core.LitByte:
-		return rawExpr(text) // rei numeric/byte surface coincides with Go
+// litValue builds the Go literal denoting a core literal's value (⟦lit(κ_ℓ, ν)⟧) —
+// the single source of truth shared by literal expressions and literal patterns, so
+// a value and the pattern matching it always lower to identical Go. The value is
+// already decoded (CORE_IR.md §1.7), so nothing here reads rei syntax: an integer
+// renders in decimal whatever radix it was written in.
+func (t *transCtx) litValue(v core.Value) goast.Expr {
+	switch v.Kind {
+	case core.LitInt, core.LitByte:
+		return rawExpr(strconv.FormatUint(v.Int, 10))
+	case core.LitFloat:
+		return rawExpr(goFloat(v.Float))
 	case core.LitString:
-		return strLit(strlit.Decode(text))
+		return strLit(v.Str)
 	case core.LitBool:
-		return ident(text)
+		return ident(strconv.FormatBool(v.Bool))
 	case core.LitUnit:
 		return unitLit()
 	default:
-		panic(unreachable("core.LitKind %d is not in the enum", kind))
+		panic(unreachable("core.LitKind %d is not in the enum", v.Kind))
 	}
+}
+
+// goFloat renders a float value as a Go *floating-point* literal. The shortest
+// round-tripping form is not always one: FormatFloat gives 2.0 as "2", and an
+// untyped integer constant is not an untyped float constant in Go — `2 / 3` is 0
+// where `2.0 / 3.0` is 0.666…, so the decimal point has to be put back.
+func goFloat(v float64) string {
+	s := strconv.FormatFloat(v, 'g', -1, 64)
+	if !strings.ContainsAny(s, ".eE") {
+		s += ".0"
+	}
+	return s
 }
 
 // coreBinTok maps a core binary operator to its Go token.

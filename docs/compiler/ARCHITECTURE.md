@@ -16,8 +16,10 @@ The compiler is a straight line. Source text becomes a surface IR, the surface I
 | surface IR | `syntax/ast`, built by `syntax/parser` | `SYNTAX.md` §9, `SURFACE_IR.md` |
 | types | `typing/types` | `TYPING.md` §2 |
 | checking | `typing/typecheck` | `TYPING.md` |
+| solved types | `ir/types` | `CORE_IR.md` §2 |
 | core IR | `ir/core` | `CORE_IR.md` |
 | elaboration | `ir/elaborate` | `ELABORATION.md` |
+| module interfaces | `ir/iface` | `MODULES.md` §8 |
 | translation | `backend/codegen` | `CODEGEN.md` |
 | the Go boundary | `ffi` | `FFI.md` |
 | packages, imports, layout | the root `compiler` package | `MODULES.md` |
@@ -48,7 +50,7 @@ compiler/
   base/          token, source, diag       — no phase; everything may use it
   syntax/        lexer, strlit, parser, ast
   typing/        types, typecheck
-  ir/            core, elaborate
+  ir/            types, core, iface, elaborate
   backend/       codegen
   ffi/                                     — the Go boundary, consulted by typing and backend
   stdlib/                                  — embedded prelude sources
@@ -61,7 +63,7 @@ compiler/
 
 **`typing/`** decides which programs are legal. `types` is the type representation with first-order unification; `typecheck` is name resolution, bidirectional checking, bound entailment, places and mutability, and Maranget exhaustiveness.
 
-**`ir/`** holds the second IR and the transform that produces it. `core` is the typed calculus plus its well-formedness checker; `elaborate` reads the surface IR and emits core. Elaboration is fused with checking — see §4.
+**`ir/`** holds the representations past parsing and the transform that produces them. `types` is the solved type language — no unification variable, variables by name — and `core` is the typed calculus over it, plus its well-formedness checker. `iface` is a module's published interface and its `.d.rei` codec. `elaborate` reads the surface IR and emits core; it is fused with checking, see §4.
 
 **`backend/codegen`** is a total fold over core into a `go/ast` tree, printed with `go/format`.
 
@@ -69,27 +71,33 @@ compiler/
 
 ### 2.1 The dependency rule
 
-Within `compiler`, the actual edges are:
+A package is either a **protocol** — a representation, a value with no machinery — or a **phase**. The rule is that a protocol package imports no phase package, so a representation can be built, held, encoded and compared without dragging a phase's mutable state along. Within `compiler`, the actual edges are:
 
 ```
-base/token   base/source   syntax/strlit   typing/types      (no internal dependencies)
-base/diag    → base/{source,token}
-syntax/ast   → base/token
-syntax/lexer → base/{diag,token}, syntax/strlit
-syntax/parser→ base/{diag,token}, syntax/{ast,lexer}
-ffi          → base/token, typing/types
-stdlib       → syntax/{ast,parser}
-typing/typecheck → base/{diag,token}, syntax/{ast,strlit}, typing/types, ffi, stdlib
-ir/core      → typing/types
-ir/elaborate → base/{diag,token}, syntax/ast, typing/{typecheck,types}, ir/core
-backend/codegen → ir/core, typing/types, syntax/strlit
-driver       → everything
+protocol   base/token   base/source   syntax/strlit   ir/types      (no internal dependencies)
+           base/diag  → base/{source,token}
+           syntax/ast → base/token
+           ir/core    → ir/types
+           ir/iface   → ir/types
+
+phase      typing/types     → ir/types
+           syntax/lexer     → base/{diag,token}, syntax/strlit
+           syntax/parser    → base/{diag,token}, syntax/{ast,lexer}
+           ffi              → base/token, typing/types
+           stdlib           → syntax/{ast,parser}
+           typing/typecheck → base/{diag,token}, syntax/{ast,strlit}, typing/types, ir/{iface,types}, ffi, stdlib
+           ir/elaborate     → base/{diag,token}, syntax/{ast,strlit}, typing/{typecheck,types}, ir/{core,iface,types}
+           backend/codegen  → ir/{core,types}
+           driver           → everything
 ```
 
-Two properties are worth keeping:
+Three properties are load-bearing:
 
-- **`backend/codegen` does not depend on `syntax/*` except `strlit`, and does not depend on `typing/typecheck` at all.** The back end reads core and nothing else. The remaining `syntax/strlit` edge is a defect, recorded in `IR.md` §6.2.
-- **`ir/core` depends on `typing/types`**, which still contains the checker's unification variables. This is the largest divergence from `CORE_IR.md`; see `IR.md` §6.1.
+- **`backend/codegen` imports `ir/core` and `ir/types`, and nothing else.** The back end reads core. It sees no surface syntax, no checker, and no solver.
+- **`typing/types` is private to the front end.** `Meta`, unification and substitution live there and reach no IR. The one edge outwards is `types.Solved`, which exports a solved type into `ir/types` and fails on anything unsolved — the door elaboration passes every type through.
+- **Only `ir/elaborate` names the checker**, because it is the one pass that spans two representations (§4).
+
+`compiler/layering_test.go` asserts this graph. It is the only test that can: every edge above is an *absence*, and adding the import that removes one breaks nothing else.
 
 ---
 
@@ -112,7 +120,7 @@ The root `compiler` package orchestrates a build and is what `cli` and `lsp` cal
 
 Elaboration is type-directed (`ELABORATION.md` §1): a contextual `.C` takes its owner from the expected type, an auto-`&mut` from the receiver's type, and an operator's representation from whether the operand type carries it natively. None can be decided before typing, so `ir/elaborate` runs *with* `typing/typecheck` rather than after it, and imports it.
 
-The consequence for the layering: the checker is an **implementation detail of one phase** whose output contract is core. Nothing downstream of elaboration names it. `lsp/` is the exception — it needs semantic facts keyed by surface syntax, which core deliberately does not carry — and so imports `typing/typecheck` directly. That index is tooling rather than language; `IR.md` §1 and §6.6 discuss it.
+The consequence for the layering: the checker is an **implementation detail of one phase** whose output contract is core. Nothing downstream of elaboration names it. `lsp/` is the exception — it needs semantic facts keyed by surface syntax, which core deliberately does not carry — and so imports `typing/typecheck` for that index. It is tooling rather than language; `IR.md` §1 discusses it.
 
 ---
 
@@ -140,10 +148,10 @@ The end-to-end tier is the load-bearing one: it is the only place `CODEGEN.md` �
 | `syntax/ast` | `bootstrap/ast/ast.rei` |
 | `syntax/parser` | `bootstrap/parser/` |
 | `ir/core` | `bootstrap/compiler/core/core.rei` |
-| `typing/types` | `bootstrap/compiler/types/types.rei` |
+| `ir/types`, `typing/types` | `bootstrap/compiler/types/types.rei` (one module, both roles) |
 | `backend/codegen` | `bootstrap/compiler/codegen/` |
 
-Both are implementations of one specified language, which makes the correspondence an obligation rather than a convenience — `IR.md` §5. `bootstrap/compiler/codegen/FINDINGS.md` records what writing the compiler in rei revealed about rei.
+Both are implementations of one specified language, which makes the correspondence an obligation rather than a convenience — `IR.md` §5. The rei side names its type variables (`Var(String)`, and a `Scheme` whose bounds are keyed by name), which is what `CORE_IR.md` §2.2.4 requires and what `ir/types` now does. `bootstrap/compiler/codegen/FINDINGS.md` records what writing the compiler in rei revealed about rei.
 
 ---
 
@@ -156,5 +164,7 @@ Both are implementations of one specified language, which makes the corresponden
 | what a form means | `docs/spec/ELABORATION.md`, then `ir/elaborate` (and `ir/core` if a node is added) |
 | what the emitted Go looks like | `docs/spec/CODEGEN.md`, then `backend/codegen` |
 | how Go is surfaced | `docs/spec/FFI.md`, then `ffi` |
+| what a dependency publishes | `docs/spec/MODULES.md` §8, then `ir/iface` and both of the checker's conversions |
+| which packages may see which | `IR.md` §6, then `compiler/layering_test.go` |
 
 A language feature typically threads through in that order, and lands with a parser golden, a codegen golden, and a `testscript`.

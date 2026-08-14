@@ -2,6 +2,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/ffi"
+	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
 )
@@ -19,7 +20,7 @@ type Resolver interface {
 	Method(owner, name string) (MethodShape, bool)
 	Iface(name string) (IfaceShape, bool)
 	Alias(name string) (AliasShape, bool)
-	ReiModule(name string) (*ModuleIface, bool)
+	ReiModule(name string) (*iface.Module, bool)
 	FFIPackage(name string) (*ffi.Package, bool)
 	ResolveType(t ast.Type) types.Type
 }
@@ -155,7 +156,7 @@ func (c *checker) Alias(name string) (AliasShape, bool) {
 	return AliasShape{Params: a.params, Target: a.target}, true
 }
 
-func (c *checker) ReiModule(name string) (*ModuleIface, bool) {
+func (c *checker) ReiModule(name string) (*iface.Module, bool) {
 	m, ok := c.reiModules[name]
 	return m, ok
 }
