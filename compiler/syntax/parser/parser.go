@@ -20,8 +20,9 @@ import (
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/syntax/lexer"
+	"rei.dev/compiler/syntax/token"
+	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 type parser struct {
@@ -204,7 +205,7 @@ func (p *parser) sync(close token.Kind) {
 	p.panicking = false
 }
 
-func (p *parser) errorf(pos token.Pos, format string, args ...any) {
+func (p *parser) errorf(pos span.Pos, format string, args ...any) {
 	p.bag.Add(diag.Diagnostic{Pos: pos, Severity: diag.Error, Msg: fmt.Sprintf(format, args...)})
 }
 
@@ -272,7 +273,7 @@ func (p *parser) parseImport() *surface.Import {
 // the run and the declaration detaches it, matching Rust. Comments before declStart
 // are consumed from the monotonic cursor, so each is considered exactly once — a
 // `///` sitting deeper inside a preceding block is skipped, never mis-attached.
-func (p *parser) docFor(declStart token.Pos) string {
+func (p *parser) docFor(declStart span.Pos) string {
 	for p.commentCursor < len(p.comments) && p.comments[p.commentCursor].Pos.Offset < declStart.Offset {
 		p.commentCursor++
 	}
@@ -329,7 +330,7 @@ func (p *parser) parseDecl() surface.Decl {
 	}
 }
 
-func (p *parser) parseFnDecl(pub bool, start token.Pos, doc string) *surface.FnDecl {
+func (p *parser) parseFnDecl(pub bool, start span.Pos, doc string) *surface.FnDecl {
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
 	fn := &surface.FnDecl{Doc: doc, Pub: pub, Name: name.Lit}
@@ -425,7 +426,7 @@ func (p *parser) parseOptWhere() []*surface.Bound {
 // parseUsingDecl parses a transparent type alias `using Name<params> = Type`.
 // Like `type`, the name may take type parameters; unlike `type` it has no
 // `where` or `derive`.
-func (p *parser) parseUsingDecl(pub bool, start token.Pos, doc string) *surface.UsingDecl {
+func (p *parser) parseUsingDecl(pub bool, start span.Pos, doc string) *surface.UsingDecl {
 	p.expect(token.USING)
 	// A lower-case name re-exports a value/function (`using name = path::item`); an
 	// upper-case name is a transparent type alias (`using Name<ā> = T`). Case marks
@@ -445,7 +446,7 @@ func (p *parser) parseUsingDecl(pub bool, start token.Pos, doc string) *surface.
 	return u
 }
 
-func (p *parser) parseTypeDecl(pub bool, start token.Pos, doc string) *surface.TypeDecl {
+func (p *parser) parseTypeDecl(pub bool, start span.Pos, doc string) *surface.TypeDecl {
 	p.expect(token.TYPE)
 	name := p.expect(token.UIDENT)
 	td := &surface.TypeDecl{Doc: doc, Pub: pub, Name: name.Lit}
@@ -607,7 +608,7 @@ func (p *parser) looksLikeSum() bool {
 	return false
 }
 
-func (p *parser) parseSumBody(start token.Pos) *surface.SumBody {
+func (p *parser) parseSumBody(start span.Pos) *surface.SumBody {
 	body := &surface.SumBody{}
 	p.accept(token.PIPE) // optional leading |
 	for {
@@ -639,7 +640,7 @@ func (p *parser) parseVariant() *surface.Variant {
 	return v
 }
 
-func (p *parser) parseRecordBody(start token.Pos) *surface.RecordBody {
+func (p *parser) parseRecordBody(start span.Pos) *surface.RecordBody {
 	body := &surface.RecordBody{}
 	p.expect(token.LBRACE)
 	p.pushSuppress()
@@ -682,7 +683,7 @@ func (p *parser) parseVariantTypes() []*surface.Field {
 	return fields
 }
 
-func (p *parser) parseInterfaceDecl(pub bool, start token.Pos, doc string) *surface.InterfaceDecl {
+func (p *parser) parseInterfaceDecl(pub bool, start span.Pos, doc string) *surface.InterfaceDecl {
 	p.expect(token.INTERFACE)
 	name := p.expect(token.UIDENT)
 	id := &surface.InterfaceDecl{Doc: doc, Pub: pub, Name: name.Lit}
@@ -758,7 +759,7 @@ func (p *parser) parseMethodSig() *surface.MethodSig {
 
 // parseImplDecl parses an `impl` block. The pub flag is accepted by the grammar
 // (`pub impl`) but carries no meaning, so the parameter is intentionally unnamed.
-func (p *parser) parseImplDecl(_ bool, start token.Pos, doc string) *surface.ImplDecl {
+func (p *parser) parseImplDecl(_ bool, start span.Pos, doc string) *surface.ImplDecl {
 	p.expect(token.IMPL)
 	id := &surface.ImplDecl{Doc: doc}
 	tn := p.parseTypeName()
@@ -846,7 +847,7 @@ func (p *parser) parseType() surface.Type {
 	}
 }
 
-func (p *parser) parseNamedTail(start token.Pos, module, name string) surface.Type {
+func (p *parser) parseNamedTail(start span.Pos, module, name string) surface.Type {
 	nt := &surface.NamedType{Module: module, Name: name}
 	if _, ok := p.accept(token.LT); ok {
 		for {
@@ -861,7 +862,7 @@ func (p *parser) parseNamedTail(start token.Pos, module, name string) surface.Ty
 	return nt
 }
 
-func (p *parser) parseFnType(start token.Pos) surface.Type {
+func (p *parser) parseFnType(start span.Pos) surface.Type {
 	p.expect(token.FN)
 	p.expect(token.LPAREN)
 	p.pushSuppress()
@@ -881,7 +882,7 @@ func (p *parser) parseFnType(start token.Pos) surface.Type {
 }
 
 // parseParenType handles `( T )` grouping and `( T1, T2, … )` tuples.
-func (p *parser) parseParenType(start token.Pos) surface.Type {
+func (p *parser) parseParenType(start span.Pos) surface.Type {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -1020,7 +1021,8 @@ func (p *parser) parseStmt() surface.Stmt {
 				ls, _ := e.Span()
 				p.errorf(ls, "the left side of `=` must be an assignable place")
 			}
-			as := &surface.AssignStmt{LValue: e, Op: op, Value: val}
+			aop, _ := assignOp(op)
+			as := &surface.AssignStmt{LValue: e, Op: aop, Value: val}
 			as.NewSpanInto(start, p.prevEnd())
 			return as
 		}
@@ -1036,7 +1038,7 @@ func (p *parser) parseStmt() surface.Stmt {
 // leading `*` (deref through a `&mut`) may appear only once, at the outermost
 // position; the remainder is an identifier with field/index suffixes.
 func isLValue(e surface.Expr) bool {
-	if u, ok := e.(*surface.Unary); ok && u.Op == token.STAR {
+	if u, ok := e.(*surface.Unary); ok && u.Op == surface.Deref {
 		return isLValueChain(u.X) // `*place`
 	}
 	return isLValueChain(e)
@@ -1059,7 +1061,7 @@ func isLValueChain(e surface.Expr) bool {
 	}
 }
 
-func (p *parser) parseLet(start token.Pos) surface.Stmt {
+func (p *parser) parseLet(start span.Pos) surface.Stmt {
 	p.expect(token.LET)
 	mut := false
 	if _, ok := p.accept(token.MUT); ok {
@@ -1076,7 +1078,7 @@ func (p *parser) parseLet(start token.Pos) surface.Stmt {
 	return ls
 }
 
-func (p *parser) parseUse(start token.Pos) surface.Stmt {
+func (p *parser) parseUse(start span.Pos) surface.Stmt {
 	p.expect(token.USE)
 	us := &surface.UseStmt{}
 	us.Pats = append(us.Pats, p.parsePattern())
@@ -1159,7 +1161,8 @@ func (p *parser) parsePatternPrimary() surface.Pattern {
 		t := p.at()
 		if t.Kind == token.INT || t.Kind == token.FLOAT {
 			p.advance()
-			lp := &surface.LitPat{Kind: t.Kind, Lit: "-" + t.Lit}
+			k, _ := litKind(t.Kind)
+			lp := &surface.LitPat{Kind: k, Lit: "-" + t.Lit}
 			lp.NewSpanInto(start, t.End)
 			return lp
 		}
@@ -1184,14 +1187,15 @@ func (p *parser) parsePatternPrimary() surface.Pattern {
 	}
 }
 
-func (p *parser) parseLitPattern(start token.Pos) surface.Pattern {
+func (p *parser) parseLitPattern(start span.Pos) surface.Pattern {
 	t := p.advance()
-	lp := &surface.LitPat{Kind: t.Kind, Lit: litText(t)}
+	k, _ := litKind(t.Kind)
+	lp := &surface.LitPat{Kind: k, Lit: litText(t)}
 	lp.NewSpanInto(start, t.End)
 	return lp
 }
 
-func (p *parser) parseConPattern(start token.Pos) surface.Pattern {
+func (p *parser) parseConPattern(start span.Pos) surface.Pattern {
 	con := p.parseConPath(start)
 	cp := &surface.ConPat{Con: con}
 	if p.is(token.LPAREN) {
@@ -1237,13 +1241,13 @@ func (p *parser) parseFieldPats() []*surface.FieldPat {
 	return fields
 }
 
-func (p *parser) parseRecordPattern(start token.Pos) surface.Pattern {
+func (p *parser) parseRecordPattern(start span.Pos) surface.Pattern {
 	rp := &surface.RecordPat{Fields: p.parseFieldPats()}
 	rp.NewSpanInto(start, p.prevEnd())
 	return rp
 }
 
-func (p *parser) parseConPath(start token.Pos) surface.ConPath {
+func (p *parser) parseConPath(start span.Pos) surface.ConPath {
 	cp := surface.ConPath{}
 	if _, ok := p.accept(token.DOT); ok {
 		cp.Leading = true
@@ -1279,7 +1283,7 @@ func (p *parser) parseConPath(start token.Pos) surface.ConPath {
 	return cp
 }
 
-func (p *parser) parseTuplePattern(start token.Pos) surface.Pattern {
+func (p *parser) parseTuplePattern(start span.Pos) surface.Pattern {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -1300,7 +1304,7 @@ func (p *parser) parseTuplePattern(start token.Pos) surface.Pattern {
 	return tp
 }
 
-func (p *parser) parseSlicePattern(start token.Pos) surface.Pattern {
+func (p *parser) parseSlicePattern(start span.Pos) surface.Pattern {
 	p.expect(token.LBRACK)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -1349,7 +1353,7 @@ func (p *parser) syncStmt() {
 }
 
 // prevEnd returns the end position of the most recently consumed token.
-func (p *parser) prevEnd() token.Pos {
+func (p *parser) prevEnd() span.Pos {
 	if p.pos == 0 {
 		return p.tokAt(0).Pos
 	}

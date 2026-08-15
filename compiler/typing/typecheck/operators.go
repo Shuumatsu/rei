@@ -7,7 +7,6 @@ package typecheck
 import (
 	"rei.dev/compiler/typing/types"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 // Operators participate in the capability system. A relational operator requires
@@ -19,22 +18,22 @@ import (
 // is correctly rejected. Arithmetic and bitwise operators are NOT capability-based
 // (the κ grammar has no `Num`): they accept only concrete numeric widths and reject
 // type variables outright — see requireNumeric / requireIntegral.
-var opCapability = map[token.Kind]string{
-	token.LT: capOrd, token.GT: capOrd, token.LE: capOrd, token.GE: capOrd,
-	token.EQ: capComparable, token.NEQ: capComparable,
+var opCapability = map[surface.BinOp]string{
+	surface.Lt: capOrd, surface.Gt: capOrd, surface.Le: capOrd, surface.Ge: capOrd,
+	surface.Eq: capComparable, surface.Ne: capComparable,
 }
 
 func (c *checker) synthBinary(e *surface.Binary) types.Type {
 	switch e.Op {
-	case token.PLUS, token.MINUS, token.STAR, token.SLASH, token.PERCENT:
+	case surface.Add, surface.Sub, surface.Mul, surface.Quo, surface.Rem:
 		t := c.synthOperands(e)
 		c.requireNumeric(e, t)
 		return t
-	case token.AMP, token.PIPE, token.CARET, token.SHL, token.SHR:
+	case surface.BitAnd, surface.BitOr, surface.BitXor, surface.Shl, surface.Shr:
 		t := c.synthOperands(e)
 		c.requireIntegral(e, t)
 		return t
-	case token.EQ, token.NEQ, token.LT, token.GT, token.LE, token.GE:
+	case surface.Eq, surface.Ne, surface.Lt, surface.Gt, surface.Le, surface.Ge:
 		t := c.synthOperands(e)
 		// Push the operator's capability requirement through the same obligation
 		// list that S-Var uses, so dischargeObligations + entails decide it once
@@ -42,11 +41,11 @@ func (c *checker) synthBinary(e *surface.Binary) types.Type {
 		start, _ := e.Span()
 		c.obligs = append(c.obligs, obligation{t: t, cap: &types.Con{Name: opCapability[e.Op]}, pos: start})
 		return types.Bool
-	case token.ANDAND, token.OROR:
+	case surface.And, surface.Or:
 		c.checkExpr(e.Left, types.Bool)
 		c.checkExpr(e.Right, types.Bool)
 		return types.Bool
-	case token.DOLLAR:
+	case surface.Dollar:
 		return c.synthApply(e)
 	default:
 		start, _ := e.Span()
@@ -83,7 +82,7 @@ func (c *checker) synthOperands(e *surface.Binary) types.Type {
 }
 
 func isNumericLit(l *surface.Literal) bool {
-	return l.Kind == token.INT || l.Kind == token.FLOAT
+	return l.Kind == surface.LitInt || l.Kind == surface.LitFloat
 }
 
 // requireNumeric enforces that an arithmetic operand has a concrete numeric width.
@@ -124,14 +123,14 @@ func (c *checker) requireIntegral(e surface.Expr, t types.Type) {
 
 func (c *checker) synthUnary(e *surface.Unary) types.Type {
 	switch e.Op {
-	case token.MINUS:
+	case surface.Neg:
 		t := c.synthExpr(e.X)
 		c.requireNumeric(e, t)
 		return t
-	case token.BANG:
+	case surface.Not:
 		c.checkExpr(e.X, types.Bool)
 		return types.Bool
-	case token.STAR: // deref
+	case surface.Deref:
 		t := types.Force(c.synthExpr(e.X))
 		if ref, ok := t.(*types.Ref); ok {
 			return ref.Elem
@@ -139,7 +138,7 @@ func (c *checker) synthUnary(e *surface.Unary) types.Type {
 		start, _ := e.Span()
 		c.bag.Errorf(start, "cannot dereference a non-reference (type %s)", t)
 		return c.fresh()
-	case token.AMP:
+	case surface.Ref:
 		et := c.synthExpr(e.X)
 		if e.Mut { // &mut requires a mutable place (S-RefMut)
 			mutable, isPlace := c.placeMut(e.X)
@@ -161,9 +160,9 @@ func (c *checker) synthUnary(e *surface.Unary) types.Type {
 // literal is valid at any same-class width without an explicit conversion.
 func numericLitFits(l *surface.Literal, expected types.Type) bool {
 	switch l.Kind {
-	case token.INT:
+	case surface.LitInt:
 		return types.IsIntegral(expected)
-	case token.FLOAT:
+	case surface.LitFloat:
 		return types.IsFloating(expected)
 	}
 	return false
@@ -171,15 +170,15 @@ func numericLitFits(l *surface.Literal, expected types.Type) bool {
 
 func litType(l *surface.Literal) types.Type {
 	switch l.Kind {
-	case token.INT:
+	case surface.LitInt:
 		return types.Int
-	case token.FLOAT:
+	case surface.LitFloat:
 		return types.Float
-	case token.STRING:
+	case surface.LitString:
 		return types.String
-	case token.BYTE:
+	case surface.LitByte:
 		return types.Byte
-	case token.TRUE, token.FALSE:
+	case surface.LitBool:
 		return types.Bool
 	default:
 		return types.Unit // ()

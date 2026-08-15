@@ -1,8 +1,9 @@
 package typecheck
 
 import (
-	"rei.dev/ir/iface"
 	"sync"
+
+	"rei.dev/ir/iface"
 
 	"rei.dev/compiler/stdlib"
 )

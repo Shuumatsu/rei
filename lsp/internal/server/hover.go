@@ -6,9 +6,9 @@ import (
 
 	"go.lsp.dev/protocol"
 
+	"rei.dev/compiler/syntax/token"
 	types "rei.dev/compiler/typing/types"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 	"rei.dev/lsp/internal/workspace"
 )
 

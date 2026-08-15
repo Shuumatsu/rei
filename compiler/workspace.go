@@ -7,9 +7,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"rei.dev/ir/iface"
 	"sort"
 	"strings"
+
+	"rei.dev/ir/iface"
 
 	"golang.org/x/mod/modfile"
 

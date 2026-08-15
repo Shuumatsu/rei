@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"rei.dev/compiler/syntax/lexer"
+	"rei.dev/compiler/syntax/token"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 // parseOK parses src, fails on any diagnostic, and returns the S-expression.

@@ -3,8 +3,6 @@ package surface
 import (
 	"fmt"
 	"strings"
-
-	"rei.dev/ir/token"
 )
 
 // Print renders a Module as a deterministic S-expression — one import/declaration
@@ -320,7 +318,7 @@ func exprStr(e Expr) string {
 		return s + ")"
 	case *Unary:
 		op := e.Op.String()
-		if e.Op == token.AMP && e.Mut {
+		if e.Op == Ref && e.Mut {
 			op = "&mut"
 		}
 		return fmt.Sprintf("(unary %s %s)", op, exprStr(e.X))
@@ -441,18 +439,11 @@ func exprsStr(es []Expr) string {
 
 func litStr(l *Literal) string {
 	switch l.Kind {
-	case token.INT:
-		return "(int " + l.Lit + ")"
-	case token.FLOAT:
-		return "(float " + l.Lit + ")"
-	case token.STRING:
-		return "(str " + l.Lit + ")"
-	case token.BYTE:
-		return "(byte " + l.Lit + ")"
+	case LitInt, LitFloat, LitString, LitByte:
+		return "(" + l.Kind.String() + " " + l.Lit + ")"
+	case LitUnit:
+		return "unit"
 	default:
-		if l.Lit == "()" {
-			return "unit"
-		}
 		return "(lit " + l.Lit + ")" // true / false
 	}
 }

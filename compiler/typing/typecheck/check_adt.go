@@ -3,7 +3,6 @@ package typecheck
 import (
 	"rei.dev/compiler/typing/types"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 // This file types constructors, `match`, `if`, and patterns (TYPING.md §7, §9).
@@ -469,13 +468,13 @@ func fieldIndex(names []string) map[string]int {
 
 func litPatType(p *surface.LitPat) types.Type {
 	switch p.Kind {
-	case token.INT:
+	case surface.LitInt:
 		return types.Int
-	case token.FLOAT:
+	case surface.LitFloat:
 		return types.Float
-	case token.STRING:
+	case surface.LitString:
 		return types.String
-	case token.BYTE:
+	case surface.LitByte:
 		return types.Byte
 	default:
 		return types.Bool // true/false

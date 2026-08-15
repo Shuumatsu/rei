@@ -16,7 +16,6 @@ import (
 	"rei.dev/ir/core"
 	"rei.dev/ir/iface"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 	"rei.dev/ir/types"
 )
 
@@ -588,8 +587,8 @@ func (l *lifter) stmt(s surface.Stmt) core.Stmt {
 
 func (l *lifter) assign(s *surface.AssignStmt) core.Stmt {
 	val := l.expr(s.Value)
-	if s.Op != token.ASSIGN { // compound `lval op= v` → `lval = lval <op> v`
-		op, ok := binOp(compoundBase(s.Op))
+	if base, compound := s.Op.BinOp(); compound { // `lval op= v` → `lval = lval <op> v`
+		op, ok := binOp(base)
 		if !ok {
 			l.fail("unsupported assignment operator %v", s.Op)
 			return &core.ExprStmt{X: l.unit()}
@@ -597,34 +596,6 @@ func (l *lifter) assign(s *surface.AssignStmt) core.Stmt {
 		val = &core.Binary{Typed: core.Typed{T: l.typeOf(s.LValue)}, Op: op, L: l.expr(s.LValue), R: val}
 	}
 	return &core.Assign{LValue: l.expr(s.LValue), Value: val}
-}
-
-// compoundBase maps a compound assignment operator to its base binary operator.
-func compoundBase(k token.Kind) token.Kind {
-	switch k {
-	case token.PLUSEQ:
-		return token.PLUS
-	case token.MINUSEQ:
-		return token.MINUS
-	case token.STAREQ:
-		return token.STAR
-	case token.SLASHEQ:
-		return token.SLASH
-	case token.PERCENTEQ:
-		return token.PERCENT
-	case token.AMPEQ:
-		return token.AMP
-	case token.PIPEEQ:
-		return token.PIPE
-	case token.CARETEQ:
-		return token.CARET
-	case token.SHLEQ:
-		return token.SHL
-	case token.SHREQ:
-		return token.SHR
-	default:
-		return k
-	}
 }
 
 func (l *lifter) expr(e surface.Expr) core.Expr {
@@ -800,7 +771,7 @@ func (l *lifter) exprs(xs []surface.Expr) []core.Expr {
 }
 
 func (l *lifter) binary(e *surface.Binary) core.Expr {
-	if e.Op == token.DOLLAR {
+	if e.Op == surface.Dollar {
 		if d, ok := l.info.Apps[e]; ok {
 			return l.expr(d) // the checker desugared `f $ x` to the call f(x)
 		}
@@ -990,7 +961,7 @@ func (l *lifter) debugCall(e *surface.MethodCall) core.Expr {
 // (prelude.go), so a deviation here is an internal inconsistency, not a user error.
 func (l *lifter) formatArgs(args []surface.Expr) []core.Expr {
 	lit, ok := args[0].(*surface.Literal)
-	if !ok || lit.Kind != token.STRING {
+	if !ok || lit.Kind != surface.LitString {
 		l.fail("debug.printf format is not a string literal")
 		return l.exprs(args)
 	}
@@ -1329,9 +1300,9 @@ func (l *lifter) litValue(e *surface.Literal) core.Value {
 // (ELABORATION.md §6.3). This is the last place rei's literal syntax is read: the
 // lexer has already rejected a malformed literal (SYNTAX.md §5), so a parse failure
 // here is a range violation.
-func (l *lifter) decodeLit(k token.Kind, lit string) core.Value {
+func (l *lifter) decodeLit(k surface.LitKind, lit string) core.Value {
 	switch k {
-	case token.INT:
+	case surface.LitInt:
 		// Base 0 reads rei's radix prefixes and `_` separators, which coincide with
 		// Go's. A literal is never negative — negation is a unary node over it — so
 		// unsigned is the right domain.
@@ -1340,24 +1311,22 @@ func (l *lifter) decodeLit(k token.Kind, lit string) core.Value {
 			l.fail("integer literal %s is out of range", lit)
 		}
 		return core.IntValue(v)
-	case token.FLOAT:
+	case surface.LitFloat:
 		v, err := strconv.ParseFloat(lit, 64)
 		if err != nil {
 			l.fail("floating-point literal %s is out of range", lit)
 		}
 		return core.FloatValue(v)
-	case token.STRING:
+	case surface.LitString:
 		return core.StringValue(strlit.Decode(lit))
-	case token.BYTE:
+	case surface.LitByte:
 		b, ok := strlit.DecodeByte(lit)
 		if !ok {
 			l.fail("byte literal %s does not denote a single byte", lit)
 		}
 		return core.ByteValue(b)
-	case token.TRUE:
-		return core.BoolValue(true)
-	case token.FALSE:
-		return core.BoolValue(false)
+	case surface.LitBool:
+		return core.BoolValue(lit == "true")
 	default:
 		return core.UnitValue()
 	}
@@ -1379,58 +1348,58 @@ func (l *lifter) base(e surface.Expr) core.Expr {
 	}
 }
 
-func unOp(k token.Kind) (core.UnOp, bool) {
+func unOp(k surface.UnOp) (core.UnOp, bool) {
 	switch k {
-	case token.MINUS:
+	case surface.Neg:
 		return core.Neg, true
-	case token.BANG:
+	case surface.Not:
 		return core.Not, true
-	case token.STAR:
+	case surface.Deref:
 		return core.Deref, true
-	case token.AMP:
+	case surface.Ref:
 		return core.Ref, true
 	default:
 		return 0, false
 	}
 }
 
-func binOp(k token.Kind) (core.BinOp, bool) {
+func binOp(k surface.BinOp) (core.BinOp, bool) {
 	switch k {
-	case token.PLUS:
+	case surface.Add:
 		return core.Add, true
-	case token.MINUS:
+	case surface.Sub:
 		return core.Sub, true
-	case token.STAR:
+	case surface.Mul:
 		return core.Mul, true
-	case token.SLASH:
+	case surface.Quo:
 		return core.Quo, true
-	case token.PERCENT:
+	case surface.Rem:
 		return core.Rem, true
-	case token.EQ:
+	case surface.Eq:
 		return core.Eq, true
-	case token.NEQ:
+	case surface.Ne:
 		return core.Ne, true
-	case token.LT:
+	case surface.Lt:
 		return core.Lt, true
-	case token.LE:
+	case surface.Le:
 		return core.Le, true
-	case token.GT:
+	case surface.Gt:
 		return core.Gt, true
-	case token.GE:
+	case surface.Ge:
 		return core.Ge, true
-	case token.ANDAND:
+	case surface.And:
 		return core.And, true
-	case token.OROR:
+	case surface.Or:
 		return core.Or, true
-	case token.AMP:
+	case surface.BitAnd:
 		return core.BitAnd, true
-	case token.PIPE:
+	case surface.BitOr:
 		return core.BitOr, true
-	case token.CARET:
+	case surface.BitXor:
 		return core.BitXor, true
-	case token.SHL:
+	case surface.Shl:
 		return core.Shl, true
-	case token.SHR:
+	case surface.Shr:
 		return core.Shr, true
 	default:
 		return 0, false

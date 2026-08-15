@@ -7,9 +7,10 @@ import (
 
 	"go.lsp.dev/protocol"
 
+	"rei.dev/compiler/syntax/token"
 	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 	"rei.dev/lsp/internal/workspace"
 )
 
@@ -173,7 +174,7 @@ func (b *stBuilder) encode() []uint32 {
 
 // emit appends one absToken per source line the raw text covers (LSP forbids a
 // token spanning lines, so multi-line block comments and raw strings are split).
-func (b *stBuilder) emit(out *[]absToken, start token.Pos, raw string, typ, mods uint32) {
+func (b *stBuilder) emit(out *[]absToken, start span.Pos, raw string, typ, mods uint32) {
 	if raw == "" {
 		return
 	}

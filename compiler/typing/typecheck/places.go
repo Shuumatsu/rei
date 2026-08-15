@@ -7,7 +7,6 @@ package typecheck
 import (
 	"rei.dev/compiler/typing/types"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 func (c *checker) checkAssign(s *surface.AssignStmt) {
@@ -49,7 +48,7 @@ func (c *checker) placeMut(lv surface.Expr) (mutable, isPlace bool) {
 		// `s` is a mutable place (the reslice aliases s's backing array).
 		return c.projMut(lv.Recv)
 	case *surface.Unary:
-		if lv.Op == token.STAR { // *lv: mutable iff ty(lv) = &mut τ (Pl-Deref)
+		if lv.Op == surface.Deref { // *lv: mutable iff ty(lv) = &mut τ (Pl-Deref)
 			if ref, ok := types.Force(c.info.Types[lv.X]).(*types.Ref); ok {
 				return ref.Mut, true
 			}

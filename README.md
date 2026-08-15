@@ -162,7 +162,7 @@ The repo is a **multi-module Go workspace** (`go.work`) with **no root module** 
 modules:
 
 ```
-ir/         rei.dev/ir         the representations: token, surface, types, core, iface
+ir/         rei.dev/ir         the representations: span, surface, types, core, iface
 compiler/   rei.dev/compiler   the phases that produce and consume them, plus the driver
 cli/        rei.dev/cli        the `rei` binary (cli/cmd/rei)
 lsp/        rei.dev/lsp        the `reilsp` language server (lsp/cmd/reilsp)

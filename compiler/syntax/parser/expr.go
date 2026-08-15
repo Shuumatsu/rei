@@ -3,8 +3,9 @@ package parser
 import (
 	"strconv"
 
+	"rei.dev/compiler/syntax/token"
+	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 // Expression parsing: a Pratt (precedence-climbing) parser over the operator
@@ -32,14 +33,14 @@ func (p *parser) parseExprNoStruct() surface.Expr {
 // infixBP returns the left binding power of k as a binary operator, or 0 if k is
 // not a binary operator.
 func infixBP(k token.Kind) int {
-	if info, ok := surface.BinOpInfo(k); ok {
+	if info, ok := binOpInfo(k); ok {
 		return info.Prec
 	}
 	return 0
 }
 
 func isComparison(k token.Kind) bool {
-	if info, ok := surface.BinOpInfo(k); ok {
+	if info, ok := binOpInfo(k); ok {
 		return info.Assoc == surface.AssocNone
 	}
 	return false
@@ -64,7 +65,7 @@ func (p *parser) parseBP(rbp int) surface.Expr {
 		// right operand at lbp-1 so it re-consumes same-precedence ops (`a $ b $ c`
 		// ⇝ `a $ (b $ c)`). Levels are spaced by ten, so lbp-1 collides with nothing.
 		rbpRight := lbp
-		if info, _ := surface.BinOpInfo(op); info.Assoc == surface.AssocRight {
+		if info, _ := binOpInfo(op); info.Assoc == surface.AssocRight {
 			rbpRight = lbp - 1
 		}
 		right := p.parseBP(rbpRight)
@@ -75,7 +76,8 @@ func (p *parser) parseBP(rbp int) surface.Expr {
 			n.NewSpanInto(s, e)
 			left = n
 		} else {
-			n := &surface.Binary{Op: op, Left: left, Right: right}
+			bop, _ := binOp(op)
+			n := &surface.Binary{Op: bop, Left: left, Right: right}
 			n.NewSpanInto(s, e)
 			left = n
 		}
@@ -94,7 +96,8 @@ func (p *parser) parseNud() surface.Expr {
 	case token.MINUS, token.BANG, token.STAR:
 		op := p.advance()
 		operand := p.parseNud()
-		n := &surface.Unary{Op: op.Kind, X: operand}
+		uop, _ := unOp(op.Kind)
+		n := &surface.Unary{Op: uop, X: operand}
 		n.NewSpanInto(start, p.prevEnd())
 		return n
 	case token.AMP:
@@ -104,7 +107,7 @@ func (p *parser) parseNud() surface.Expr {
 			mut = true
 		}
 		operand := p.parseNud()
-		n := &surface.Unary{Op: token.AMP, Mut: mut, X: operand}
+		n := &surface.Unary{Op: surface.Ref, Mut: mut, X: operand}
 		n.NewSpanInto(start, p.prevEnd())
 		return n
 	default:
@@ -240,7 +243,7 @@ func (p *parser) parseArgs() []surface.Expr {
 
 // parseDowncast parses `as<T>(e)` — the checked downcast of a Dynamic value to a
 // concrete type T, yielding Option<T> (SYNTAX.md §9, FFI.md).
-func (p *parser) parseDowncast(start token.Pos) surface.Expr {
+func (p *parser) parseDowncast(start span.Pos) surface.Expr {
 	p.expect(token.AS)
 	p.expect(token.LT)
 	ty := p.parseType()
@@ -258,12 +261,13 @@ func (p *parser) parseAtom() surface.Expr {
 	switch p.at().Kind {
 	case token.INT, token.FLOAT, token.STRING, token.BYTE:
 		t := p.advance()
-		n := &surface.Literal{Kind: t.Kind, Lit: t.Lit}
+		k, _ := litKind(t.Kind)
+		n := &surface.Literal{Kind: k, Lit: t.Lit}
 		n.NewSpanInto(start, t.End)
 		return n
 	case token.TRUE, token.FALSE:
 		t := p.advance()
-		n := &surface.Literal{Kind: t.Kind, Lit: t.Kind.String()}
+		n := &surface.Literal{Kind: surface.LitBool, Lit: t.Kind.String()}
 		n.NewSpanInto(start, t.End)
 		return n
 	case token.IDENT:
@@ -339,7 +343,7 @@ func (p *parser) parseAtom() surface.Expr {
 // v1 does not support (an imported type has no value-position reference and no
 // static member). That is reported once, accurately, below, rather than as the
 // misleading "expected UpperIdent" that greedily consuming the "::" produced.
-func (p *parser) parseConstructorAtom(start token.Pos, module string, name token.Token) surface.Expr {
+func (p *parser) parseConstructorAtom(start span.Pos, module string, name token.Token) surface.Expr {
 	tn := surface.TypeName{Module: module, Name: name.Lit}
 	tn.NewSpanInto(start, name.End)
 
@@ -370,7 +374,7 @@ func (p *parser) parseConstructorAtom(start token.Pos, module string, name token
 	return n
 }
 
-func (p *parser) parseDotConstructor(start token.Pos) surface.Expr {
+func (p *parser) parseDotConstructor(start span.Pos) surface.Expr {
 	p.advance() // .
 	variant := p.expect(token.UIDENT)
 	con := surface.ConPath{Leading: true, Name: variant.Lit}
@@ -382,7 +386,7 @@ func (p *parser) parseDotConstructor(start token.Pos) surface.Expr {
 // positional `(args)` or a record-form `{ f: e, … }`. The brace form is
 // suppressed in control-flow heads (like a record literal), where `{` opens a
 // block.
-func (p *parser) finishConstructor(start token.Pos, con surface.ConPath) surface.Expr {
+func (p *parser) finishConstructor(start span.Pos, con surface.ConPath) surface.Expr {
 	n := &surface.Constructor{Con: con}
 	if p.is(token.LPAREN) {
 		n.HasParens = true
@@ -411,7 +415,7 @@ func (p *parser) parseConFieldInits() []*surface.FieldInit {
 	return fields
 }
 
-func (p *parser) parseRecordLit(start token.Pos, tn surface.TypeName) surface.Expr {
+func (p *parser) parseRecordLit(start span.Pos, tn surface.TypeName) surface.Expr {
 	n := &surface.RecordLit{Type: tn}
 	p.expect(token.LBRACE)
 	p.pushSuppress()
@@ -440,13 +444,13 @@ func (p *parser) parseFieldInit() *surface.FieldInit {
 
 // parseParenExpr handles `()` unit, `(e)` grouping, `(e: T)` ascription, and
 // `(e1, e2, …)` tuples (SYNTAX.md §9.4).
-func (p *parser) parseParenExpr(start token.Pos) surface.Expr {
+func (p *parser) parseParenExpr(start span.Pos) surface.Expr {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
 
 	if tok, ok := p.accept(token.RPAREN); ok {
-		n := &surface.Literal{Kind: token.LPAREN, Lit: "()"}
+		n := &surface.Literal{Kind: surface.LitUnit, Lit: "()"}
 		n.NewSpanInto(start, tok.End)
 		return n
 	}
@@ -481,7 +485,7 @@ func (p *parser) parseParenExpr(start token.Pos) surface.Expr {
 	}
 }
 
-func (p *parser) parseListExpr(start token.Pos) surface.Expr {
+func (p *parser) parseListExpr(start span.Pos) surface.Expr {
 	p.expect(token.LBRACK)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -503,14 +507,14 @@ func (p *parser) parseListExpr(start token.Pos) surface.Expr {
 }
 
 // parseBraceExpr distinguishes a block `{ … }` from a record update `{ ..base }`.
-func (p *parser) parseBraceExpr(start token.Pos) surface.Expr {
+func (p *parser) parseBraceExpr(start span.Pos) surface.Expr {
 	if p.raw(1).Kind == token.DOTDOT {
 		return p.parseRecordUpd(start)
 	}
 	return p.parseBlock()
 }
 
-func (p *parser) parseRecordUpd(start token.Pos) surface.Expr {
+func (p *parser) parseRecordUpd(start span.Pos) surface.Expr {
 	p.expect(token.LBRACE)
 	p.pushSuppress()
 	p.expect(token.DOTDOT)
@@ -530,7 +534,7 @@ func (p *parser) parseRecordUpd(start token.Pos) surface.Expr {
 	return n
 }
 
-func (p *parser) parseIf(start token.Pos) surface.Expr {
+func (p *parser) parseIf(start span.Pos) surface.Expr {
 	p.expect(token.IF)
 	n := &surface.IfExpr{}
 	if _, ok := p.accept(token.LET); ok {
@@ -552,7 +556,7 @@ func (p *parser) parseIf(start token.Pos) surface.Expr {
 	return n
 }
 
-func (p *parser) parseMatch(start token.Pos) surface.Expr {
+func (p *parser) parseMatch(start span.Pos) surface.Expr {
 	p.expect(token.MATCH)
 	n := &surface.MatchExpr{Scrutinee: p.parseExprNoStruct()}
 	p.expect(token.LBRACE)
@@ -599,7 +603,7 @@ func (p *parser) parseArm() *surface.MatchArm {
 	return arm
 }
 
-func (p *parser) parseClosure(start token.Pos) surface.Expr {
+func (p *parser) parseClosure(start span.Pos) surface.Expr {
 	n := &surface.Closure{}
 	if _, ok := p.accept(token.OROR); !ok {
 		p.expect(token.PIPE)

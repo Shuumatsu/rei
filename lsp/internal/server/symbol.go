@@ -4,12 +4,12 @@ import (
 	"context"
 
 	"go.lsp.dev/protocol"
+	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 	"rei.dev/lsp/internal/workspace"
 )
 
-func posToProtocol(text string, pos token.Pos) protocol.Position {
+func posToProtocol(text string, pos span.Pos) protocol.Position {
 	line := uint32(0)
 	if pos.Line > 0 {
 		line = uint32(pos.Line - 1)

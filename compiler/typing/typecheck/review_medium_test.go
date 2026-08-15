@@ -1,10 +1,11 @@
 package typecheck
 
 import (
-	"rei.dev/ir/iface"
 	"strings"
 	"sync"
 	"testing"
+
+	"rei.dev/ir/iface"
 
 	"rei.dev/compiler/syntax/parser"
 )

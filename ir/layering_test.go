@@ -22,9 +22,9 @@ const modulePath = "rei.dev/ir"
 // graph is the complete set of in-module imports each package may have.
 var graph = map[string][]string{
 	"":        {}, // this package: the module's doc, no code
-	"token":   {},
+	"span":    {},
 	"types":   {},
-	"surface": {"token"},
+	"surface": {"span"},
 	"core":    {"types"},
 	"iface":   {"types"},
 }
@@ -46,11 +46,11 @@ func TestModuleIsClosed(t *testing.T) {
 	}
 }
 
-// TestGraph asserts the shape inside the module: surface over token, core and iface
+// TestGraph asserts the shape inside the module: surface over span, core and iface
 // over types, and no other edge. A representation depends on the language its nodes
 // are stated in and on nothing else, which is what keeps each one separately
 // meaningful — core does not acquire a surface span, surface does not acquire a
-// solved type.
+// solved type, and neither names the alphabet a lexer happens to use.
 func TestGraph(t *testing.T) {
 	for pkg, imports := range packageImports(t) {
 		allowed, listed := graph[pkg]

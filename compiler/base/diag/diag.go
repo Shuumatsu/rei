@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"rei.dev/compiler/base/source"
-	"rei.dev/ir/token"
+	"rei.dev/ir/span"
 )
 
 // Severity classifies a diagnostic.
@@ -38,8 +38,8 @@ func (s Severity) String() string {
 // Diagnostic is a single problem at a source span. End may be the zero Pos, in
 // which case the caret is a single column at Pos.
 type Diagnostic struct {
-	Pos      token.Pos
-	End      token.Pos
+	Pos      span.Pos
+	End      span.Pos
 	Severity Severity
 	Msg      string
 	Notes    []string
@@ -54,19 +54,19 @@ type Bag struct {
 func (b *Bag) Add(d Diagnostic) { b.list = append(b.list, d) }
 
 // Errorf reports an error at a single position.
-func (b *Bag) Errorf(pos token.Pos, format string, args ...any) {
+func (b *Bag) Errorf(pos span.Pos, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, Severity: Error, Msg: fmt.Sprintf(format, args...)})
 }
 
 // ErrorAt reports an error spanning [pos, end).
-func (b *Bag) ErrorAt(pos, end token.Pos, format string, args ...any) {
+func (b *Bag) ErrorAt(pos, end span.Pos, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, End: end, Severity: Error, Msg: fmt.Sprintf(format, args...)})
 }
 
 // Warnf reports a warning at a single position. A warning does not make a check
 // fail (HasErrors stays false); it surfaces a non-fatal issue such as a dead
 // match arm.
-func (b *Bag) Warnf(pos token.Pos, format string, args ...any) {
+func (b *Bag) Warnf(pos span.Pos, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, Severity: Warning, Msg: fmt.Sprintf(format, args...)})
 }
 

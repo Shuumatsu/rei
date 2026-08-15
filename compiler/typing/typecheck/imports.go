@@ -1,9 +1,10 @@
 package typecheck
 
 import (
-	"rei.dev/ir/iface"
 	"strconv"
 	"strings"
+
+	"rei.dev/ir/iface"
 
 	"rei.dev/compiler/ffi"
 	"rei.dev/compiler/typing/types"

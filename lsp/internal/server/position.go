@@ -4,12 +4,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"rei.dev/ir/token"
+	"rei.dev/ir/span"
 )
 
 // The LSP protocol measures Position.Character and semantic-token lengths in
 // UTF-16 code units by default (LSP §3.17 "Position"), while rei source
-// positions (token.Pos.Col / Offset) are byte-based. These helpers bridge the
+// positions (span.Pos.Col / Offset) are byte-based. These helpers bridge the
 // two encodings so highlighting and hover line up on non-ASCII source.
 
 // utf16Len returns the number of UTF-16 code units in s. Runes outside the BMP
@@ -27,9 +27,9 @@ func utf16Len(s string) uint32 {
 }
 
 // utf16Col returns the 0-based LSP Character (UTF-16 code units from the start
-// of the line) for a byte-based source position. token.Pos.Col is 1-based and
+// of the line) for a byte-based source position. span.Pos.Col is 1-based and
 // counted in bytes, which is not what LSP wants on non-ASCII lines.
-func utf16Col(text string, pos token.Pos) uint32 {
+func utf16Col(text string, pos span.Pos) uint32 {
 	lineStart := pos.Offset - (pos.Col - 1)
 	end := min(pos.Offset, len(text))
 	if lineStart < 0 || lineStart > end {

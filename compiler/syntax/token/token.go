@@ -10,6 +10,8 @@ package token
 import (
 	"fmt"
 	"strings"
+
+	"rei.dev/ir/span"
 )
 
 // Kind classifies a token.
@@ -194,26 +196,13 @@ func Lookup(ident string) Kind {
 	return IDENT
 }
 
-// Pos is a source position. Offset is the canonical span unit: a 0-based byte
-// index into the source (the LSP converts it to a UTF-16 column in position.go,
-// and the spans of the lexer/parser are compared by Offset). Line and Col are
-// 1-based and counted in bytes; the byte Col preserves the invariant
-// Offset-(Col-1)==lineStart that position.go relies on. (SYNTAX.md §1: UTF-8.)
-type Pos struct {
-	Offset int
-	Line   int
-	Col    int
-}
-
-func (p Pos) String() string { return fmt.Sprintf("%d:%d", p.Line, p.Col) }
-
 // Comment is a `//`, `///`, or `/* */` comment. Comments are trivia (not part
 // of the token stream); the lexer collects them so the formatter can restore
 // them. Text is the verbatim comment, including its `//` or `/* */` delimiters.
 type Comment struct {
 	Text string
-	Pos  Pos // start (the leading `/`)
-	End  Pos // one past the last byte
+	Pos  span.Pos // start (the leading `/`)
+	End  span.Pos // one past the last byte
 }
 
 // IsDoc reports whether this is a `///` doc comment — the kind the parser attaches
@@ -226,9 +215,9 @@ func (c Comment) IsDoc() bool {
 // Token is a single lexed token.
 type Token struct {
 	Kind Kind
-	Lit  string // exact source text for IDENT/UIDENT/INT/FLOAT/STRING/BYTE; empty otherwise
-	Pos  Pos    // start of the token
-	End  Pos    // one past the last byte of the token
+	Lit  string   // exact source text for IDENT/UIDENT/INT/FLOAT/STRING/BYTE; empty otherwise
+	Pos  span.Pos // start of the token
+	End  span.Pos // one past the last byte of the token
 }
 
 func (t Token) String() string {

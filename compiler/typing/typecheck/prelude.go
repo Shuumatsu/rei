@@ -1,14 +1,14 @@
 package typecheck
 
 import (
+	"sync"
+
 	"rei.dev/compiler/syntax/strlit"
 	"rei.dev/ir/iface"
-	"sync"
 
 	"rei.dev/compiler/stdlib"
 	"rei.dev/compiler/typing/types"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 // The prelude (TYPING.md §4, CODEGEN.md §3/§5). Option and Result are built-in
@@ -231,7 +231,7 @@ func (c *checker) synthDebugCall(e *surface.MethodCall) types.Type {
 			c.bag.Errorf(posOf(e), "debug.printf expects a format string")
 			break
 		}
-		if lit, ok := e.Args[0].(*surface.Literal); !ok || lit.Kind != token.STRING {
+		if lit, ok := e.Args[0].(*surface.Literal); !ok || lit.Kind != surface.LitString {
 			c.bag.Errorf(posOf(e.Args[0]), "debug.printf format must be a string literal")
 		} else if holes := formatHoles(lit.Lit); holes != len(e.Args)-1 {
 			c.bag.Errorf(posOf(e), "debug.printf format has %d `{}` placeholder(s) but %d argument(s) were given", holes, len(e.Args)-1)

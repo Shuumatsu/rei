@@ -3,7 +3,7 @@ package lexer
 import (
 	"testing"
 
-	"rei.dev/ir/token"
+	"rei.dev/compiler/syntax/token"
 )
 
 // FuzzLex asserts the lexer never panics, always terminates with an EOF, and

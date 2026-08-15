@@ -72,7 +72,9 @@ What each becomes is `ELABORATION.md` §3.
 
 ### 2.4 Literals are lexemes
 
-A literal — in an expression, in a pattern, or as an import path — carries its **source text**, undecoded, together with its token kind. Escape decoding, raw strings, digit separators and radix prefixes are pending.
+A literal — in an expression, in a pattern, or as an import path — carries its **source text**, undecoded, together with its kind: integer, float, string, byte, boolean, or unit. Escape decoding, raw strings, digit separators and radix prefixes are pending.
+
+The kind is one of those six, not whatever a tokenizer called the lexeme. An operator is likewise named by its production in `SYNTAX.md` §8. A tokenization is one way to reach this tree and the tree does not record which one was used, so a second implementation conforms by producing the same nodes rather than by reproducing the same token set.
 
 Core instead carries a decoded value and no source text (`CORE_IR.md` §1.7), and decoding happens once, in elaboration (`ELABORATION.md` §6.3). A construct whose meaning depends on the raw lexeme — splitting a format literal at its interpolation holes — reads it here, since no consumer of core can.
 

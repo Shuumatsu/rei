@@ -13,8 +13,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"rei.dev/ir/iface"
 	"strings"
+
+	"rei.dev/ir/iface"
+	"rei.dev/ir/span"
 
 	"golang.org/x/mod/modfile"
 
@@ -24,7 +26,6 @@ import (
 	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/token"
 )
 
 // projModulePath is the default Go module path for a project with no go.mod;
@@ -189,7 +190,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 			}
 			dep := buildProjectMode(ctx, sub, false)
 			if ProjectHasErrors(dep) {
-				pr.Bag.Errorf(token.Pos{}, "in-module dependency %q failed to build", ip)
+				pr.Bag.Errorf(span.Pos{}, "in-module dependency %q failed to build", ip)
 				continue
 			}
 			maps.Copy(reiExtern, dep.ifaces) // direct + transitive interfaces
@@ -198,12 +199,12 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 
 	depExtern, depErrs := resolveReiDeps(dir, external)
 	for _, e := range depErrs {
-		pr.Bag.Errorf(token.Pos{}, "%v", e)
+		pr.Bag.Errorf(span.Pos{}, "%v", e)
 	}
 	maps.Copy(reiExtern, depExtern)
 	reiSource, sourceErrs := ctx.sourceInterfaces(dir, external)
 	for _, e := range sourceErrs {
-		pr.Bag.Errorf(token.Pos{}, "%v", e)
+		pr.Bag.Errorf(span.Pos{}, "%v", e)
 	}
 	maps.Copy(reiExtern, reiSource)
 	maps.Copy(pr.ifaces, reiExtern)
@@ -248,9 +249,9 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 	mb := &ModuleBuild{Name: pkgName, GoPath: outPath, File: repFile, Bag: sbag, IsMain: isMain}
 	if !hasErr {
 		if lerr != nil {
-			mb.Bag.Errorf(token.Pos{}, "%v", lerr)
+			mb.Bag.Errorf(span.Pos{}, "%v", lerr)
 		} else if goSrc, cerr := codegen.Translate(cm, pkgName); cerr != nil {
-			mb.Bag.Errorf(token.Pos{}, "%v", cerr)
+			mb.Bag.Errorf(span.Pos{}, "%v", cerr)
 		} else {
 			mb.Go = goSrc
 		}

@@ -14,7 +14,7 @@ The representations along that line are one module and the phases are another. `
 
 | Stage | Package | Specified by |
 |---|---|---|
-| tokens | `syntax/lexer`, `syntax/strlit` over `ir/token` | `SYNTAX.md` §1–§7 |
+| tokens | `syntax/token`, `syntax/lexer`, `syntax/strlit` | `SYNTAX.md` §1–§7 |
 | surface IR | `ir/surface`, built by `syntax/parser` | `SYNTAX.md` §9, `SURFACE_IR.md` |
 | types | `typing/types` | `TYPING.md` §2 |
 | checking | `typing/typecheck` | `TYPING.md` |
@@ -52,7 +52,7 @@ The repository is a Go workspace (`go.work`) with **no root module**, so `go bui
 
 ```
 ir/              — one module, one package per representation, stdlib-only imports
-  token/           kinds, positions, tokens
+  span/            the source extent a surface node covers
   surface/         the surface IR + its s-expression printer
   types/           the solved type language
   core/            the typed core IR + its well-formedness checker
@@ -60,7 +60,7 @@ ir/              — one module, one package per representation, stdlib-only imp
 
 compiler/
   base/          source, diag              — no phase; everything may use it
-  syntax/        lexer, strlit, parser
+  syntax/        token, lexer, strlit, parser
   typing/        types, typecheck, elaborate
   backend/       codegen
   ffi/                                     — the Go boundary, consulted by typing and backend
@@ -68,11 +68,11 @@ compiler/
   *.go                                     — the driver (parse → check → elaborate → translate → run)
 ```
 
-**`ir/`** is described by its own `doc.go`. `types` is the solved type language — no unification variable, variables by name — and `core` is the typed calculus over it. `surface` is the node inventory of what the user wrote. `iface` is what one compiled package publishes to the next. The internal graph is a forest: `surface` over `token`, `core` and `iface` over `types`.
+**`ir/`** is described by its own `doc.go`. `types` is the solved type language — no unification variable, variables by name — and `core` is the typed calculus over it. `surface` is the node inventory of what the user wrote, with its own operator and literal kinds: a node names a production of `SYNTAX.md` §8, never a token, so no representation knows how a program was tokenized. `iface` is what one compiled package publishes to the next. The internal graph is a forest: `surface` over `span`, `core` and `iface` over `types`.
 
 **`base/`** is the shared machinery vocabulary: loaded source with a line index, and diagnostics with caret rendering.
 
-**`syntax/`** turns text into the surface IR. `lexer` and `strlit` produce tokens; `parser` is recursive-descent with a Pratt expression parser. Hand-written throughout — no parser generator.
+**`syntax/`** turns text into the surface IR. `token` is the lexical alphabet, `lexer` and `strlit` produce tokens, and `parser` is recursive-descent with a Pratt expression parser. `parser/operators.go` maps a token to a surface operator, and is the only place the two meet. Hand-written throughout — no parser generator.
 
 **`typing/`** decides which programs are legal and lowers them. `types` is the type representation with first-order unification; `typecheck` is name resolution, bidirectional checking, bound entailment, places and mutability, and Maranget exhaustiveness; `elaborate` reads the surface IR and emits core, fused with checking, see §4.
 
@@ -85,21 +85,22 @@ compiler/
 A package is either a **representation** — a value with no machinery — or a **phase**. The rule is that a representation names no phase, and the module boundary is where it is stated: every representation lives in `ir`, every phase in `compiler`, and `ir` imports nothing outside itself. A phase may name a representation freely; that is what a representation is for.
 
 ```
-ir         token   types                       (no dependencies)
-           surface → token
+ir         span   types                        (no dependencies)
+           surface → span
            core    → types
            iface   → types
 
 compiler   base/source                         (no dependencies)
            syntax/strlit                       (no dependencies)
-           base/diag        → base/source, ir/token
-           syntax/lexer     → base/diag, syntax/strlit, ir/token
-           syntax/parser    → base/diag, syntax/lexer, ir/{surface,token}
+           base/diag        → base/source, ir/span
+           syntax/token     → ir/span
+           syntax/lexer     → base/diag, syntax/{strlit,token}, ir/span
+           syntax/parser    → base/diag, syntax/{lexer,token}, ir/{span,surface}
            stdlib           → syntax/parser, ir/surface
            typing/types     → ir/types
-           ffi              → typing/types, ir/token
-           typing/typecheck → base/diag, syntax/strlit, typing/types, ffi, stdlib, ir/{iface,surface,token,types}
-           typing/elaborate → base/diag, syntax/strlit, typing/{typecheck,types}, ir/{core,iface,surface,token,types}
+           ffi              → typing/types, syntax/token
+           typing/typecheck → base/diag, syntax/strlit, typing/types, ffi, stdlib, ir/{iface,span,surface,types}
+           typing/elaborate → base/diag, syntax/strlit, typing/{typecheck,types}, ir/{core,iface,surface,types}
            backend/codegen  → ir/{core,types}
            driver           → everything
 ```
@@ -109,6 +110,7 @@ Three properties are load-bearing:
 - **`backend/codegen` imports `ir/core` and `ir/types`, and nothing else.** The back end reads core. It sees no surface syntax, no checker, and no solver.
 - **`typing/types` is private to the front end.** `Meta`, unification and substitution live there and reach no IR. The one edge outwards is `types.Solved`, which exports a solved type into `ir/types` and fails on anything unsolved — the door elaboration passes every type through.
 - **Only `typing/elaborate` names the checker**, because it is the one pass that spans two representations (§4).
+- **`syntax/token` reaches no further than parsing.** The lexer's alphabet is visible to `lexer`, `parser`, `ffi` (which asks whether a Go name is a rei keyword) and the language server (which re-lexes for semantic tokens). Checking and elaboration read operators and literal kinds off the tree, so neither can re-derive a form from how it was spelled.
 
 Two tests assert this graph, one per module: `ir/layering_test.go` for the closure and the forest, `compiler/layering_test.go` for the phase edges. They are the only tests that can — every edge above is an *absence*, and adding the import that removes one breaks nothing else.
 
