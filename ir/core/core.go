@@ -18,7 +18,7 @@
 // node is fully typed and resolved" is decided by Lint (CORE_IR.md §3, §4.3).
 package core
 
-import "rei.dev/ir/types"
+import "rei.dev/ir/core/types"
 
 // Typed is embedded in every Expr and Pattern. It holds the node's solved type
 // and provides the Ty() accessor the Expr/Pattern interfaces require. It is a

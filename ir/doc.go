@@ -8,20 +8,25 @@
 // standard library and this module, so no package here can name a lexer, a checker,
 // a solver or a back end.
 //
-//	span      the source extent a surface node covers  (docs/spec/SURFACE_IR.md §2.1)
-//	surface   the surface IR, what the user wrote      (docs/spec/SURFACE_IR.md)
-//	types     the solved type language                 (docs/spec/CORE_IR.md §2)
-//	core      the typed core IR, over types            (docs/spec/CORE_IR.md)
-//	iface     a module's published interface, over types, with its .d.rei codec
-//	          (docs/spec/MODULES.md §8)
+//	surface/    the surface language, what the user wrote  (docs/spec/SURFACE_IR.md)
+//	core/       the core language                          (docs/spec/CORE_IR.md)
+//	  types/      its type language                        (docs/spec/CORE_IR.md §2)
+//	iface/      a module's published interface, with its .d.rei codec
+//	            (docs/spec/MODULES.md §8)
 //
-// The internal graph is a forest: surface over span, core and iface over types.
-// layering_test.go asserts both that graph and the closure property.
+// The two languages are leaves. Nothing reaches out of surface/ or out of core/,
+// and there is no edge between them: a program is in one language or the other, and
+// the transform between them is a phase's business. core is two Go packages only
+// because a language has terms and types, Var and Tuple and Con name one of each,
+// and a Go package is one namespace; ir/core/types is CORE_IR.md §2, not something
+// core depends on. iface is not a language — it publishes a compiled module's
+// surface, written in core's types, so it sits on core.
 //
-// Nothing here names a token. A surface node carries the operator and literal kinds
-// of SYNTAX.md §8, so how a program was tokenized is a fact about the lexer that
-// reaches no representation, and a second front end conforms by producing the same
-// nodes rather than the same token set.
+// Neither language names a token or a line number. An operator and a literal kind
+// are productions of SYNTAX.md §8, and a source extent is a pair of byte offsets, so
+// how a program was tokenized and how its bytes fall into lines are facts about a
+// lexer and a file that reach no representation. A second front end conforms by
+// producing the same nodes.
 //
 // The producers and consumers live in rei.dev/compiler, which this module does not
 // name. A representation is the contract between two of them, so it belongs to

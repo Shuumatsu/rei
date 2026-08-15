@@ -162,7 +162,7 @@ The repo is a **multi-module Go workspace** (`go.work`) with **no root module** 
 modules:
 
 ```
-ir/         rei.dev/ir         the representations: span, surface, types, core, iface
+ir/         rei.dev/ir         the two languages (surface, core) + the published interface
 compiler/   rei.dev/compiler   the phases that produce and consume them, plus the driver
 cli/        rei.dev/cli        the `rei` binary (cli/cmd/rei)
 lsp/        rei.dev/lsp        the `reilsp` language server (lsp/cmd/reilsp)
@@ -177,9 +177,9 @@ docs/              spec (normative), compiler design, deprecated drafts
 examples/          one .rei program per feature (+ calc/, a directory project)
 ```
 
-`ir/` holds one package per representation and imports nothing outside the
-standard library, so a representation can be built, held, encoded and compared
-without a phase's mutable state. `compiler/` is organized by pipeline phase —
+`ir/` holds the surface and core languages, each a leaf of the dependency graph
+that imports nothing outside itself, so either can be built, held, encoded and
+compared without a phase's mutable state. `compiler/` is organized by pipeline phase —
 `base/`, `syntax/`, `typing/`, `backend/`, `ffi/`, `stdlib/`. The package-level
 map, the dependency graph, and which package implements which part of the spec
 are in [`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md).

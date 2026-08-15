@@ -1,7 +1,13 @@
 // Package source models a loaded .rei source file and the line table needed to
 // render positions as line:col and to extract source snippets for diagnostics
-// (internal/diag).
+// (base/diag).
+//
+// The line index is the only place a byte offset becomes a line and column. A
+// position elsewhere in the compiler is an offset, so there is no second copy of
+// this mapping to keep in step.
 package source
+
+import "sort"
 
 // File is an in-memory source file with a precomputed line index.
 type File struct {
@@ -43,4 +49,26 @@ func (f *File) LineText(line int) string {
 		end-- // drop a trailing '\r' from CRLF
 	}
 	return f.Src[start:end]
+}
+
+// Position maps a byte offset to its 1-based line and 1-based byte column. An
+// offset past the end of the file resolves against the last line.
+func (f *File) Position(offset int) (line, col int) {
+	if offset < 0 {
+		offset = 0
+	}
+	i := sort.Search(len(f.lineStarts), func(i int) bool { return f.lineStarts[i] > offset }) - 1
+	if i < 0 {
+		i = 0
+	}
+	return i + 1, offset - f.lineStarts[i] + 1
+}
+
+// LineStart returns the byte offset at which a 1-based line begins, or -1 for an
+// out-of-range line.
+func (f *File) LineStart(line int) int {
+	if line < 1 || line > len(f.lineStarts) {
+		return -1
+	}
+	return f.lineStarts[line-1]
 }

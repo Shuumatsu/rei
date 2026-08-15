@@ -21,12 +21,20 @@ const modulePath = "rei.dev/ir"
 
 // graph is the complete set of in-module imports each package may have.
 var graph = map[string][]string{
-	"":        {}, // this package: the module's doc, no code
-	"span":    {},
-	"types":   {},
-	"surface": {"span"},
-	"core":    {"types"},
-	"iface":   {"types"},
+	"": {}, // this package: the module's doc, no code
+
+	// The two languages. Each is closed: surface imports nothing at all, and core's
+	// only edge is to its own type language, which is CORE_IR.md §2 rather than a
+	// separate thing core depends on. They are two Go packages because a language
+	// has terms and types, Var and Tuple and Con name one of each, and a Go package
+	// is one namespace.
+	"surface":    {},
+	"core":       {"core/types"},
+	"core/types": {},
+
+	// iface is not a language. It publishes a compiled module's surface, stated in
+	// core's types (MODULES.md §8), so it depends on the core language.
+	"iface": {"core/types"},
 }
 
 // TestModuleIsClosed is the property the module boundary was drawn for: a
@@ -46,11 +54,11 @@ func TestModuleIsClosed(t *testing.T) {
 	}
 }
 
-// TestGraph asserts the shape inside the module: surface over span, core and iface
-// over types, and no other edge. A representation depends on the language its nodes
-// are stated in and on nothing else, which is what keeps each one separately
-// meaningful — core does not acquire a surface span, surface does not acquire a
-// solved type, and neither names the alphabet a lexer happens to use.
+// TestGraph asserts the shape inside the module. The two languages are leaves of
+// it: nothing reaches out of ir/surface or out of ir/core, so neither can acquire a
+// surface span it has no use for, a solved type it cannot produce, or the alphabet
+// a lexer happens to use. iface sits on core because a published interface is
+// written in core's types.
 func TestGraph(t *testing.T) {
 	for pkg, imports := range packageImports(t) {
 		allowed, listed := graph[pkg]

@@ -10,8 +10,6 @@ package token
 import (
 	"fmt"
 	"strings"
-
-	"rei.dev/ir/span"
 )
 
 // Kind classifies a token.
@@ -201,8 +199,8 @@ func Lookup(ident string) Kind {
 // them. Text is the verbatim comment, including its `//` or `/* */` delimiters.
 type Comment struct {
 	Text string
-	Pos  span.Pos // start (the leading `/`)
-	End  span.Pos // one past the last byte
+	Pos  int // start offset (the leading `/`)
+	End  int // one past the last byte
 }
 
 // IsDoc reports whether this is a `///` doc comment — the kind the parser attaches
@@ -215,9 +213,9 @@ func (c Comment) IsDoc() bool {
 // Token is a single lexed token.
 type Token struct {
 	Kind Kind
-	Lit  string   // exact source text for IDENT/UIDENT/INT/FLOAT/STRING/BYTE; empty otherwise
-	Pos  span.Pos // start of the token
-	End  span.Pos // one past the last byte of the token
+	Lit  string // exact source text for IDENT/UIDENT/INT/FLOAT/STRING/BYTE; empty otherwise
+	Pos  int    // start offset of the token
+	End  int    // one past the last byte of the token
 }
 
 func (t Token) String() string {

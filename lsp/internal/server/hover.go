@@ -15,7 +15,7 @@ import (
 // tokenAt returns the lexer token whose span covers byte offset, if any.
 func tokenAt(toks []token.Token, offset int) (token.Token, bool) {
 	for _, t := range toks {
-		if offset >= t.Pos.Offset && offset < t.End.Offset {
+		if offset >= t.Pos && offset < t.End {
 			return t, true
 		}
 	}
@@ -81,15 +81,15 @@ func (s *Server) hover(ctx context.Context, doc *workspace.Document, pos protoco
 	var bestType types.Type
 	for expr, typ := range doc.Info.Types {
 		start, end := expr.Span()
-		if start.Offset != tok.Pos.Offset || offset >= end.Offset {
+		if start != tok.Pos || offset >= end {
 			continue
 		}
-		length := end.Offset - start.Offset
+		length := end - start
 		str := types.Force(typ).String()
-		if best == nil || lessHoverCandidate(length, end.Offset, str, bestLen, bestEnd, bestStr) {
+		if best == nil || lessHoverCandidate(length, end, str, bestLen, bestEnd, bestStr) {
 			best = expr
 			bestLen = length
-			bestEnd = end.Offset
+			bestEnd = end
 			bestStr = str
 			bestType = typ
 		}

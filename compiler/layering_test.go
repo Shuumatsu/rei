@@ -36,24 +36,24 @@ const (
 // package absent from the table (the root driver) may import anything.
 var layering = map[string][]string{
 	"base/source":   {},
-	"base/diag":     {"base/source", "ir/span"},
+	"base/diag":     {"base/source"},
 	"syntax/strlit": {},
 
 	// token is the lexer's alphabet. Only the packages that lex, parse, or have to
 	// ask whether a name is a rei keyword may see it; a tree node names a production
 	// of SYNTAX.md §8 instead, so no later phase re-derives an operator from a token.
-	"syntax/token":  {"ir/span"},
-	"syntax/lexer":  {"base/diag", "syntax/strlit", "syntax/token", "ir/span"},
-	"syntax/parser": {"base/diag", "syntax/lexer", "syntax/token", "ir/span", "ir/surface"},
+	"syntax/token":  {},
+	"syntax/lexer":  {"base/diag", "syntax/strlit", "syntax/token"},
+	"syntax/parser": {"base/diag", "syntax/lexer", "syntax/token", "ir/surface"},
 	"stdlib":        {"syntax/parser", "ir/surface"},
 
 	// The checker's own type language may export itself into the IRs' (types.Solved),
 	// which is the one-way door at the elaboration boundary.
-	"typing/types": {"ir/types"},
+	"typing/types": {"ir/core/types"},
 	"ffi":          {"typing/types", "syntax/token"},
 	"typing/typecheck": {
 		"base/diag", "ffi", "stdlib", "syntax/strlit", "typing/types",
-		"ir/iface", "ir/span", "ir/surface", "ir/types",
+		"ir/core/types", "ir/iface", "ir/surface",
 	},
 
 	// Elaboration is the one pass that spans two representations: it reads the surface
@@ -62,11 +62,11 @@ var layering = map[string][]string{
 	// checker.
 	"typing/elaborate": {
 		"base/diag", "syntax/strlit", "typing/typecheck", "typing/types",
-		"ir/core", "ir/iface", "ir/surface", "ir/types",
+		"ir/core", "ir/core/types", "ir/iface", "ir/surface",
 	},
 
 	// The back end reads core and nothing else.
-	"backend/codegen": {"ir/core", "ir/types"},
+	"backend/codegen": {"ir/core", "ir/core/types"},
 }
 
 // TestLayering asserts no package imports outside its allowance.
@@ -91,7 +91,7 @@ func TestLayering(t *testing.T) {
 // of a gap in the IR, not a convenience.
 func TestBackEndReadsCoreOnly(t *testing.T) {
 	for _, imp := range packageImports(t)["backend/codegen"] {
-		if imp != "ir/core" && imp != "ir/types" {
+		if imp != "ir/core" && imp != "ir/core/types" {
 			t.Errorf("backend/codegen imports %s; it must read core and nothing else", imp)
 		}
 	}

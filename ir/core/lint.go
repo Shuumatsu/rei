@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"rei.dev/ir/types"
+	"rei.dev/ir/core/types"
 )
 
 // LintEnv is the resolution context Lint needs to verify the "resolved"
@@ -72,7 +72,7 @@ func recvParamType(m *Method) types.Type {
 }
 
 // typed checks a principal type: it must be present. Whether it is *solved* is not
-// a question Lint can ask — ir/types has no unsolved form (§2.2.1).
+// a question Lint can ask — ir/core/types has no unsolved form (§2.2.1).
 func (l *linter) typed(t types.Type, what string) {
 	if t == nil {
 		l.errf("%s: nil type", what)

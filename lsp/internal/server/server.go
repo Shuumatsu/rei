@@ -318,6 +318,7 @@ func (s *Server) SemanticTokensFull(ctx context.Context, params *protocol.Semant
 func (s *Server) publishDiagnostics(ctx context.Context, doc *workspace.Document) {
 	var diagnostics []protocol.Diagnostic
 
+	idx := newLineIndex(doc.Text)
 	if doc.DiagBag != nil {
 		for _, d := range doc.DiagBag.All() {
 			severity := protocol.DiagnosticSeverityError
@@ -328,24 +329,14 @@ func (s *Server) publishDiagnostics(ctx context.Context, doc *workspace.Document
 				severity = protocol.DiagnosticSeverityInformation
 			}
 
-			startLine := uint32(0)
-			if d.Pos.Line > 0 {
-				startLine = uint32(d.Pos.Line - 1)
-			}
-			startCol := utf16Col(doc.Text, d.Pos)
-
-			endLine := startLine
-			endCol := startCol + 1
-			if d.End.Line > 0 {
-				endLine = uint32(d.End.Line - 1)
-				endCol = utf16Col(doc.Text, d.End)
+			start := idx.position(d.Pos)
+			end := protocol.Position{Line: start.Line, Character: start.Character + 1}
+			if d.End > d.Pos {
+				end = idx.position(d.End)
 			}
 
 			diagnostics = append(diagnostics, protocol.Diagnostic{
-				Range: protocol.Range{
-					Start: protocol.Position{Line: startLine, Character: startCol},
-					End:   protocol.Position{Line: endLine, Character: endCol},
-				},
+				Range:    protocol.Range{Start: start, End: end},
 				Severity: severity,
 				Message:  protocol.String(d.Msg),
 			})

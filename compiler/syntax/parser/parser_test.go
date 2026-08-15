@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"rei.dev/compiler/base/source"
 	"rei.dev/compiler/syntax/lexer"
 	"rei.dev/compiler/syntax/token"
 	"rei.dev/ir/surface"
@@ -511,8 +512,8 @@ func TestErrorRecoverySingleDiagnostic(t *testing.T) {
 			if ds[0].Msg != c.msg {
 				t.Errorf("message = %q, want %q", ds[0].Msg, c.msg)
 			}
-			if ds[0].Pos.Line != c.line || ds[0].Pos.Col != c.col {
-				t.Errorf("position = %d:%d, want %d:%d", ds[0].Pos.Line, ds[0].Pos.Col, c.line, c.col)
+			if l, col := source.New("t.rei", c.src).Position(ds[0].Pos); l != c.line || col != c.col {
+				t.Errorf("position = %d:%d, want %d:%d", l, col, c.line, c.col)
 			}
 		})
 	}
@@ -543,8 +544,8 @@ func TestLValueValidation(t *testing.T) {
 			for _, d := range ds {
 				if d.Msg == "the left side of `=` must be an assignable place" {
 					found = true
-					if d.Pos.Line != c.line || d.Pos.Col != c.col {
-						t.Errorf("anchor = %d:%d, want %d:%d", d.Pos.Line, d.Pos.Col, c.line, c.col)
+					if l, col := source.New("t.rei", c.src).Position(d.Pos); l != c.line || col != c.col {
+						t.Errorf("anchor = %d:%d, want %d:%d", l, col, c.line, c.col)
 					}
 				}
 			}

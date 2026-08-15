@@ -12,7 +12,6 @@ import (
 	"slices"
 
 	"rei.dev/ir/iface"
-	"rei.dev/ir/span"
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/ffi"
@@ -226,7 +225,7 @@ type checker struct {
 // source error rather than an invented nominal Con that crashes codegen.
 type pendingTypeRef struct {
 	name string
-	pos  span.Pos
+	pos  int
 }
 
 // exhaustObligation defers a match's exhaustiveness check until after the
@@ -248,7 +247,7 @@ type exhaustObligation struct {
 // mirroring the deferred alias resolution.
 type pendingConstraint struct {
 	name string // the resolved (possibly Go-qualified) constraint name
-	pos  span.Pos
+	pos  int
 }
 
 // obligation records that a (possibly still-unsolved) type must satisfy a
@@ -256,7 +255,7 @@ type pendingConstraint struct {
 type obligation struct {
 	t   types.Type
 	cap *types.Con
-	pos span.Pos
+	pos int
 }
 
 // adtDef is a declared sum type: its parameter variables and ordered variants.
@@ -1120,7 +1119,7 @@ func (c *checker) synthIdent(e *surface.Ident) types.Type {
 // instantiate replaces a scheme's quantified variables with fresh metas and
 // records each variable's bound as an obligation to discharge once the metas are
 // solved (TYPING.md §7, S-Var: Σ;Ξ ⊨ θQ).
-func (c *checker) instantiate(sch *types.Scheme, pos span.Pos) types.Type {
+func (c *checker) instantiate(sch *types.Scheme, pos int) types.Type {
 	t, _ := c.instantiateArgs(sch, pos)
 	return t
 }
@@ -1130,7 +1129,7 @@ func (c *checker) instantiate(sch *types.Scheme, pos span.Pos) types.Type {
 // checking proceeds, so a caller can record them (Info.CallTypeArgs) for codegen
 // to force and emit as explicit Go type arguments. The order matches the Go
 // type-parameter order codegen emits from the same scheme (typeParams).
-func (c *checker) instantiateArgs(sch *types.Scheme, pos span.Pos) (types.Type, []types.Type) {
+func (c *checker) instantiateArgs(sch *types.Scheme, pos int) (types.Type, []types.Type) {
 	if len(sch.Vars) == 0 {
 		return sch.Type, nil
 	}

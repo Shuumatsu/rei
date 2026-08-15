@@ -6,7 +6,6 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
 )
 
@@ -15,7 +14,7 @@ import (
 // and guarding against cycles (`using A<a> = B<a>`, `using B<a> = A<a>`). A body
 // that mentions a type variable that is not one of the alias's parameters is an
 // error (a free variable has no meaning in a transparent alias).
-func (c *checker) resolveAlias(name string, a *aliasInfo, pos span.Pos) types.Type {
+func (c *checker) resolveAlias(name string, a *aliasInfo, pos int) types.Type {
 	if a.target != nil {
 		return a.target
 	}
@@ -47,7 +46,7 @@ func (c *checker) resolveAlias(name string, a *aliasInfo, pos span.Pos) types.Ty
 
 // instantiateAlias expands an alias application `Name<ā>`: it substitutes the
 // alias's parameters with the resolved arguments in its target. Arity is checked.
-func (c *checker) instantiateAlias(name string, params []*types.Var, target types.Type, args []surface.Type, pos span.Pos) types.Type {
+func (c *checker) instantiateAlias(name string, params []*types.Var, target types.Type, args []surface.Type, pos int) types.Type {
 	if len(args) != len(params) {
 		c.bag.Errorf(pos, "type alias %s expects %d type argument(s), found %d", name, len(params), len(args))
 		return target
@@ -62,7 +61,7 @@ func (c *checker) instantiateAlias(name string, params []*types.Var, target type
 	return types.Substitute(target, sub)
 }
 
-func posOf(n surface.Node) span.Pos {
+func posOf(n surface.Node) int {
 	p, _ := n.Span()
 	return p
 }

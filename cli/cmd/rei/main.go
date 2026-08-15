@@ -81,7 +81,8 @@ func lexCommand() *cli.Command {
 				if t.Kind == token.EOF {
 					break
 				}
-				fmt.Printf("%-8s %s\n", t.Pos, t)
+				line, col := file.Position(t.Pos)
+				fmt.Printf("%-8s %s\n", fmt.Sprintf("%d:%d", line, col), t)
 			}
 			if bag.Count() > 0 {
 				fmt.Fprint(os.Stderr, diag.RenderAll(file, bag))

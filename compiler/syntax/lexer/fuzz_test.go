@@ -29,7 +29,7 @@ func FuzzLex(f *testing.F) {
 			t.Fatalf("token stream must end in EOF: %v", toks)
 		}
 		for _, tk := range toks {
-			if tk.Pos.Offset < 0 || tk.End.Offset > len(src) || tk.End.Offset < tk.Pos.Offset {
+			if tk.Pos < 0 || tk.End > len(src) || tk.End < tk.Pos {
 				t.Fatalf("token span out of range: %+v (len=%d)", tk, len(src))
 			}
 		}

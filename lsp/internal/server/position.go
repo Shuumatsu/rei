@@ -1,15 +1,16 @@
 package server
 
 import (
+	"sort"
 	"strings"
 	"unicode/utf8"
 
-	"rei.dev/ir/span"
+	"go.lsp.dev/protocol"
 )
 
 // The LSP protocol measures Position.Character and semantic-token lengths in
 // UTF-16 code units by default (LSP §3.17 "Position"), while rei source
-// positions (span.Pos.Col / Offset) are byte-based. These helpers bridge the
+// positions are byte offsets. These helpers bridge the
 // two encodings so highlighting and hover line up on non-ASCII source.
 
 // utf16Len returns the number of UTF-16 code units in s. Runes outside the BMP
@@ -26,15 +27,43 @@ func utf16Len(s string) uint32 {
 	return n
 }
 
-// utf16Col returns the 0-based LSP Character (UTF-16 code units from the start
-// of the line) for a byte-based source position. span.Pos.Col is 1-based and
-// counted in bytes, which is not what LSP wants on non-ASCII lines.
-func utf16Col(text string, pos span.Pos) uint32 {
-	lineStart := pos.Offset - (pos.Col - 1)
-	end := min(pos.Offset, len(text))
-	if lineStart < 0 || lineStart > end {
-		return 0
+// lineIndex maps a byte offset to a 0-based LSP line. It is built once per text
+// so a per-token conversion does not rescan the file.
+type lineIndex struct {
+	text   string
+	starts []int // starts[i] is the byte offset at which 0-based line i begins
+}
+
+func newLineIndex(text string) *lineIndex {
+	idx := &lineIndex{text: text, starts: []int{0}}
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			idx.starts = append(idx.starts, i+1)
+		}
 	}
+	return idx
+}
+
+// line returns the 0-based LSP line containing offset.
+func (x *lineIndex) line(offset int) uint32 {
+	off := min(max(offset, 0), len(x.text))
+	i := sort.Search(len(x.starts), func(i int) bool { return x.starts[i] > off }) - 1
+	if i < 0 {
+		i = 0
+	}
+	return uint32(i)
+}
+
+// position converts a byte offset to an LSP position.
+func (x *lineIndex) position(offset int) protocol.Position {
+	return protocol.Position{Line: x.line(offset), Character: utf16Col(x.text, offset)}
+}
+
+// utf16Col returns the 0-based LSP Character (UTF-16 code units from the start
+// of the line) for a byte offset into text.
+func utf16Col(text string, offset int) uint32 {
+	end := min(max(offset, 0), len(text))
+	lineStart := strings.LastIndexByte(text[:end], '\n') + 1
 	return utf16Len(text[lineStart:end])
 }
 

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode"
 
-	types "rei.dev/ir/types"
+	types "rei.dev/ir/core/types"
 )
 
 // unreachable reports a codegen invariant violation — a state that core.Lint and

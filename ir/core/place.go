@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"rei.dev/ir/types"
+	"rei.dev/ir/core/types"
 )
 
 // This file is the place and mutability judgment of TYPING.md §10 read over core's

@@ -126,14 +126,11 @@ func TestAudit_NoPanicHoverAndSymbols(t *testing.T) {
 			if _, err := srv.documentSymbol(context.Background(), doc); err != nil {
 				t.Errorf("documentSymbol error: %v", err)
 			}
+			idx := newLineIndex(string(src))
 			for _, tk := range doc.Tokens {
-				line := uint32(0)
-				if tk.Pos.Line > 0 {
-					line = uint32(tk.Pos.Line - 1)
-				}
-				ch := utf16Col(string(src), tk.Pos)
-				if _, err := srv.hover(context.Background(), doc, protocol.Position{Line: line, Character: ch}); err != nil {
-					t.Errorf("hover error at %d:%d: %v", line, ch, err)
+				pos := idx.position(tk.Pos)
+				if _, err := srv.hover(context.Background(), doc, pos); err != nil {
+					t.Errorf("hover error at %d:%d: %v", pos.Line, pos.Character, err)
 				}
 			}
 		})

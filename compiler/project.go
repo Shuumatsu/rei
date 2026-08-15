@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"rei.dev/ir/iface"
-	"rei.dev/ir/span"
 
 	"golang.org/x/mod/modfile"
 
@@ -190,7 +189,7 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 			}
 			dep := buildProjectMode(ctx, sub, false)
 			if ProjectHasErrors(dep) {
-				pr.Bag.Errorf(span.Pos{}, "in-module dependency %q failed to build", ip)
+				pr.Bag.Errorf(0, "in-module dependency %q failed to build", ip)
 				continue
 			}
 			maps.Copy(reiExtern, dep.ifaces) // direct + transitive interfaces
@@ -199,12 +198,12 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 
 	depExtern, depErrs := resolveReiDeps(dir, external)
 	for _, e := range depErrs {
-		pr.Bag.Errorf(span.Pos{}, "%v", e)
+		pr.Bag.Errorf(0, "%v", e)
 	}
 	maps.Copy(reiExtern, depExtern)
 	reiSource, sourceErrs := ctx.sourceInterfaces(dir, external)
 	for _, e := range sourceErrs {
-		pr.Bag.Errorf(span.Pos{}, "%v", e)
+		pr.Bag.Errorf(0, "%v", e)
 	}
 	maps.Copy(reiExtern, reiSource)
 	maps.Copy(pr.ifaces, reiExtern)
@@ -249,9 +248,9 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 	mb := &ModuleBuild{Name: pkgName, GoPath: outPath, File: repFile, Bag: sbag, IsMain: isMain}
 	if !hasErr {
 		if lerr != nil {
-			mb.Bag.Errorf(span.Pos{}, "%v", lerr)
+			mb.Bag.Errorf(0, "%v", lerr)
 		} else if goSrc, cerr := codegen.Translate(cm, pkgName); cerr != nil {
-			mb.Bag.Errorf(span.Pos{}, "%v", cerr)
+			mb.Bag.Errorf(0, "%v", cerr)
 		} else {
 			mb.Go = goSrc
 		}

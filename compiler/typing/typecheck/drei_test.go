@@ -9,7 +9,6 @@ import (
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/types"
 	"rei.dev/ir/iface"
-	"rei.dev/ir/span"
 )
 
 // The checker's half of the interface protocol: that a real module's whole public
@@ -156,7 +155,7 @@ func TestImportInternsVars(t *testing.T) {
 	// Semantic: instantiating yields fn(?m) -> ?m with the SAME fresh meta in both
 	// positions. Without interning, substitution is a no-op and this fails.
 	c := newChecker(&diag.Bag{}, nil)
-	inst := types.Force(c.instantiate(id, span.Pos{}))
+	inst := types.Force(c.instantiate(id, 0))
 	ft, ok := inst.(*types.Fn)
 	if !ok || len(ft.Params) != 1 {
 		t.Fatalf("instantiated identity is not a 1-arg function: %s", inst)

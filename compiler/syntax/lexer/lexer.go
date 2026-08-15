@@ -21,22 +21,19 @@ import (
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/syntax/strlit"
 	"rei.dev/compiler/syntax/token"
-	"rei.dev/ir/span"
 )
 
 // Lexer scans a single source string.
 type Lexer struct {
 	src      string
-	off      int // current byte offset
-	line     int // 1-based
-	col      int // 1-based, in bytes
+	off      int // current byte offset — the only position the lexer tracks
 	bag      *diag.Bag
 	comments []token.Comment // collected comment trivia, in source order
 }
 
 // New returns a Lexer over src reporting into bag.
 func New(src string, bag *diag.Bag) *Lexer {
-	return &Lexer{src: src, off: 0, line: 1, col: 1, bag: bag}
+	return &Lexer{src: src, bag: bag}
 }
 
 // Tokenize scans the whole input, returning the tokens (always ending in EOF)
@@ -62,7 +59,7 @@ func TokenizeWithComments(src string) ([]token.Token, []token.Comment, *diag.Bag
 	return toks, l.comments, bag
 }
 
-func (l *Lexer) pos() span.Pos { return span.Pos{Offset: l.off, Line: l.line, Col: l.col} }
+func (l *Lexer) pos() int { return l.off }
 
 func (l *Lexer) atEnd() bool { return l.off >= len(l.src) }
 
@@ -89,12 +86,6 @@ func (l *Lexer) peek2() byte {
 func (l *Lexer) advance() byte {
 	c := l.src[l.off]
 	l.off++
-	if c == '\n' {
-		l.line++
-		l.col = 1
-	} else {
-		l.col++
-	}
 	return c
 }
 
@@ -105,17 +96,12 @@ func (l *Lexer) decodeRune() (rune, int) {
 	return utf8.DecodeRuneInString(l.src[l.off:])
 }
 
-// advanceRune consumes width bytes of a single rune. Column is advanced by the
-// byte width (not by one), preserving the invariant Offset-(Col-1)==lineStart
-// that the LSP's byte→UTF-16 conversion (lsp position.go) relies on; the
-// canonical span unit is the byte Offset (SYNTAX.md §1: source is UTF-8). It
-// must be called with the width returned by decodeRune at the current cursor.
-func (l *Lexer) advanceRune(width int) {
-	l.off += width
-	l.col += width
-}
+// advanceRune consumes width bytes of a single rune. It must be called with the
+// width returned by decodeRune at the current cursor (SYNTAX.md §1: source is
+// UTF-8).
+func (l *Lexer) advanceRune(width int) { l.off += width }
 
-func (l *Lexer) errorf(start span.Pos, format string, args ...any) {
+func (l *Lexer) errorf(start int, format string, args ...any) {
 	l.bag.Add(diag.Diagnostic{Pos: start, End: l.pos(), Severity: diag.Error, Msg: fmt.Sprintf(format, args...)})
 }
 
@@ -143,7 +129,7 @@ func (l *Lexer) Next() token.Token {
 }
 
 // tok finalizes a token from start to the current position.
-func (l *Lexer) tok(k token.Kind, lit string, start span.Pos) token.Token {
+func (l *Lexer) tok(k token.Kind, lit string, start int) token.Token {
 	return token.Token{Kind: k, Lit: lit, Pos: start, End: l.pos()}
 }
 
@@ -204,7 +190,7 @@ func (l *Lexer) skipBlockComment() {
 	l.comments = append(l.comments, token.Comment{Text: l.src[begin:l.off], Pos: open, End: l.pos()})
 }
 
-func (l *Lexer) scanIdent(start span.Pos) token.Token {
+func (l *Lexer) scanIdent(start int) token.Token {
 	// Raw string: r"…" or r#"…"# — 'r' is an ident start, so disambiguate here.
 	if l.peek() == 'r' && (l.peek2() == '"' || l.peek2() == '#') {
 		return l.scanRawString(start)
@@ -221,7 +207,7 @@ func (l *Lexer) scanIdent(start span.Pos) token.Token {
 	return l.tok(kind, "", start) // keyword: no literal text needed
 }
 
-func (l *Lexer) scanNumber(start span.Pos) token.Token {
+func (l *Lexer) scanNumber(start int) token.Token {
 	begin := l.off
 	kind := token.INT
 
@@ -272,7 +258,7 @@ func (l *Lexer) scanNumber(start span.Pos) token.Token {
 // keeps its INT/FLOAT kind so the parser recovers; reporting here (rather than
 // leaving it to the Go backend, which sees the literal text verbatim) makes the
 // rei front end the single authority on literal validity.
-func (l *Lexer) validateNumber(kind token.Kind, lit string, start span.Pos) {
+func (l *Lexer) validateNumber(kind token.Kind, lit string, start int) {
 	if kind == token.FLOAT {
 		l.validateFloat(lit, start)
 		return
@@ -304,7 +290,7 @@ func (l *Lexer) validateNumber(kind token.Kind, lit string, start span.Pos) {
 // validateFloat checks a float literal's mantissa and exponent (SYNTAX.md §5:
 // dec "." dec exp? | dec exp). A leading zero is harmless in a float, so only the
 // digit runs and a present-but-empty exponent are checked.
-func (l *Lexer) validateFloat(lit string, start span.Pos) {
+func (l *Lexer) validateFloat(lit string, start int) {
 	mantissa := lit
 	if i := strings.IndexAny(lit, "eE"); i >= 0 {
 		mantissa = lit[:i]
@@ -333,7 +319,7 @@ func (l *Lexer) validateFloat(lit string, start span.Pos) {
 // checkDigits reports the first malformed element of a digit run: no digits at
 // all, a digit outside the radix, or a `_` not sitting between two digits
 // (SYNTAX.md §5: `1_000_000`). It returns false when it reported an error.
-func (l *Lexer) checkDigits(body string, valid func(byte) bool, radix string, start span.Pos) bool {
+func (l *Lexer) checkDigits(body string, valid func(byte) bool, radix string, start int) bool {
 	if body == "" {
 		l.errorf(start, "%s literal has no digits", radix)
 		return false
@@ -366,7 +352,7 @@ func (l *Lexer) checkDigits(body string, valid func(byte) bool, radix string, st
 // reporting an unterminated literal (a bare newline or EOF ends it). It returns the
 // verbatim source text (quotes included) and whether the literal closed; escape and
 // content validity are the caller's concern.
-func (l *Lexer) scanQuoted(start span.Pos, quote byte, what string) (lit string, closed bool) {
+func (l *Lexer) scanQuoted(start int, quote byte, what string) (lit string, closed bool) {
 	begin := l.off
 	l.advance() // opening quote
 	for !l.atEnd() {
@@ -390,12 +376,12 @@ func (l *Lexer) scanQuoted(start span.Pos, quote byte, what string) (lit string,
 	return l.src[begin:l.off], false
 }
 
-func (l *Lexer) scanString(start span.Pos) token.Token {
+func (l *Lexer) scanString(start int) token.Token {
 	lit, _ := l.scanQuoted(start, '"', "string literal")
 	return l.tok(token.STRING, lit, start)
 }
 
-func (l *Lexer) scanRawString(start span.Pos) token.Token {
+func (l *Lexer) scanRawString(start int) token.Token {
 	begin := l.off
 	l.advance() // r
 	hashes := 0
@@ -424,7 +410,7 @@ func (l *Lexer) scanRawString(start span.Pos) token.Token {
 
 // scanByte scans a byte literal '…'; when it closes properly, validateByte checks it
 // holds a single character (§5). Escape decoding is deferred to strlit.
-func (l *Lexer) scanByte(start span.Pos) token.Token {
+func (l *Lexer) scanByte(start int) token.Token {
 	lit, closed := l.scanQuoted(start, '\'', "byte literal")
 	if closed {
 		l.validateByte(lit, start)
@@ -437,7 +423,7 @@ func (l *Lexer) scanByte(start span.Pos) token.Token {
 // decodes via strlit, the single source of truth for rei escapes, so an escape
 // such as \n counts as one character, and a zero- or multi-character literal is
 // rejected here rather than surfacing later as a Go error on the verbatim literal.
-func (l *Lexer) validateByte(lit string, start span.Pos) {
+func (l *Lexer) validateByte(lit string, start int) {
 	switch utf8.RuneCountInString(strlit.Decode(lit)) {
 	case 1:
 		// well-formed: exactly one character or escape
@@ -449,7 +435,7 @@ func (l *Lexer) validateByte(lit string, start span.Pos) {
 }
 
 // scanOperator does maximal munch over 3-, 2-, then 1-character operators.
-func (l *Lexer) scanOperator(start span.Pos) token.Token {
+func (l *Lexer) scanOperator(start int) token.Token {
 	switch l.slice(3) {
 	case "..=":
 		return l.op(token.DOTDOTEQ, 3, start)
@@ -513,12 +499,12 @@ func (l *Lexer) scanOperator(start span.Pos) token.Token {
 	r, w := l.decodeRune()
 	if r == utf8.RuneError && w == 1 {
 		l.advanceRune(1)
-		l.errorf(start, "invalid UTF-8 byte 0x%02x", l.src[start.Offset])
-		return l.tok(token.ILLEGAL, l.src[start.Offset:l.off], start)
+		l.errorf(start, "invalid UTF-8 byte 0x%02x", l.src[start])
+		return l.tok(token.ILLEGAL, l.src[start:l.off], start)
 	}
 	l.advanceRune(w)
 	l.errorf(start, "unexpected character %q", string(r))
-	return l.tok(token.ILLEGAL, l.src[start.Offset:l.off], start)
+	return l.tok(token.ILLEGAL, l.src[start:l.off], start)
 }
 
 var singleOps = map[byte]token.Kind{
@@ -536,7 +522,7 @@ func (l *Lexer) slice(n int) string {
 	return l.src[l.off:min(l.off+n, len(l.src))]
 }
 
-func (l *Lexer) op(k token.Kind, n int, start span.Pos) token.Token {
+func (l *Lexer) op(k token.Kind, n int, start int) token.Token {
 	for range n {
 		l.advance()
 	}

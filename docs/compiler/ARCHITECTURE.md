@@ -18,7 +18,7 @@ The representations along that line are one module and the phases are another. `
 | surface IR | `ir/surface`, built by `syntax/parser` | `SYNTAX.md` §9, `SURFACE_IR.md` |
 | types | `typing/types` | `TYPING.md` §2 |
 | checking | `typing/typecheck` | `TYPING.md` |
-| solved types | `ir/types` | `CORE_IR.md` §2 |
+| solved types | `ir/core/types` | `CORE_IR.md` §2 |
 | core IR | `ir/core` | `CORE_IR.md` |
 | elaboration | `typing/elaborate` | `ELABORATION.md` |
 | module interfaces | `ir/iface` | `MODULES.md` §8 |
@@ -51,11 +51,10 @@ The repository is a Go workspace (`go.work`) with **no root module**, so `go bui
 `ir` is grouped by representation and `compiler` by phase. Each grouping is the point: a directory in `ir/` names a thing the compiler passes around, a directory in `compiler/` names a stage of the pipeline.
 
 ```
-ir/              — one module, one package per representation, stdlib-only imports
-  span/            the source extent a surface node covers
-  surface/         the surface IR + its s-expression printer
-  types/           the solved type language
-  core/            the typed core IR + its well-formedness checker
+ir/              — one module, stdlib-only imports
+  surface/         the surface language + its s-expression printer
+  core/            the core language + its well-formedness checker
+    types/           its type language
   iface/           a module's published interface + its .d.rei codec
 
 compiler/
@@ -68,9 +67,9 @@ compiler/
   *.go                                     — the driver (parse → check → elaborate → translate → run)
 ```
 
-**`ir/`** is described by its own `doc.go`. `types` is the solved type language — no unification variable, variables by name — and `core` is the typed calculus over it. `surface` is the node inventory of what the user wrote, with its own operator and literal kinds: a node names a production of `SYNTAX.md` §8, never a token, so no representation knows how a program was tokenized. `iface` is what one compiled package publishes to the next. The internal graph is a forest: `surface` over `span`, `core` and `iface` over `types`.
+**`ir/`** is described by its own `doc.go`. It holds the two languages, and both are **leaves**: nothing reaches out of `surface/` or out of `core/`, and there is no edge between them. `surface` is the node inventory of what the user wrote, with its own operator and literal kinds and a source extent that is a pair of byte offsets — a node names a production of `SYNTAX.md` §8, never a token, and knows nothing of lines. `core` is the typed calculus, with `core/types` its type language (`CORE_IR.md` §2, part of the language rather than a dependency of it; two Go packages because `Var`, `Tuple` and `Con` are each both a term and a type). `iface` is not a language: it is what one compiled package publishes to the next, written in core's types.
 
-**`base/`** is the shared machinery vocabulary: loaded source with a line index, and diagnostics with caret rendering.
+**`base/`** is the shared machinery vocabulary: loaded source with a line index, and diagnostics with caret rendering. `source.File` is the only place a byte offset becomes a line and column, so there is no second copy of that mapping anywhere — a token, a tree node and a diagnostic each carry an offset and nothing more.
 
 **`syntax/`** turns text into the surface IR. `token` is the lexical alphabet, `lexer` and `strlit` produce tokens, and `parser` is recursive-descent with a Pratt expression parser. `parser/operators.go` maps a token to a surface operator, and is the only place the two meet. Hand-written throughout — no parser generator.
 
@@ -85,30 +84,27 @@ compiler/
 A package is either a **representation** — a value with no machinery — or a **phase**. The rule is that a representation names no phase, and the module boundary is where it is stated: every representation lives in `ir`, every phase in `compiler`, and `ir` imports nothing outside itself. A phase may name a representation freely; that is what a representation is for.
 
 ```
-ir         span   types                        (no dependencies)
-           surface → span
-           core    → types
-           iface   → types
+ir         surface   core/types                   (no dependencies)
+           core    → core/types
+           iface   → core/types
 
-compiler   base/source                         (no dependencies)
-           syntax/strlit                       (no dependencies)
-           base/diag        → base/source, ir/span
-           syntax/token     → ir/span
-           syntax/lexer     → base/diag, syntax/{strlit,token}, ir/span
-           syntax/parser    → base/diag, syntax/{lexer,token}, ir/{span,surface}
+compiler   base/source   syntax/{strlit,token}    (no dependencies)
+           base/diag        → base/source
+           syntax/lexer     → base/diag, syntax/{strlit,token}
+           syntax/parser    → base/diag, syntax/{lexer,token}, ir/surface
            stdlib           → syntax/parser, ir/surface
-           typing/types     → ir/types
+           typing/types     → ir/core/types
            ffi              → typing/types, syntax/token
-           typing/typecheck → base/diag, syntax/strlit, typing/types, ffi, stdlib, ir/{iface,span,surface,types}
-           typing/elaborate → base/diag, syntax/strlit, typing/{typecheck,types}, ir/{core,iface,surface,types}
-           backend/codegen  → ir/{core,types}
+           typing/typecheck → base/diag, syntax/strlit, typing/types, ffi, stdlib, ir/{core/types,iface,surface}
+           typing/elaborate → base/diag, syntax/strlit, typing/{typecheck,types}, ir/{core,core/types,iface,surface}
+           backend/codegen  → ir/{core,core/types}
            driver           → everything
 ```
 
 Three properties are load-bearing:
 
-- **`backend/codegen` imports `ir/core` and `ir/types`, and nothing else.** The back end reads core. It sees no surface syntax, no checker, and no solver.
-- **`typing/types` is private to the front end.** `Meta`, unification and substitution live there and reach no IR. The one edge outwards is `types.Solved`, which exports a solved type into `ir/types` and fails on anything unsolved — the door elaboration passes every type through.
+- **`backend/codegen` imports `ir/core` and `ir/core/types`, and nothing else.** The back end reads core. It sees no surface syntax, no checker, and no solver.
+- **`typing/types` is private to the front end.** `Meta`, unification and substitution live there and reach no IR. The one edge outwards is `types.Solved`, which exports a solved type into `ir/core/types` and fails on anything unsolved — the door elaboration passes every type through.
 - **Only `typing/elaborate` names the checker**, because it is the one pass that spans two representations (§4).
 - **`syntax/token` reaches no further than parsing.** The lexer's alphabet is visible to `lexer`, `parser`, `ffi` (which asks whether a Go name is a rei keyword) and the language server (which re-lexes for semantic tokens). Checking and elaboration read operators and literal kinds off the tree, so neither can re-derive a form from how it was spelled.
 
@@ -163,10 +159,10 @@ The end-to-end tier is the load-bearing one: it is the only place `CODEGEN.md` �
 | `ir/surface` | `bootstrap/ast/ast.rei` |
 | `syntax/parser` | `bootstrap/parser/` |
 | `ir/core` | `bootstrap/compiler/core/core.rei` |
-| `ir/types`, `typing/types` | `bootstrap/compiler/types/types.rei` (one module, both roles) |
+| `ir/core/types`, `typing/types` | `bootstrap/compiler/types/types.rei` (one module, both roles) |
 | `backend/codegen` | `bootstrap/compiler/codegen/` |
 
-Both are implementations of one specified language, which makes the correspondence an obligation rather than a convenience — `IR.md` §5. The rei side names its type variables (`Var(String)`, and a `Scheme` whose bounds are keyed by name), which is what `CORE_IR.md` §2.2.4 requires and what `ir/types` now does. `bootstrap/compiler/codegen/FINDINGS.md` records what writing the compiler in rei revealed about rei.
+Both are implementations of one specified language, which makes the correspondence an obligation rather than a convenience — `IR.md` §5. The rei side names its type variables (`Var(String)`, and a `Scheme` whose bounds are keyed by name), which is what `CORE_IR.md` §2.2.4 requires and what `ir/core/types` now does. `bootstrap/compiler/codegen/FINDINGS.md` records what writing the compiler in rei revealed about rei.
 
 ---
 

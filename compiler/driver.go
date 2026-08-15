@@ -16,7 +16,6 @@ import (
 	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
 	"rei.dev/ir/core"
-	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
 )
 
@@ -32,7 +31,7 @@ func load(path string) (*source.File, *surface.Module, *diag.Bag) {
 	bag := &diag.Bag{}
 	src, err := os.ReadFile(path)
 	if err != nil {
-		bag.Errorf(span.Pos{}, "%v", err)
+		bag.Errorf(0, "%v", err)
 		return source.New(path, ""), nil, bag
 	}
 	file := source.New(path, string(src))
@@ -76,12 +75,12 @@ func Build(path string) *Result {
 		return &Result{File: file, Bag: bag}
 	}
 	if lerr != nil {
-		bag.Errorf(span.Pos{}, "%v", lerr)
+		bag.Errorf(0, "%v", lerr)
 		return &Result{File: file, Bag: bag}
 	}
 	goSrc, err := codegen.Translate(cm, corePkgName(cm))
 	if err != nil {
-		bag.Errorf(span.Pos{}, "%v", err)
+		bag.Errorf(0, "%v", err)
 	}
 	return &Result{File: file, Bag: bag, Go: goSrc}
 }

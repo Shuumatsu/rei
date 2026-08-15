@@ -9,7 +9,6 @@ import (
 
 	"rei.dev/compiler/syntax/token"
 	"rei.dev/compiler/typing/typecheck"
-	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
 	"rei.dev/lsp/internal/workspace"
 )
@@ -92,6 +91,7 @@ type absToken struct {
 
 type stBuilder struct {
 	text     string
+	idx      *lineIndex
 	toks     []token.Token
 	comments []token.Comment
 	info     *typecheck.Info // nil when the file did not type-check
@@ -110,6 +110,7 @@ func (s *Server) semanticTokens(ctx context.Context, doc *workspace.Document) (*
 	}
 	b := &stBuilder{
 		text:         doc.Text,
+		idx:          newLineIndex(doc.Text),
 		toks:         doc.Tokens,
 		comments:     doc.Comments,
 		info:         doc.Info,
@@ -118,7 +119,7 @@ func (s *Server) semanticTokens(ctx context.Context, doc *workspace.Document) (*
 	}
 	for _, t := range b.toks {
 		if t.Kind == token.IDENT || t.Kind == token.UIDENT {
-			b.byName[t.Lit] = append(b.byName[t.Lit], t.Pos.Offset)
+			b.byName[t.Lit] = append(b.byName[t.Lit], t.Pos)
 		}
 	}
 	// Layers 2/3 run only over a recovered AST. A malformed partial tree must
@@ -144,10 +145,10 @@ func (b *stBuilder) encode() []uint32 {
 			continue
 		}
 		mods := uint32(0)
-		if r, found := b.roleByOffset[t.Pos.Offset]; found {
+		if r, found := b.roleByOffset[t.Pos]; found {
 			typ, mods = r.typ, r.mods
 		}
-		b.emit(&out, t.Pos, b.slice(t.Pos.Offset, t.End.Offset), typ, mods)
+		b.emit(&out, t.Pos, b.slice(t.Pos, t.End), typ, mods)
 	}
 	for _, c := range b.comments {
 		b.emit(&out, c.Pos, c.Text, stComment, 0)
@@ -174,11 +175,11 @@ func (b *stBuilder) encode() []uint32 {
 
 // emit appends one absToken per source line the raw text covers (LSP forbids a
 // token spanning lines, so multi-line block comments and raw strings are split).
-func (b *stBuilder) emit(out *[]absToken, start span.Pos, raw string, typ, mods uint32) {
+func (b *stBuilder) emit(out *[]absToken, start int, raw string, typ, mods uint32) {
 	if raw == "" {
 		return
 	}
-	line := uint32(start.Line - 1)
+	line := b.idx.line(start)
 	col := utf16Col(b.text, start)
 	segStart := 0
 	for i := 0; i < len(raw); i++ {
@@ -253,8 +254,8 @@ func (b *stBuilder) setRoleAt(off int, typ, mods uint32) {
 	b.roleByOffset[off] = tokenRole{typ, mods}
 }
 
-func startOf(n surface.Node) int { s, _ := n.Span(); return s.Offset }
-func endOf(n surface.Node) int   { _, e := n.Span(); return e.Offset }
+func startOf(n surface.Node) int { s, _ := n.Span(); return s }
+func endOf(n surface.Node) int   { _, e := n.Span(); return e }
 
 // isModuleName reports whether name denotes an importable module (prelude, an
 // imported rei module, or a Go FFI package) rather than a value receiver.
@@ -605,9 +606,9 @@ func (b *stBuilder) walkFieldPat(f *surface.FieldPat) {
 // (Some/None/Ok/Err) carry the defaultLibrary modifier.
 func (b *stBuilder) walkConPath(cp surface.ConPath) {
 	start, _ := cp.Span()
-	nameFrom := start.Offset
+	nameFrom := start
 	if cp.Type != nil {
-		tnFrom := start.Offset
+		tnFrom := start
 		if cp.Type.Module != "" {
 			b.setRole(cp.Type.Module, tnFrom, stNamespace, 0)
 			if off := b.firstAtOrAfter(cp.Type.Module, tnFrom); off >= 0 {

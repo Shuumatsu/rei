@@ -4,31 +4,23 @@ import (
 	"context"
 
 	"go.lsp.dev/protocol"
-	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
 	"rei.dev/lsp/internal/workspace"
 )
-
-func posToProtocol(text string, pos span.Pos) protocol.Position {
-	line := uint32(0)
-	if pos.Line > 0 {
-		line = uint32(pos.Line - 1)
-	}
-	return protocol.Position{Line: line, Character: utf16Col(text, pos)}
-}
 
 func (s *Server) documentSymbol(ctx context.Context, doc *workspace.Document) ([]protocol.DocumentSymbol, error) {
 	if doc.Module == nil {
 		return nil, nil
 	}
+	idx := newLineIndex(doc.Text)
 
 	var symbols []protocol.DocumentSymbol
 
 	for _, decl := range doc.Module.Decls {
 		start, end := decl.Span()
 		rng := protocol.Range{
-			Start: posToProtocol(doc.Text, start),
-			End:   posToProtocol(doc.Text, end),
+			Start: idx.position(start),
+			End:   idx.position(end),
 		}
 
 		switch d := decl.(type) {
@@ -73,8 +65,8 @@ func (s *Server) documentSymbol(ctx context.Context, doc *workspace.Document) ([
 			for _, m := range d.Methods {
 				ms, me := m.Span()
 				mrng := protocol.Range{
-					Start: posToProtocol(doc.Text, ms),
-					End:   posToProtocol(doc.Text, me),
+					Start: idx.position(ms),
+					End:   idx.position(me),
 				}
 				sym.Children = append(sym.Children, protocol.DocumentSymbol{
 					Name:           m.Name,

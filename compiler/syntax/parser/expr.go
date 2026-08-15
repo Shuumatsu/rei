@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"rei.dev/compiler/syntax/token"
-	"rei.dev/ir/span"
 	"rei.dev/ir/surface"
 )
 
@@ -243,7 +242,7 @@ func (p *parser) parseArgs() []surface.Expr {
 
 // parseDowncast parses `as<T>(e)` — the checked downcast of a Dynamic value to a
 // concrete type T, yielding Option<T> (SYNTAX.md §9, FFI.md).
-func (p *parser) parseDowncast(start span.Pos) surface.Expr {
+func (p *parser) parseDowncast(start int) surface.Expr {
 	p.expect(token.AS)
 	p.expect(token.LT)
 	ty := p.parseType()
@@ -343,7 +342,7 @@ func (p *parser) parseAtom() surface.Expr {
 // v1 does not support (an imported type has no value-position reference and no
 // static member). That is reported once, accurately, below, rather than as the
 // misleading "expected UpperIdent" that greedily consuming the "::" produced.
-func (p *parser) parseConstructorAtom(start span.Pos, module string, name token.Token) surface.Expr {
+func (p *parser) parseConstructorAtom(start int, module string, name token.Token) surface.Expr {
 	tn := surface.TypeName{Module: module, Name: name.Lit}
 	tn.NewSpanInto(start, name.End)
 
@@ -374,7 +373,7 @@ func (p *parser) parseConstructorAtom(start span.Pos, module string, name token.
 	return n
 }
 
-func (p *parser) parseDotConstructor(start span.Pos) surface.Expr {
+func (p *parser) parseDotConstructor(start int) surface.Expr {
 	p.advance() // .
 	variant := p.expect(token.UIDENT)
 	con := surface.ConPath{Leading: true, Name: variant.Lit}
@@ -386,7 +385,7 @@ func (p *parser) parseDotConstructor(start span.Pos) surface.Expr {
 // positional `(args)` or a record-form `{ f: e, … }`. The brace form is
 // suppressed in control-flow heads (like a record literal), where `{` opens a
 // block.
-func (p *parser) finishConstructor(start span.Pos, con surface.ConPath) surface.Expr {
+func (p *parser) finishConstructor(start int, con surface.ConPath) surface.Expr {
 	n := &surface.Constructor{Con: con}
 	if p.is(token.LPAREN) {
 		n.HasParens = true
@@ -415,7 +414,7 @@ func (p *parser) parseConFieldInits() []*surface.FieldInit {
 	return fields
 }
 
-func (p *parser) parseRecordLit(start span.Pos, tn surface.TypeName) surface.Expr {
+func (p *parser) parseRecordLit(start int, tn surface.TypeName) surface.Expr {
 	n := &surface.RecordLit{Type: tn}
 	p.expect(token.LBRACE)
 	p.pushSuppress()
@@ -444,7 +443,7 @@ func (p *parser) parseFieldInit() *surface.FieldInit {
 
 // parseParenExpr handles `()` unit, `(e)` grouping, `(e: T)` ascription, and
 // `(e1, e2, …)` tuples (SYNTAX.md §9.4).
-func (p *parser) parseParenExpr(start span.Pos) surface.Expr {
+func (p *parser) parseParenExpr(start int) surface.Expr {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -485,7 +484,7 @@ func (p *parser) parseParenExpr(start span.Pos) surface.Expr {
 	}
 }
 
-func (p *parser) parseListExpr(start span.Pos) surface.Expr {
+func (p *parser) parseListExpr(start int) surface.Expr {
 	p.expect(token.LBRACK)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -507,14 +506,14 @@ func (p *parser) parseListExpr(start span.Pos) surface.Expr {
 }
 
 // parseBraceExpr distinguishes a block `{ … }` from a record update `{ ..base }`.
-func (p *parser) parseBraceExpr(start span.Pos) surface.Expr {
+func (p *parser) parseBraceExpr(start int) surface.Expr {
 	if p.raw(1).Kind == token.DOTDOT {
 		return p.parseRecordUpd(start)
 	}
 	return p.parseBlock()
 }
 
-func (p *parser) parseRecordUpd(start span.Pos) surface.Expr {
+func (p *parser) parseRecordUpd(start int) surface.Expr {
 	p.expect(token.LBRACE)
 	p.pushSuppress()
 	p.expect(token.DOTDOT)
@@ -534,7 +533,7 @@ func (p *parser) parseRecordUpd(start span.Pos) surface.Expr {
 	return n
 }
 
-func (p *parser) parseIf(start span.Pos) surface.Expr {
+func (p *parser) parseIf(start int) surface.Expr {
 	p.expect(token.IF)
 	n := &surface.IfExpr{}
 	if _, ok := p.accept(token.LET); ok {
@@ -556,7 +555,7 @@ func (p *parser) parseIf(start span.Pos) surface.Expr {
 	return n
 }
 
-func (p *parser) parseMatch(start span.Pos) surface.Expr {
+func (p *parser) parseMatch(start int) surface.Expr {
 	p.expect(token.MATCH)
 	n := &surface.MatchExpr{Scrutinee: p.parseExprNoStruct()}
 	p.expect(token.LBRACE)
@@ -603,7 +602,7 @@ func (p *parser) parseArm() *surface.MatchArm {
 	return arm
 }
 
-func (p *parser) parseClosure(start span.Pos) surface.Expr {
+func (p *parser) parseClosure(start int) surface.Expr {
 	n := &surface.Closure{}
 	if _, ok := p.accept(token.OROR); !ok {
 		p.expect(token.PIPE)
@@ -658,15 +657,8 @@ func splitTupleFloat(t token.Token) (lo, hi token.Token, ok bool) {
 	if dot <= 0 || dot >= len(lit)-1 {
 		return token.Token{}, token.Token{}, false // no dot, or an empty integer/fraction part
 	}
-	loPos := t.Pos
-	loEnd := t.Pos
-	loEnd.Offset += dot
-	loEnd.Col += dot
-	hiPos := t.Pos
-	hiPos.Offset += dot + 1
-	hiPos.Col += dot + 1
-	lo = token.Token{Kind: token.INT, Lit: lit[:dot], Pos: loPos, End: loEnd}
-	hi = token.Token{Kind: token.INT, Lit: lit[dot+1:], Pos: hiPos, End: t.End}
+	lo = token.Token{Kind: token.INT, Lit: lit[:dot], Pos: t.Pos, End: t.Pos + dot}
+	hi = token.Token{Kind: token.INT, Lit: lit[dot+1:], Pos: t.Pos + dot + 1, End: t.End}
 	return lo, hi, true
 }
 

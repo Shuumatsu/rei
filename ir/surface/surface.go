@@ -11,26 +11,26 @@
 // grow against a tree that does not churn.
 package surface
 
-import (
-	"rei.dev/ir/span"
-)
-
-// Node is any AST node; every node reports the extent it covers.
+// Node is any AST node; every node reports the extent it covers (SURFACE_IR.md
+// §2.1), as the half-open byte range [Start, End) of the source it was parsed
+// from. An extent is a pair of offsets and nothing else: line and column are a
+// function of an offset and the file's line index, computed where a diagnostic
+// is rendered rather than carried on every node.
 type Node interface {
-	Span() (start, end span.Pos)
+	Span() (start, end int)
 }
 
 // extent is embedded in every node to satisfy Node.
 type extent struct {
-	Start span.Pos
-	End   span.Pos
+	Start int
+	End   int
 }
 
-func (s extent) Span() (span.Pos, span.Pos) { return s.Start, s.End }
+func (s extent) Span() (int, int) { return s.Start, s.End }
 
-// NewSpanInto records the extent on a node (called by the parser once a node's
-// extent is known). It is promoted to every node that embeds span.
-func (s *extent) NewSpanInto(start, end span.Pos) {
+// NewSpanInto records the extent on a node, called by the parser once the node's
+// extent is known. It is promoted to every node that embeds extent.
+func (s *extent) NewSpanInto(start, end int) {
 	s.Start = start
 	s.End = end
 }

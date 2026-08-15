@@ -1,6 +1,6 @@
 package core
 
-import "rei.dev/ir/types"
+import "rei.dev/ir/core/types"
 
 // Expr is a typed core expression. Every node embeds Typed (so Ty() is answered
 // uniformly) and marks itself with isExpr(). The sugar nodes of the surface tree

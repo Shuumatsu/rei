@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"rei.dev/ir/core"
-	"rei.dev/ir/types"
+	"rei.dev/ir/core/types"
 )
 
 // testEnv is a minimal LintEnv: a set of known "Ty.Variant" constructor keys.
@@ -56,7 +56,7 @@ func TestLintCleanModule(t *testing.T) {
 }
 
 // TestLintCatchesViolations: unresolved symbol, nil type, and unknown constructor
-// are each reported. There is no "unsolved metavariable" case to test: ir/types has
+// are each reported. There is no "unsolved metavariable" case to test: ir/core/types has
 // no such form, so CORE_IR.md §3.1's invariant (4) is structural (§2.2.1).
 func TestLintCatchesViolations(t *testing.T) {
 	adt := &types.Con{Name: "Color"}

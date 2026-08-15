@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"rei.dev/compiler/base/source"
-	"rei.dev/ir/span"
 )
 
 // Severity classifies a diagnostic.
@@ -35,11 +34,12 @@ func (s Severity) String() string {
 	}
 }
 
-// Diagnostic is a single problem at a source span. End may be the zero Pos, in
-// which case the caret is a single column at Pos.
+// Diagnostic is a single problem at a source span, as byte offsets into the file
+// it is rendered against. End <= Pos means no span, and the caret is a single
+// column at Pos.
 type Diagnostic struct {
-	Pos      span.Pos
-	End      span.Pos
+	Pos      int
+	End      int
 	Severity Severity
 	Msg      string
 	Notes    []string
@@ -54,19 +54,19 @@ type Bag struct {
 func (b *Bag) Add(d Diagnostic) { b.list = append(b.list, d) }
 
 // Errorf reports an error at a single position.
-func (b *Bag) Errorf(pos span.Pos, format string, args ...any) {
+func (b *Bag) Errorf(pos int, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, Severity: Error, Msg: fmt.Sprintf(format, args...)})
 }
 
 // ErrorAt reports an error spanning [pos, end).
-func (b *Bag) ErrorAt(pos, end span.Pos, format string, args ...any) {
+func (b *Bag) ErrorAt(pos, end int, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, End: end, Severity: Error, Msg: fmt.Sprintf(format, args...)})
 }
 
 // Warnf reports a warning at a single position. A warning does not make a check
 // fail (HasErrors stays false); it surfaces a non-fatal issue such as a dead
 // match arm.
-func (b *Bag) Warnf(pos span.Pos, format string, args ...any) {
+func (b *Bag) Warnf(pos int, format string, args ...any) {
 	b.Add(Diagnostic{Pos: pos, Severity: Warning, Msg: fmt.Sprintf(format, args...)})
 }
 
@@ -105,13 +105,17 @@ func Render(f *source.File, d Diagnostic) string {
 	if f != nil {
 		name = f.Name
 	}
-	fmt.Fprintf(&b, "%s:%s: %s: %s\n", name, d.Pos, d.Severity, d.Msg)
+	line, col := 0, 0
+	if f != nil {
+		line, col = f.Position(d.Pos)
+	}
+	fmt.Fprintf(&b, "%s:%d:%d: %s: %s\n", name, line, col, d.Severity, d.Msg)
 
-	if f != nil && d.Pos.Line >= 1 {
-		line := f.LineText(d.Pos.Line)
-		gutter := fmt.Sprintf("%d", d.Pos.Line)
+	if f != nil {
+		text := f.LineText(line)
+		gutter := fmt.Sprintf("%d", line)
 		pad := strings.Repeat(" ", len(gutter))
-		fmt.Fprintf(&b, "  %s | %s\n", gutter, line)
+		fmt.Fprintf(&b, "  %s | %s\n", gutter, text)
 
 		// The caret prefix is built from the actual source-line prefix so it
 		// lines up under the span in the terminal regardless of tabs or
@@ -119,8 +123,8 @@ func Render(f *source.File, d Diagnostic) string {
 		// tab as a tab (so terminal tab stops match) and replacing every other
 		// rune with a single space. Col is a 1-based byte column (token.go), so
 		// Col-1 is the byte offset of the span within the line.
-		prefix := caretPrefix(line, d.Pos.Col-1)
-		width := caretWidth(line, d)
+		prefix := caretPrefix(text, col-1)
+		width := caretWidth(text, f, d, line, col)
 		caret := prefix + strings.Repeat("^", width)
 		fmt.Fprintf(&b, "  %s | %s\n", pad, caret)
 	}
@@ -160,22 +164,25 @@ func caretPrefix(line string, byteCol int) string {
 // For a span on a single line the width is the rune count between the start and
 // end byte columns. For a multi-line span the underline extends to the end of
 // the first line, rustc-style, since a single caret cannot span lines.
-func caretWidth(line string, d Diagnostic) int {
-	startByte := min(max(d.Pos.Col-1, 0), len(line))
+func caretWidth(text string, f *source.File, d Diagnostic, line, col int) int {
+	startByte := min(max(col-1, 0), len(text))
 
 	endByte := startByte
-	switch {
-	case d.End.Line == d.Pos.Line && d.End.Col > d.Pos.Col:
-		endByte = d.End.Col - 1
-	case d.End.Line > d.Pos.Line:
-		// Multi-line span: underline from the start to end of this line.
-		endByte = len(line)
+	if d.End > d.Pos {
+		endLine, endCol := f.Position(d.End)
+		switch {
+		case endLine == line:
+			endByte = endCol - 1
+		case endLine > line:
+			// Multi-line span: underline from the start to end of this line.
+			endByte = len(text)
+		}
 	}
-	if endByte > len(line) {
-		endByte = len(line)
+	if endByte > len(text) {
+		endByte = len(text)
 	}
 
-	w := max(utf8.RuneCountInString(line[startByte:endByte]), 1)
+	w := max(utf8.RuneCountInString(text[startByte:endByte]), 1)
 	return w
 }
 
@@ -183,7 +190,7 @@ func caretWidth(line string, d Diagnostic) int {
 func RenderAll(f *source.File, b *Bag) string {
 	ds := append([]Diagnostic(nil), b.list...)
 	sort.SliceStable(ds, func(i, j int) bool {
-		return ds[i].Pos.Offset < ds[j].Pos.Offset
+		return ds[i].Pos < ds[j].Pos
 	})
 	var out strings.Builder
 	for _, d := range ds {

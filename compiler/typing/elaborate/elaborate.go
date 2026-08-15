@@ -14,9 +14,9 @@ import (
 	"rei.dev/compiler/typing/typecheck"
 	chk "rei.dev/compiler/typing/types"
 	"rei.dev/ir/core"
+	"rei.dev/ir/core/types"
 	"rei.dev/ir/iface"
 	"rei.dev/ir/surface"
-	"rei.dev/ir/types"
 )
 
 // Elaborate is the surface→core half of the pipeline (docs/spec/ELABORATION.md):

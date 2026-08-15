@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rei.dev/ir/types"
+	"rei.dev/ir/core/types"
 )
 
 // .d.rei is the serialized public interface of a compiled rei module. It lets a
@@ -14,7 +14,7 @@ import (
 //
 // The codec is a total isomorphism over *Module: Emit serializes the whole interface
 // and Load reconstructs an equal one, with `decode ∘ encode = identity`
-// (TestDReiRoundTrip). Encoding cannot fail — ir/types is sealed and holds no
+// (TestDReiRoundTrip). Encoding cannot fail — ir/core/types is sealed and holds no
 // unrepresentable form — so Emit returns no error.
 //
 // Every encode/decode pair below is a pure function over the S-expression data model
@@ -608,7 +608,7 @@ func decodeRecv(s string) Receiver {
 
 // encodeType serializes a type: a base or nullary constructor is a bare atom, a type
 // variable is `(var Name)`, and compound types are tagged forms. It is total — every
-// form of ir/types has an encoding — which is what makes Emit infallible.
+// form of ir/core/types has an encoding — which is what makes Emit infallible.
 func encodeType(t types.Type) sexpr {
 	switch t := t.(type) {
 	case *types.Con:
@@ -629,7 +629,7 @@ func encodeType(t types.Type) sexpr {
 	case *types.Var:
 		return sl(sa("var"), sa(t.Name))
 	default:
-		return sa("Unit") // an absent type; ir/types has no other inhabitant
+		return sa("Unit") // an absent type; ir/core/types has no other inhabitant
 	}
 }
 

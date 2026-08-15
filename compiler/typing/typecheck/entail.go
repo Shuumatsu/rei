@@ -2,7 +2,6 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/span"
 )
 
 // Bound entailment Σ;Ξ ⊨ τ : κ (TYPING.md §5): "type τ has capability κ".
@@ -140,7 +139,7 @@ func (c *checker) conParamBounds(name string) [][]*types.Con {
 // checkConWF discharges a type constructor's parameter bounds for its arguments
 // (WF-Con, TYPING.md §4). A failure names the capability and the offending
 // argument so the message points at the missing `where`.
-func (c *checker) checkConWF(name string, args []types.Type, pos span.Pos) {
+func (c *checker) checkConWF(name string, args []types.Type, pos int) {
 	bounds := c.conParamBounds(name)
 	for i, caps := range bounds {
 		if i >= len(args) {

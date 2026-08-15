@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"rei.dev/ir/core"
-	typesys "rei.dev/ir/types"
+	typesys "rei.dev/ir/core/types"
 )
 
 // Translate lowers a typed core module to Go source — the ⟦·⟧ of

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"rei.dev/compiler/base/source"
 	"rei.dev/compiler/syntax/token"
 )
 
@@ -149,17 +150,21 @@ func TestUnitVsTuple(t *testing.T) {
 }
 
 func TestPositionsAndSpans(t *testing.T) {
-	toks, _ := Tokenize("a\n  bb")
-	if toks[0].Pos.Line != 1 || toks[0].Pos.Col != 1 {
-		t.Fatalf("a at %s, want 1:1", toks[0].Pos)
+	const src = "a\n  bb"
+	toks, _ := Tokenize(src)
+	f := source.New("t.rei", src)
+	// A token carries a byte offset; the file's line index is what turns one into
+	// a line and column, and it is the only thing that does.
+	if l, c := f.Position(toks[0].Pos); l != 1 || c != 1 {
+		t.Fatalf("a at %d:%d, want 1:1", l, c)
 	}
-	// toks: IDENT(a) IDENT(bb) EOF — newlines are trivia, but advance() still
-	// tracks line/col off the `\n`, so bb reports line 2.
-	if toks[1].Kind != token.IDENT || toks[1].Pos.Line != 2 || toks[1].Pos.Col != 3 {
-		t.Fatalf("bb at %s (%s), want 2:3", toks[1].Pos, toks[1].Kind)
+	// toks: IDENT(a) IDENT(bb) EOF — newlines are trivia, so bb is the second token
+	// and sits on line 2.
+	if l, c := f.Position(toks[1].Pos); toks[1].Kind != token.IDENT || l != 2 || c != 3 {
+		t.Fatalf("bb at %d:%d (%s), want 2:3", l, c, toks[1].Kind)
 	}
-	if toks[1].End.Col != 5 { // "bb" spans cols 3..5
-		t.Fatalf("bb end col %d, want 5", toks[1].End.Col)
+	if _, c := f.Position(toks[1].End); c != 5 { // "bb" spans cols 3..5
+		t.Fatalf("bb end col %d, want 5", c)
 	}
 }
 
@@ -197,8 +202,8 @@ func TestNonASCIIIdentPolicy(t *testing.T) {
 		t.Errorf("token 1 = %v, want ILLEGAL(%q)", il, "é")
 	}
 	// The ILLEGAL span covers the full 2-byte rune (offsets 3..5), not a half rune.
-	if il.Pos.Offset != 3 || il.End.Offset != 5 {
-		t.Errorf("ILLEGAL span = [%d,%d), want [3,5)", il.Pos.Offset, il.End.Offset)
+	if il.Pos != 3 || il.End != 5 {
+		t.Errorf("ILLEGAL span = [%d,%d), want [3,5)", il.Pos, il.End)
 	}
 	ds := bag.All()
 	if len(ds) != 1 {
@@ -207,8 +212,8 @@ func TestNonASCIIIdentPolicy(t *testing.T) {
 	if !strings.Contains(ds[0].Msg, `"é"`) {
 		t.Errorf("diagnostic %q should name the real rune é", ds[0].Msg)
 	}
-	if ds[0].Pos.Offset != 3 || ds[0].End.Offset != 5 {
-		t.Errorf("diagnostic span = [%d,%d), want [3,5)", ds[0].Pos.Offset, ds[0].End.Offset)
+	if ds[0].Pos != 3 || ds[0].End != 5 {
+		t.Errorf("diagnostic span = [%d,%d), want [3,5)", ds[0].Pos, ds[0].End)
 	}
 }
 
@@ -221,8 +226,8 @@ func TestNonASCIIInsideIdentAndMultibyte(t *testing.T) {
 	if len(toks) != 3 || toks[0].Kind != token.IDENT || toks[1].Kind != token.ILLEGAL || toks[2].Kind != token.IDENT {
 		t.Fatalf("got %v, want IDENT ILLEGAL IDENT", toks)
 	}
-	if toks[1].Pos.Offset != 1 || toks[1].End.Offset != 4 {
-		t.Errorf("ILLEGAL span = [%d,%d), want [1,4) (3-byte rune)", toks[1].Pos.Offset, toks[1].End.Offset)
+	if toks[1].Pos != 1 || toks[1].End != 4 {
+		t.Errorf("ILLEGAL span = [%d,%d), want [1,4) (3-byte rune)", toks[1].Pos, toks[1].End)
 	}
 	if n := len(bag.All()); n != 1 {
 		t.Fatalf("got %d diagnostics, want 1", n)
@@ -237,8 +242,8 @@ func TestInvalidUTF8Resyncs(t *testing.T) {
 	if len(toks) != 3 || toks[1].Kind != token.ILLEGAL {
 		t.Fatalf("got %v, want IDENT ILLEGAL IDENT", toks)
 	}
-	if toks[1].Pos.Offset != 1 || toks[1].End.Offset != 2 {
-		t.Errorf("ILLEGAL span = [%d,%d), want [1,2)", toks[1].Pos.Offset, toks[1].End.Offset)
+	if toks[1].Pos != 1 || toks[1].End != 2 {
+		t.Errorf("ILLEGAL span = [%d,%d), want [1,2)", toks[1].Pos, toks[1].End)
 	}
 	if toks[2].Kind != token.IDENT || toks[2].Lit != "y" {
 		t.Errorf("lexer should resync to `y` after the bad byte, got %v", toks[2])

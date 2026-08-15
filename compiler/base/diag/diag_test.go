@@ -5,14 +5,13 @@ import (
 	"testing"
 
 	"rei.dev/compiler/base/source"
-	"rei.dev/ir/span"
 )
 
 func TestRenderCaret(t *testing.T) {
 	f := source.New("ex.rei", "let x = 1\nlet y = $\n")
 	d := Diagnostic{
-		Pos:      span.Pos{Offset: 18, Line: 2, Col: 9},
-		End:      span.Pos{Offset: 19, Line: 2, Col: 10},
+		Pos:      18,
+		End:      19,
 		Severity: Error,
 		Msg:      "unexpected character '$'",
 		Notes:    []string{"only the operators in §6 are valid here"},
@@ -71,8 +70,8 @@ func TestRenderCaretTab(t *testing.T) {
 	// "fn main() {\n\tlet x = $\n}\n" — the '$' is on line 2, after a tab.
 	f := source.New("ex.rei", "fn main() {\n\tlet x = $\n}\n")
 	d := Diagnostic{
-		Pos:      span.Pos{Offset: 21, Line: 2, Col: 10},
-		End:      span.Pos{Offset: 22, Line: 2, Col: 11},
+		Pos:      21,
+		End:      22,
 		Severity: Error,
 		Msg:      "unexpected character '$'",
 	}
@@ -101,8 +100,8 @@ func TestRenderCaretMultibyte(t *testing.T) {
 	// past the rune count; the caret must still sit under '$'.
 	f := source.New("ex.rei", "let café = $\n")
 	d := Diagnostic{
-		Pos:      span.Pos{Offset: 12, Line: 1, Col: 13},
-		End:      span.Pos{Offset: 13, Line: 1, Col: 14},
+		Pos:      12,
+		End:      13,
 		Severity: Error,
 		Msg:      "unexpected character '$'",
 	}
@@ -124,8 +123,8 @@ func TestRenderCaretMultibyte(t *testing.T) {
 func TestRenderCaretMultibyteSpanWidth(t *testing.T) {
 	f := source.New("ex.rei", "let café = 1\n")
 	d := Diagnostic{
-		Pos:      span.Pos{Offset: 4, Line: 1, Col: 5},  // start of café
-		End:      span.Pos{Offset: 9, Line: 1, Col: 10}, // one past café
+		Pos:      4, // start of café
+		End:      9, // one past café
 		Severity: Error,
 		Msg:      "unused binding",
 	}
@@ -143,8 +142,8 @@ func TestRenderCaretMultiLine(t *testing.T) {
 	// span: foo( ... baz) across lines 1..3.
 	f := source.New("ex.rei", "let x = foo(\n  bar,\n  baz)\n")
 	d := Diagnostic{
-		Pos:      span.Pos{Offset: 8, Line: 1, Col: 9},  // start of foo
-		End:      span.Pos{Offset: 26, Line: 3, Col: 7}, // one past baz)
+		Pos:      8,  // start of foo
+		End:      26, // one past baz)
 		Severity: Error,
 		Msg:      "call spans multiple lines",
 	}
@@ -183,8 +182,8 @@ func pickLines(rendered, marker string) (srcLine, caretLine string) {
 func TestBagErrorsAndSort(t *testing.T) {
 	f := source.New("ex.rei", "abc\n")
 	var b Bag
-	b.Errorf(span.Pos{Offset: 2, Line: 1, Col: 3}, "second")
-	b.Errorf(span.Pos{Offset: 0, Line: 1, Col: 1}, "first")
+	b.Errorf(2, "second")
+	b.Errorf(0, "first")
 	if !b.HasErrors() || b.Count() != 2 {
 		t.Fatalf("expected 2 errors, got %d (hasErrors=%v)", b.Count(), b.HasErrors())
 	}

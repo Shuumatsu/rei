@@ -1,7 +1,7 @@
 // Package iface is a compiled rei module's public interface: the separate-compilation
 // protocol of MODULES.md §8, and the model the `.d.rei` codec (drei.go) encodes.
 //
-// It is a protocol package over ir/types, so an interface is a finished value: no
+// It is a protocol package over ir/core/types, so an interface is a finished value: no
 // unification variable, and a type parameter identified by name rather than by
 // pointer. That is what lets the driver and the language server orchestrate a build
 // against a dependency's interface without importing the type checker, and what
@@ -11,7 +11,7 @@
 // from a checked package, and consumes one when surfacing an import.
 package iface
 
-import "rei.dev/ir/types"
+import "rei.dev/ir/core/types"
 
 // Module is the complete `pub` surface of a compiled rei module together with the Go
 // binding the driver assigns it. It is the single canonical model: produced once,
