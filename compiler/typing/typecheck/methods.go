@@ -4,8 +4,8 @@ import (
 	"strings"
 
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
 )
 
 // This file handles interfaces, impl blocks, methods, and `derive` (TYPING.md
@@ -25,7 +25,7 @@ type ifaceDef struct {
 // types, which may mention the owner type's parameters).
 type methodInfo struct {
 	name   string
-	recv   ast.Receiver
+	recv   surface.Receiver
 	params []types.Type
 	result types.Type
 	// tparams are a method's own type parameters — type variables in its signature
@@ -40,7 +40,7 @@ type methodInfo struct {
 // Collection
 // ---------------------------------------------------------------------------
 
-func (c *checker) collectInterface(id *ast.InterfaceDecl) {
+func (c *checker) collectInterface(id *surface.InterfaceDecl) {
 	params, byName := varsOf(id.Params)
 	c.tvars = byName
 	c.xi = nil
@@ -69,7 +69,7 @@ func (c *checker) collectInterface(id *ast.InterfaceDecl) {
 	c.ifaces[id.Name] = def
 }
 
-func (c *checker) collectImpl(id *ast.ImplDecl) {
+func (c *checker) collectImpl(id *surface.ImplDecl) {
 	owner := id.Type.Name
 	// Orphan rule (Go's): methods may be added only to a type declared in this
 	// module. A foreign or undeclared owner has no struct/interface to attach to.
@@ -117,7 +117,7 @@ func (c *checker) collectImpl(id *ast.ImplDecl) {
 // its signature (parameters then result) that are not the owner's, in first-
 // occurrence order. They are fresh, unbounded rigid vars — a method declares no
 // `where` clause, so a generic method's parameters carry the `any` constraint.
-func (c *checker) methodTypeParams(ownerByName map[string]*types.Var, m *ast.Method) ([]*types.Var, map[string]*types.Var) {
+func (c *checker) methodTypeParams(ownerByName map[string]*types.Var, m *surface.Method) ([]*types.Var, map[string]*types.Var) {
 	var names []string
 	seen := map[string]bool{}
 	add := func(n string) {
@@ -164,7 +164,7 @@ func mergeVars(a, b map[string]*types.Var) map[string]*types.Var {
 // may be generic — they lower to a free function; see collectImpl / CODEGEN.md
 // §3.) The check keeps the error early and specific instead of letting a stray
 // rigid variable surface as a confusing downstream mismatch.
-func (c *checker) rejectMethodTypeVars(allowed map[string]*types.Var, params []*ast.Param, result ast.Type, node ast.Node, owner, method string) {
+func (c *checker) rejectMethodTypeVars(allowed map[string]*types.Var, params []*surface.Param, result surface.Type, node surface.Node, owner, method string) {
 	seen := map[string]bool{}
 	var bad []string
 	add := func(name string) {
@@ -185,7 +185,7 @@ func (c *checker) rejectMethodTypeVars(allowed map[string]*types.Var, params []*
 		method, owner, strings.Join(bad, ", "), owner)
 }
 
-func (c *checker) resolveParams(ps []*ast.Param) []types.Type {
+func (c *checker) resolveParams(ps []*surface.Param) []types.Type {
 	out := make([]types.Type, len(ps))
 	for i, p := range ps {
 		out[i] = c.resolveType(p.Type)
@@ -223,7 +223,7 @@ func (c *checker) ownerParams(name string) (vars []*types.Var, byName map[string
 // owner's own names, so a non-generic `impl Point` and the parameter-less form still
 // resolve. It is pure — the arity check is reported once by collectImpl (both
 // collectImpl and checkImpl call this, so reporting here would double the error).
-func (c *checker) implTVars(id *ast.ImplDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]*types.Con) {
+func (c *checker) implTVars(id *surface.ImplDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]*types.Con) {
 	vars, byName, bounds = c.ownerParams(id.Type.Name)
 	if len(id.Params) == 0 {
 		return vars, byName, bounds
@@ -254,10 +254,10 @@ func varsOf(names []string) ([]*types.Var, map[string]*types.Var) {
 // Go has no generic ordering. derive(Eq)/Show/Hash/Clone have generic runtimes
 // (reflect / reiShow), so they impose no field obligation. Run after collect, when
 // every type's fields and derives are recorded (a field may be a forward type).
-func (c *checker) validateDerives(m *ast.Module) {
+func (c *checker) validateDerives(m *surface.Module) {
 	ordCon := &types.Con{Name: capOrd}
 	for _, d := range m.Decls {
-		td, ok := d.(*ast.TypeDecl)
+		td, ok := d.(*surface.TypeDecl)
 		if !ok || !derivesName(td, capOrd) {
 			continue
 		}
@@ -273,7 +273,7 @@ func (c *checker) validateDerives(m *ast.Module) {
 }
 
 // derivesName reports whether a type declaration derives capability `name`.
-func derivesName(td *ast.TypeDecl, name string) bool {
+func derivesName(td *surface.TypeDecl, name string) bool {
 	for _, d := range td.Derives {
 		if d == name {
 			return true
@@ -298,7 +298,7 @@ func (c *checker) declFieldTypes(name string) (fields []types.Type) {
 }
 
 // recordDerives notes a type's derived capabilities (TYPING.md §5 derive table).
-func (c *checker) recordDerives(td *ast.TypeDecl) {
+func (c *checker) recordDerives(td *surface.TypeDecl) {
 	if len(td.Derives) == 0 {
 		return
 	}
@@ -322,7 +322,7 @@ func (c *checker) recordDerives(td *ast.TypeDecl) {
 // Checking (pass 2)
 // ---------------------------------------------------------------------------
 
-func (c *checker) checkImpl(id *ast.ImplDecl) {
+func (c *checker) checkImpl(id *surface.ImplDecl) {
 	owner := id.Type.Name
 	params, byName, bounds := c.implTVars(id)
 	c.tvars = byName
@@ -349,15 +349,15 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 		exhaustStart := len(c.exhaustObligs)
 		c.pushScope()
 		switch {
-		case mi.recv == ast.RecvNone:
+		case mi.recv == surface.RecvNone:
 			// An associated function has no receiver — bind no `self`.
 		case isADT:
 			// An ADT compiles to a Go interface, which is already a reference, so
 			// `self` is the interface value regardless of the declared receiver.
 			c.bind("self", self, false)
-		case mi.recv == ast.RecvRef:
+		case mi.recv == surface.RecvRef:
 			c.bind("self", &types.Ref{Elem: self}, false)
-		case mi.recv == ast.RecvRefMut:
+		case mi.recv == surface.RecvRefMut:
 			c.bind("self", &types.Ref{Mut: true, Elem: self}, false)
 		default:
 			c.bind("self", self, false)
@@ -385,7 +385,7 @@ func (c *checker) checkImpl(id *ast.ImplDecl) {
 // must be an interface, and embedding must be acyclic (a cycle has no finite
 // method set). The methodSet `seen` guard already prevents nontermination; this
 // turns a cycle into a precise error.
-func (c *checker) checkInterfaceEmbeds(id *ast.InterfaceDecl) {
+func (c *checker) checkInterfaceEmbeds(id *surface.InterfaceDecl) {
 	def := c.ifaces[id.Name]
 	if def == nil {
 		return
@@ -426,8 +426,8 @@ func (c *checker) embedReaches(from, target string, seen map[string]bool) bool {
 // a Con: its name plus resolved type arguments (under the current c.tvars). A
 // built-in capability (Comparable…Clone) has no arguments; a generic interface
 // like Iterator<a> carries them.
-func (c *checker) resolveConstraint(t ast.Type) *types.Con {
-	nt, ok := t.(*ast.NamedType)
+func (c *checker) resolveConstraint(t surface.Type) *types.Con {
+	nt, ok := t.(*surface.NamedType)
 	if !ok {
 		c.bag.Errorf(posOf(t), "invalid constraint")
 		return &types.Con{Name: "Invalid"}
@@ -457,7 +457,7 @@ func (c *checker) resolveConstraint(t ast.Type) *types.Con {
 // existence half is deferred to validateConstraints (run after collect, once every
 // interface — local, imported, or qualified — is registered), mirroring the
 // deferred alias resolution.
-func (c *checker) resolveWhereConstraint(t ast.Type) *types.Con {
+func (c *checker) resolveWhereConstraint(t surface.Type) *types.Con {
 	con := c.resolveConstraint(t)
 	c.pendingConstr = append(c.pendingConstr, pendingConstraint{name: con.Name, pos: posOf(t)})
 	return con
@@ -596,20 +596,20 @@ func substTypes(ts []types.Type, sub map[*types.Var]types.Type) []types.Type {
 // Method calls (S-Method, with auto-ref/deref)
 // ---------------------------------------------------------------------------
 
-func (c *checker) synthMethodCall(e *ast.MethodCall) types.Type {
+func (c *checker) synthMethodCall(e *surface.MethodCall) types.Type {
 	// `Type.fn(ā)` where the receiver is a bare type name is a *static* call — an
 	// associated function, or a method called with its receiver as the first
 	// argument (uniform function call). The parser builds `Type.fn` as a method call
 	// on the bare "constructor" `Type`, so intercept it before the receiver (a
 	// non-constructor) is synthesized.
-	if con, ok := e.Recv.(*ast.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
+	if con, ok := e.Recv.(*surface.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
 		len(con.Args) == 0 && len(con.Fields) == 0 &&
 		(c.records[con.Con.Name] != nil || c.adts[con.Con.Name] != nil) {
 		return c.synthStaticCall(con.Con.Name, e)
 	}
 	// `mod.fn(ā)` on a prelude module or imported package is a foreign/module
 	// call, not a method.
-	if id, ok := e.Recv.(*ast.Ident); ok {
+	if id, ok := e.Recv.(*surface.Ident); ok {
 		if _, bound := c.lookup(id.Name); !bound {
 			if isModule(id.Name) {
 				return c.synthModuleCall(id.Name, e)
@@ -649,7 +649,7 @@ func (c *checker) synthMethodCall(e *ast.MethodCall) types.Type {
 	}
 
 	// A &mut self method requires the receiver to be a mutable place (auto-&mut).
-	if mi.recv == ast.RecvRefMut {
+	if mi.recv == surface.RecvRefMut {
 		if _, isRef := recvT.(*types.Ref); !isRef {
 			if mutable, isPlace := c.placeMut(e.Recv); !isPlace || !mutable {
 				c.bag.Errorf(posOf(e), "method %q needs `&mut self`, but the receiver is not a mutable place", e.Name)
@@ -688,7 +688,7 @@ func (c *checker) synthMethodCall(e *ast.MethodCall) types.Type {
 // member's own — over `fn(receiver?, params) -> result`, with the receiver
 // prepended for a method. The owner's parameters are inferred from the arguments
 // (the receiver for a method; the surrounding context for an associated function).
-func (c *checker) synthStaticCall(owner string, e *ast.MethodCall) types.Type {
+func (c *checker) synthStaticCall(owner string, e *surface.MethodCall) types.Type {
 	mi := c.methods[owner][e.Name]
 	if mi == nil {
 		c.bag.Errorf(posOf(e), "type %s has no associated function or method %q", owner, e.Name)
@@ -715,7 +715,7 @@ func (c *checker) synthStaticCall(owner string, e *ast.MethodCall) types.Type {
 // first parameter). It is the same scheme synthStaticCall applies; here the call is
 // absent, so the function itself is the result, and any unsolved owner/method type
 // parameters are fixed by the expected type (Sub) — like any generic value.
-func (c *checker) synthStaticMemberValue(owner string, e *ast.FieldAccess) types.Type {
+func (c *checker) synthStaticMemberValue(owner string, e *surface.FieldAccess) types.Type {
 	mi := c.methods[owner][e.Name]
 	if mi == nil {
 		c.bag.Errorf(posOf(e), "type %s has no method or associated function %q", owner, e.Name)
@@ -739,9 +739,9 @@ func (c *checker) synthStaticMemberValue(owner string, e *ast.FieldAccess) types
 func (c *checker) staticMemberScheme(owner string, mi *methodInfo) *types.Scheme {
 	ownerVars, _, ownerBounds := c.ownerParams(owner)
 	params := mi.params
-	if mi.recv != ast.RecvNone {
+	if mi.recv != surface.RecvNone {
 		self := types.Type(&types.Con{Name: owner, Args: varsAsTypes(ownerVars)})
-		if mi.recv == ast.RecvRefMut {
+		if mi.recv == surface.RecvRefMut {
 			self = &types.Ref{Mut: true, Elem: self}
 		}
 		params = append([]types.Type{self}, mi.params...)
@@ -763,7 +763,7 @@ func varsAsTypes(vs []*types.Var) []types.Type {
 // generic interface (`where v: Iterator<a>`); its method set is instantiated at
 // the bound's type arguments, so the method signature is concrete. The call
 // lowers to a Go method call on the constrained type parameter.
-func (c *checker) synthVarMethodCall(v *types.Var, e *ast.MethodCall) types.Type {
+func (c *checker) synthVarMethodCall(v *types.Var, e *surface.MethodCall) types.Type {
 	for _, cap := range c.xi[v] {
 		ms := c.methodSet(cap.Name, cap.Args)
 		if ms == nil {
@@ -793,7 +793,7 @@ func (c *checker) synthVarMethodCall(v *types.Var, e *ast.MethodCall) types.Type
 // interface's full method set (including embedded interfaces) instantiated at the
 // value's type arguments. This is dynamic dispatch — the runtime is a Go method
 // call on the boxed interface.
-func (c *checker) synthIfaceMethodCall(con *types.Con, e *ast.MethodCall) types.Type {
+func (c *checker) synthIfaceMethodCall(con *types.Con, e *surface.MethodCall) types.Type {
 	for _, mi := range c.methodSet(con.Name, con.Args) {
 		if mi.name != e.Name {
 			continue
@@ -812,7 +812,7 @@ func (c *checker) synthIfaceMethodCall(con *types.Con, e *ast.MethodCall) types.
 // against the surfaced method signature (mirrors synthFFICall; the receiver is
 // implicit and Go auto-addresses it). Its result carries the same boundary
 // marshaling as a foreign function result (e.g. a (T, error) method → Result).
-func (c *checker) synthForeignMethodCall(ft *ffi.ForeignType, e *ast.MethodCall) types.Type {
+func (c *checker) synthForeignMethodCall(ft *ffi.ForeignType, e *surface.MethodCall) types.Type {
 	sig, ok := ft.Methods[e.Name]
 	if !ok {
 		c.bag.Errorf(posOf(e), "type %s has no method %q", ft.Name, e.Name)

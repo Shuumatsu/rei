@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/base/token"
+	"rei.dev/ir/token"
 )
 
 // Severity classifies a diagnostic.

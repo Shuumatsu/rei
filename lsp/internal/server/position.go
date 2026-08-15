@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"rei.dev/compiler/base/token"
+	"rei.dev/ir/token"
 )
 
 // The LSP protocol measures Position.Character and semantic-token lengths in

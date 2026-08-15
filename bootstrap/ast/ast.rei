@@ -1,5 +1,5 @@
 // Package ast is the rei-authored surface syntax model used by the
-// self-bootstrap parser. It is semantically equivalent to syntax/ast while
+// self-bootstrap parser. It is semantically equivalent to ir/surface while
 // using ADTs and Option instead of Go interfaces, nils, and presence flags.
 // It is the fidelity layer (SYNTAX.md); elaboration lowers it to the typed
 // core calculus in package core (docs/compiler/IR.md).

@@ -13,7 +13,7 @@ import (
 
 // ident builds a Go identifier node. It is also used to splice a small amount of
 // verbatim Go text into the tree (e.g. the Unit type's `struct{}`), since
-// go/printer emits an *ast.Ident's name verbatim.
+// go/printer emits an *surface.Ident's name verbatim.
 func ident(name string) *goast.Ident { return goast.NewIdent(name) }
 
 // sel builds the selector expression x.name.

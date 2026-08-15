@@ -158,11 +158,12 @@ VSCode extension additionally needs Node.js if you want to package it.
 ### Workspace shape
 
 The repo is a **multi-module Go workspace** (`go.work`) with **no root module** —
-`go build ./...` from the repository root does *not* work. There are three
+`go build ./...` from the repository root does *not* work. There are four
 modules:
 
 ```
-compiler/   rei.dev/compiler   the whole compiler, plus the driver
+ir/         rei.dev/ir         the representations: token, surface, types, core, iface
+compiler/   rei.dev/compiler   the phases that produce and consume them, plus the driver
 cli/        rei.dev/cli        the `rei` binary (cli/cmd/rei)
 lsp/        rei.dev/lsp        the `reilsp` language server (lsp/cmd/reilsp)
 ```
@@ -176,10 +177,12 @@ docs/              spec (normative), compiler design, deprecated drafts
 examples/          one .rei program per feature (+ calc/, a directory project)
 ```
 
-`compiler/` is organized by pipeline phase — `base/`, `syntax/`, `typing/`,
-`ir/`, `backend/`, `ffi/`, `stdlib/`. The package-level map, the dependency
-graph, and which package implements which part of the spec are in
-[`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md).
+`ir/` holds one package per representation and imports nothing outside the
+standard library, so a representation can be built, held, encoded and compared
+without a phase's mutable state. `compiler/` is organized by pipeline phase —
+`base/`, `syntax/`, `typing/`, `backend/`, `ffi/`, `stdlib/`. The package-level
+map, the dependency graph, and which package implements which part of the spec
+are in [`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md).
 
 ### Build, test, vet
 

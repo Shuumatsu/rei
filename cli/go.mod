@@ -6,6 +6,7 @@ require (
 	github.com/rogpeppe/go-internal v1.15.0
 	github.com/urfave/cli/v3 v3.10.0
 	rei.dev/compiler v0.0.0
+	rei.dev/ir v0.0.0
 )
 
 require (
@@ -16,3 +17,5 @@ require (
 )
 
 replace rei.dev/compiler => ../compiler
+
+replace rei.dev/ir => ../ir

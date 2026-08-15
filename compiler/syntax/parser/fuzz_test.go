@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/ir/surface"
 )
 
 // FuzzParse asserts the parser never panics and always terminates on arbitrary
@@ -30,6 +30,6 @@ func FuzzParse(f *testing.F) {
 		if mod == nil {
 			t.Fatal("Parse returned a nil module")
 		}
-		_ = ast.Print(mod)
+		_ = surface.Print(mod)
 	})
 }

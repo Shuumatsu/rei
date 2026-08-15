@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/compiler/base/token"
+	"rei.dev/ir/token"
 )
 
 // kinds lexes src and returns the token kinds, dropping the trailing EOF. It

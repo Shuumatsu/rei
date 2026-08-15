@@ -1,20 +1,20 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/ir/iface"
+	"rei.dev/ir/iface"
 	"strconv"
 	"strings"
 
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
 )
 
 // Import handling (FFI.md): each `import "pkg"` loads the Go package and
 // surfaces its exports; `pkg.fn(ā)` is then a foreign call resolved against the
 // surfaced signatures.
 
-func (c *checker) loadImports(m *ast.Module) {
+func (c *checker) loadImports(m *surface.Module) {
 	imported := map[string]bool{}
 	for _, imp := range m.Imports {
 		path, err := strconv.Unquote(imp.Path)
@@ -149,7 +149,7 @@ func (c *checker) surfaceReiTypes(dep *iface.Module) {
 // synthFFICall types a foreign call `pkg.fn(ā)` against the surfaced signature. A
 // generic Go function is instantiated with fresh metavariables (its translated
 // bounds becoming obligations), exactly like a polymorphic rei call (S-Var).
-func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
+func (c *checker) synthFFICall(pkg *ffi.Package, e *surface.MethodCall) types.Type {
 	sig, ok := pkg.Funcs[e.Name]
 	if !ok {
 		c.bag.Errorf(posOf(e), "package %q has no exported function %q", pkg.Path, e.Name)
@@ -179,7 +179,7 @@ func (c *checker) synthFFICall(pkg *ffi.Package, e *ast.MethodCall) types.Type {
 // positionally, then ZERO or more trailing args are each checked against U (with
 // coercion, so e.g. anything coerces into a `...any`'s Dynamic). who is the
 // "pkg.name" used in diagnostics.
-func (c *checker) checkFFIArgs(e *ast.MethodCall, who string, params []types.Type, variadic bool) {
+func (c *checker) checkFFIArgs(e *surface.MethodCall, who string, params []types.Type, variadic bool) {
 	if !variadic {
 		if len(e.Args) != len(params) {
 			c.bag.Errorf(posOf(e), "%s expects %d argument(s), found %d", who, len(params), len(e.Args))

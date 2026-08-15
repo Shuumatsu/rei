@@ -7,7 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"rei.dev/compiler/ir/iface"
+	"rei.dev/ir/iface"
 	"sort"
 	"strings"
 

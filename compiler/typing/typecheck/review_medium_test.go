@@ -1,7 +1,7 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/ir/iface"
+	"rei.dev/ir/iface"
 	"strings"
 	"sync"
 	"testing"

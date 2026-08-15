@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/ir/surface"
 )
 
 var update = flag.Bool("update", false, "rewrite golden .sexp files")
@@ -32,7 +32,7 @@ func TestGolden(t *testing.T) {
 			if bag.HasErrors() {
 				t.Fatalf("parse errors in %s:\n%v", f, bag.All())
 			}
-			got := ast.Print(mod)
+			got := surface.Print(mod)
 			golden := strings.TrimSuffix(f, ".rei") + ".sexp"
 			if *update {
 				if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {

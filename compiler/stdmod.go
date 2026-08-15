@@ -20,8 +20,8 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"rei.dev/compiler/backend/codegen"
-	"rei.dev/compiler/ir/elaborate"
 	"rei.dev/compiler/stdlib"
+	"rei.dev/compiler/typing/elaborate"
 )
 
 // stdModulePath is the Go module path of the shared rei standard library; it must

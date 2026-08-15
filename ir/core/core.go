@@ -1,25 +1,24 @@
 // Package core is the reified typed intermediate representation of rei, specified
 // normatively by docs/spec/CORE_IR.md; remaining deviations are recorded in
-// docs/compiler/IR.md §6. It sits between the surface syntax tree (syntax/ast) and Go
-// code generation:
+// docs/compiler/IR.md §6. It is the second of the two representations a program
+// passes through:
 //
-//	surface AST ──elaborate──▶ core (typed) ──translate──▶ Go
+//	surface ──elaborate──▶ core (typed) ──translate──▶ target
 //
-// Unlike the surface tree, core carries no source spans and no sugar: every
+// Unlike the surface IR, core carries no source spans and no sugar: every
 // pipe/$/use/if-let/ascription is already desugared, every name is resolved to
 // a Symbol, every constructor to a ConRef, and every expression and pattern
-// carries its solved type. All the facts the previous design scattered across
-// the typecheck.Info side-tables (Types, Cons, Pipes, Apps, Uses, Idents,
-// CallTypeArgs) are structure here. Diagnostics are emitted by elaborate against
-// surface spans, so core deliberately holds no positions.
+// carries its solved type. Every such fact is structure rather than a side table
+// keyed by node identity. Diagnostics are emitted against surface spans, so core
+// deliberately holds no positions.
 //
-// Node representation follows the syntax/ast convention: each node kind is its
+// Node representation follows the ir/surface convention: each node kind is its
 // own struct implementing a sealed interface (Expr/Stmt/Pattern/Decl/TypeBody).
 // Every Expr and Pattern embeds Typed and so answers Ty(); the invariant "every
 // node is fully typed and resolved" is decided by Lint (CORE_IR.md §3, §4.3).
 package core
 
-import "rei.dev/compiler/ir/types"
+import "rei.dev/ir/types"
 
 // Typed is embedded in every Expr and Pattern. It holds the node's solved type
 // and provides the Ty() accessor the Expr/Pattern interfaces require. It is a
@@ -48,8 +47,9 @@ const (
 
 // Symbol is a resolved value name. Module is the import selector ("" for a
 // local or same-package name); Stem is the defining file stem for a same-package
-// top-level decl, used by the Resolver to compute the collision-qualified Go
-// name (the naming policy lives in the Resolver, never on the Symbol).
+// top-level decl (CORE_IR.md §1.1) — which file of the package declares it, a
+// fact about the program. The policy that turns a stem into a target identifier
+// is MODULES.md §9, and lives in the consumer.
 type Symbol struct {
 	Module string
 	Name   string
@@ -142,7 +142,7 @@ const (
 	Ref               // & / &mut
 )
 
-// Receiver classifies a method's self parameter (mirrors ast.Receiver, minus the
+// Receiver classifies a method's self parameter (mirrors surface.Receiver, minus the
 // not-a-method case which does not occur on a core Method).
 type Receiver uint8
 
@@ -152,9 +152,9 @@ const (
 	RecvRefMut                 // &mut self
 )
 
-// ExportLevel is a declaration's visibility, which fixes its Go name policy
-// (MODULES.md §9): External ⇒ exported PascalCase; Internal/FilePrivate ⇒ an
-// unexported Go name (collision-qualified by stem when needed).
+// ExportLevel is a declaration's visibility tier χ (CORE_IR.md §1.1, MODULES.md
+// §6): FilePrivate is visible in its own file, Internal across the package, and
+// External to importers. What each tier lowers to is MODULES.md §9.
 type ExportLevel uint8
 
 const (

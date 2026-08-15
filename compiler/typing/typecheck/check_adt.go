@@ -1,9 +1,9 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // This file types constructors, `match`, `if`, and patterns (TYPING.md §7, §9).
@@ -15,7 +15,7 @@ import (
 // adtKey is the table key for a (possibly module-qualified) type name: an
 // imported rei type `mod.T` is registered under its Go package name (e.g.
 // "geom.Shape"), matching how loadImports and codegen qualify it.
-func (c *checker) adtKey(tn *ast.TypeName) string {
+func (c *checker) adtKey(tn *surface.TypeName) string {
 	if tn.Module != "" {
 		if iface := c.reiModules[tn.Module]; iface != nil {
 			return iface.GoPkgName + "." + tn.Name
@@ -27,7 +27,7 @@ func (c *checker) adtKey(tn *ast.TypeName) string {
 // synthConstructor types a qualified `D.C(ē)` or a bare prelude constructor.
 // A contextual `.C` has no synthesizable type and is an error here (it is typed
 // in checking mode against an expected type).
-func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
+func (c *checker) synthConstructor(e *surface.Constructor) types.Type {
 	if e.Con.Leading {
 		c.bag.Errorf(posOf(e), "cannot infer the type of constructor .%s; supply an expected type (e.g. an annotation)", e.Con.Name)
 		return c.fresh()
@@ -60,7 +60,7 @@ func (c *checker) synthConstructor(e *ast.Constructor) types.Type {
 // function value `fn(fields…) -> D<…>` (form A). `Shape.Circle` is the function,
 // `Shape.Circle(2)` the application; a niladic constructor (`Color.Red`) is always
 // the value itself, never a function.
-func (c *checker) constructorOrValue(e *ast.Constructor, adt *adtDef, vd *variantDef) types.Type {
+func (c *checker) constructorOrValue(e *surface.Constructor, adt *adtDef, vd *variantDef) types.Type {
 	if !e.HasParens && len(e.Args) == 0 && e.Fields == nil && len(vd.fields) > 0 {
 		args := make([]types.Type, len(adt.params))
 		sub := map[*types.Var]types.Type{}
@@ -81,7 +81,7 @@ func (c *checker) constructorOrValue(e *ast.Constructor, adt *adtDef, vd *varian
 
 // checkConstructorDot types a contextual `.C(ē)` against an expected ADT type
 // (C-DotCon): the owner D is recovered from the expected type.
-func (c *checker) checkConstructorDot(e *ast.Constructor, expected types.Type) {
+func (c *checker) checkConstructorDot(e *surface.Constructor, expected types.Type) {
 	con, ok := types.Force(expected).(*types.Con)
 	if !ok {
 		c.bag.Errorf(posOf(e), "expected type %s is not an ADT, so .%s has no meaning here", expected, e.Con.Name)
@@ -103,7 +103,7 @@ func (c *checker) checkConstructorDot(e *ast.Constructor, expected types.Type) {
 // applyConstructor checks argument types against a variant's fields and returns
 // the constructed type. instanceArgs pins the ADT's type arguments (from an
 // expected type); when nil, fresh metavariables are used and solved by the args.
-func (c *checker) applyConstructor(e *ast.Constructor, adt *adtDef, vd *variantDef, instanceArgs []types.Type) types.Type {
+func (c *checker) applyConstructor(e *surface.Constructor, adt *adtDef, vd *variantDef, instanceArgs []types.Type) types.Type {
 	args := instanceArgs
 	sub := map[*types.Var]types.Type{}
 	if args == nil {
@@ -140,7 +140,7 @@ func (c *checker) applyConstructor(e *ast.Constructor, adt *adtDef, vd *variantD
 // checkConstructorRecordFields checks a record-form constructor `C { f: e, … }`:
 // every declared field must appear exactly once, its value (or a punned local of
 // the same name) matching the field type.
-func (c *checker) checkConstructorRecordFields(e *ast.Constructor, adt *adtDef, vd *variantDef, sub map[*types.Var]types.Type) {
+func (c *checker) checkConstructorRecordFields(e *surface.Constructor, adt *adtDef, vd *variantDef, sub map[*types.Var]types.Type) {
 	if e.Fields == nil {
 		c.bag.Errorf(posOf(e), "constructor %s.%s is a record variant; construct it as %s { … }", adt.name, vd.name, vd.name)
 		for _, a := range e.Args {
@@ -189,13 +189,13 @@ func (c *checker) checkConstructorRecordFields(e *ast.Constructor, adt *adtDef, 
 // if / if let (C-If; `if let` is sugar for match, TYPING.md §7)
 // ---------------------------------------------------------------------------
 
-func (c *checker) synthIf(e *ast.IfExpr) types.Type {
+func (c *checker) synthIf(e *surface.IfExpr) types.Type {
 	rt := c.fresh()
 	c.checkIf(e, rt)
 	return rt
 }
 
-func (c *checker) checkIf(e *ast.IfExpr, expected types.Type) {
+func (c *checker) checkIf(e *surface.IfExpr, expected types.Type) {
 	if e.LetExpr != nil {
 		st := c.synthExpr(e.LetExpr)
 		c.pushScope()
@@ -222,13 +222,13 @@ func (c *checker) checkIf(e *ast.IfExpr, expected types.Type) {
 // match (C-Match) + exhaustiveness
 // ---------------------------------------------------------------------------
 
-func (c *checker) synthMatch(e *ast.MatchExpr) types.Type {
+func (c *checker) synthMatch(e *surface.MatchExpr) types.Type {
 	rt := c.fresh()
 	c.checkMatch(e, rt)
 	return rt
 }
 
-func (c *checker) checkMatch(e *ast.MatchExpr, expected types.Type) {
+func (c *checker) checkMatch(e *surface.MatchExpr, expected types.Type) {
 	st := c.synthExpr(e.Scrutinee)
 	for _, arm := range e.Arms {
 		c.pushScope()
@@ -252,28 +252,28 @@ func (c *checker) checkMatch(e *ast.MatchExpr, expected types.Type) {
 // ---------------------------------------------------------------------------
 
 // checkPattern checks p against the scrutinee type t, binding its variables.
-func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
+func (c *checker) checkPattern(p surface.Pattern, t types.Type) {
 	switch p := p.(type) {
-	case *ast.WildcardPat:
+	case *surface.WildcardPat:
 		// binds nothing (P-Wild)
-	case *ast.BindPat:
+	case *surface.BindPat:
 		c.bind(p.Name, t, false) // P-Var
-	case *ast.LitPat:
+	case *surface.LitPat:
 		if err := types.Unify(t, litPatType(p)); err != nil {
 			c.bag.Errorf(posOf(p), "%s", err)
 		}
-	case *ast.AsPat:
+	case *surface.AsPat:
 		c.bind(p.Name, t, false)
 		c.checkPattern(p.Pat, t)
-	case *ast.OrPat:
+	case *surface.OrPat:
 		c.checkOrPattern(p, t)
-	case *ast.TuplePat:
+	case *surface.TuplePat:
 		c.checkTuplePattern(p, t)
-	case *ast.ConPat:
+	case *surface.ConPat:
 		c.checkConPattern(p, t)
-	case *ast.RecordPat:
+	case *surface.RecordPat:
 		c.checkRecordPattern(p, t)
-	case *ast.SlicePat:
+	case *surface.SlicePat:
 		c.checkSlicePattern(p, t)
 	default:
 		c.bag.Errorf(posOf(p), "unsupported pattern")
@@ -286,7 +286,7 @@ func (c *checker) checkPattern(p ast.Pattern, t types.Type) {
 // resulting binding maps are then required to be equal as sets of (name -> type),
 // unifying the types (a name present on only one side, or one whose types do not
 // unify, is an error). The agreed binding set is installed into the real scope.
-func (c *checker) checkOrPattern(p *ast.OrPat, t types.Type) {
+func (c *checker) checkOrPattern(p *surface.OrPat, t types.Type) {
 	if len(p.Alts) == 0 {
 		return
 	}
@@ -326,7 +326,7 @@ func (c *checker) checkOrPattern(p *ast.OrPat, t types.Type) {
 	}
 }
 
-func (c *checker) checkTuplePattern(p *ast.TuplePat, t types.Type) {
+func (c *checker) checkTuplePattern(p *surface.TuplePat, t types.Type) {
 	tup, ok := types.Force(t).(*types.Tuple)
 	if !ok || len(tup.Elems) != len(p.Elems) {
 		c.bag.Errorf(posOf(p), "tuple pattern does not match scrutinee type %s", t)
@@ -340,7 +340,7 @@ func (c *checker) checkTuplePattern(p *ast.TuplePat, t types.Type) {
 	}
 }
 
-func (c *checker) checkConPattern(p *ast.ConPat, t types.Type) {
+func (c *checker) checkConPattern(p *surface.ConPat, t types.Type) {
 	con, ok := types.Force(t).(*types.Con)
 	if !ok {
 		c.bag.Errorf(posOf(p), "constructor pattern .%s used against non-ADT type %s", p.Con.Name, t)
@@ -380,7 +380,7 @@ func (c *checker) checkConPattern(p *ast.ConPat, t types.Type) {
 
 // checkConPatternRecordFields checks a record-form constructor pattern
 // `.C { f, f: p, … }`; a bare `{ f }` binds the field's value to `f`.
-func (c *checker) checkConPatternRecordFields(p *ast.ConPat, adt *adtDef, vd *variantDef, sub map[*types.Var]types.Type) {
+func (c *checker) checkConPatternRecordFields(p *surface.ConPat, adt *adtDef, vd *variantDef, sub map[*types.Var]types.Type) {
 	if p.Fields == nil {
 		c.bag.Errorf(posOf(p), "constructor %s.%s is a record variant; match it as .%s { … }", adt.name, vd.name, vd.name)
 		for _, a := range p.Args {
@@ -394,7 +394,7 @@ func (c *checker) checkConPatternRecordFields(p *ast.ConPat, adt *adtDef, vd *va
 // bindFieldPats checks record-style field sub-patterns (shared by record-variant
 // and plain-record patterns): each name must be a declared field; `{ f }` punning
 // binds `f` to the field value, `{ f: p }` matches p against the field type.
-func (c *checker) bindFieldPats(fps []*ast.FieldPat, names []string, fieldTypes []types.Type, sub map[*types.Var]types.Type, owner string) {
+func (c *checker) bindFieldPats(fps []*surface.FieldPat, names []string, fieldTypes []types.Type, sub map[*types.Var]types.Type, owner string) {
 	idx := fieldIndex(names)
 	for _, fp := range fps {
 		i, ok := idx[fp.Name]
@@ -416,7 +416,7 @@ func (c *checker) bindFieldPats(fps []*ast.FieldPat, names []string, fieldTypes 
 }
 
 // checkRecordPattern checks a plain record-destructuring pattern `{ f, f: p, … }`.
-func (c *checker) checkRecordPattern(p *ast.RecordPat, t types.Type) {
+func (c *checker) checkRecordPattern(p *surface.RecordPat, t types.Type) {
 	con, ok := types.Force(t).(*types.Con)
 	if !ok {
 		c.bag.Errorf(posOf(p), "record pattern used against non-record type %s", t)
@@ -435,7 +435,7 @@ func (c *checker) checkRecordPattern(p *ast.RecordPat, t types.Type) {
 	c.bindFieldPats(p.Fields, names, ftypes, paramSubVars(def.params, con.Args), def.name)
 }
 
-func (c *checker) checkSlicePattern(p *ast.SlicePat, t types.Type) {
+func (c *checker) checkSlicePattern(p *surface.SlicePat, t types.Type) {
 	elem := c.fresh()
 	if err := types.Unify(t, &types.Con{Name: "Slice", Args: []types.Type{elem}}); err != nil {
 		c.bag.Errorf(posOf(p), "slice pattern used against non-slice type %s", t)
@@ -467,7 +467,7 @@ func fieldIndex(names []string) map[string]int {
 	return idx
 }
 
-func litPatType(p *ast.LitPat) types.Type {
+func litPatType(p *surface.LitPat) types.Type {
 	switch p.Kind {
 	case token.INT:
 		return types.Int

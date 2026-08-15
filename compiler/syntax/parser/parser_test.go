@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/syntax/lexer"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // parseOK parses src, fails on any diagnostic, and returns the S-expression.
@@ -17,7 +17,7 @@ func parseOK(t *testing.T, src string) string {
 	if bag.HasErrors() {
 		t.Fatalf("unexpected parse errors for %q:\n%v", src, bag.All())
 	}
-	return strings.TrimSpace(ast.Print(mod))
+	return strings.TrimSpace(surface.Print(mod))
 }
 
 func TestDeclarations(t *testing.T) {
@@ -354,15 +354,15 @@ func TestDocComments(t *testing.T) {
 			t.Fatalf("no declarations parsed from %q", src)
 		}
 		switch d := mod.Decls[0].(type) {
-		case *ast.FnDecl:
+		case *surface.FnDecl:
 			return d.Doc
-		case *ast.TypeDecl:
+		case *surface.TypeDecl:
 			return d.Doc
-		case *ast.ImplDecl:
+		case *surface.ImplDecl:
 			return d.Doc
-		case *ast.InterfaceDecl:
+		case *surface.InterfaceDecl:
 			return d.Doc
-		case *ast.UsingDecl:
+		case *surface.UsingDecl:
 			return d.Doc
 		default:
 			t.Fatalf("unexpected decl type %T", d)
@@ -387,10 +387,10 @@ func TestDocComments(t *testing.T) {
 	if bag.HasErrors() {
 		t.Fatalf("parse errors: %v", bag.All())
 	}
-	if impl, ok := mod.Decls[0].(*ast.ImplDecl); !ok || impl.Doc != "" {
+	if impl, ok := mod.Decls[0].(*surface.ImplDecl); !ok || impl.Doc != "" {
 		t.Errorf("impl should have no doc, got %#v", mod.Decls[0])
 	}
-	if td, ok := mod.Decls[1].(*ast.TypeDecl); !ok || td.Doc != "outer" {
+	if td, ok := mod.Decls[1].(*surface.TypeDecl); !ok || td.Doc != "outer" {
 		t.Errorf("type T doc = %q, want %q", td.Doc, "outer")
 	}
 }
@@ -401,10 +401,10 @@ func TestDocComments(t *testing.T) {
 // (UpperIdent) is a specialization, which is rejected with one clear diagnostic
 // while the impl body still parses.
 func TestImplTypeParams(t *testing.T) {
-	implOf := func(t *testing.T, mod *ast.Module) *ast.ImplDecl {
+	implOf := func(t *testing.T, mod *surface.Module) *surface.ImplDecl {
 		t.Helper()
 		for _, d := range mod.Decls {
-			if impl, ok := d.(*ast.ImplDecl); ok {
+			if impl, ok := d.(*surface.ImplDecl); ok {
 				return impl
 			}
 		}

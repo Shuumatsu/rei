@@ -7,18 +7,20 @@ The compiler is a straight line. Source text becomes a surface IR, the surface I
 ```
               parse            check + elaborate         translate
   source ───────────────▶ surface IR ───────────────▶ core IR ───────────▶ Go source ──▶ binary
-             syntax/           typing/ + ir/            backend/            go build
+             syntax/             typing/                backend/            go build
 ```
+
+The representations along that line are one module and the phases are another. `ir/` holds what the compiler passes around; `compiler/` holds the passes.
 
 | Stage | Package | Specified by |
 |---|---|---|
-| tokens | `syntax/lexer`, `syntax/strlit` | `SYNTAX.md` §1–§7 |
-| surface IR | `syntax/ast`, built by `syntax/parser` | `SYNTAX.md` §9, `SURFACE_IR.md` |
+| tokens | `syntax/lexer`, `syntax/strlit` over `ir/token` | `SYNTAX.md` §1–§7 |
+| surface IR | `ir/surface`, built by `syntax/parser` | `SYNTAX.md` §9, `SURFACE_IR.md` |
 | types | `typing/types` | `TYPING.md` §2 |
 | checking | `typing/typecheck` | `TYPING.md` |
 | solved types | `ir/types` | `CORE_IR.md` §2 |
 | core IR | `ir/core` | `CORE_IR.md` |
-| elaboration | `ir/elaborate` | `ELABORATION.md` |
+| elaboration | `typing/elaborate` | `ELABORATION.md` |
 | module interfaces | `ir/iface` | `MODULES.md` §8 |
 | translation | `backend/codegen` | `CODEGEN.md` |
 | the Go boundary | `ffi` | `FFI.md` |
@@ -32,38 +34,47 @@ The repository is a Go workspace (`go.work`) with **no root module**, so `go bui
 
 | Module | Contains |
 |---|---|
-| `compiler` | the whole compiler: front end, checker, IRs, back end, and the driver that orchestrates them |
+| `ir` | the representations: the surface IR, the solved type language, the core IR, the module interface, and the lexical vocabulary they are written in |
+| `compiler` | the phases: front end, checker, elaborator, back end, and the driver that orchestrates them |
 | `cli` | the `rei` binary (`cli/cmd/rei`) — thin, delegates to the driver |
 | `lsp` | the `reilsp` language server (`lsp/cmd/reilsp`) |
 | `bootstrap/*` | the rei-authored self-host (`ast`, `parser`, `compiler`), written in rei |
 
 `cli` and `lsp` are the two consumers. Nothing in `compiler` depends on either.
 
+**`ir` depends on nothing.** Its imports are the standard library and itself, so no package in it can name a lexer, a checker, a solver or a back end. That closure is the module's whole contract: a representation is the meeting point of a producer and a consumer, so it belongs to neither, and being unable to reach either is what keeps it a value rather than a view of whichever phase happens to be running. `ir/layering_test.go` asserts it, because in a Go workspace the boundary alone does not — a cross-module import resolves without a `require` line, so the property is a decision the repository keeps, not one the toolchain enforces.
+
 ---
 
-## 2. Packages, by phase
+## 2. Packages
 
-Inside the `compiler` module, packages are grouped by the phase they belong to. The grouping is the point: a directory names a stage of the pipeline, not a kind of object.
+`ir` is grouped by representation and `compiler` by phase. Each grouping is the point: a directory in `ir/` names a thing the compiler passes around, a directory in `compiler/` names a stage of the pipeline.
 
 ```
+ir/              — one module, one package per representation, stdlib-only imports
+  token/           kinds, positions, tokens
+  surface/         the surface IR + its s-expression printer
+  types/           the solved type language
+  core/            the typed core IR + its well-formedness checker
+  iface/           a module's published interface + its .d.rei codec
+
 compiler/
-  base/          token, source, diag       — no phase; everything may use it
-  syntax/        lexer, strlit, parser, ast
-  typing/        types, typecheck
-  ir/            types, core, iface, elaborate
+  base/          source, diag              — no phase; everything may use it
+  syntax/        lexer, strlit, parser
+  typing/        types, typecheck, elaborate
   backend/       codegen
   ffi/                                     — the Go boundary, consulted by typing and backend
   stdlib/                                  — embedded prelude sources
   *.go                                     — the driver (parse → check → elaborate → translate → run)
 ```
 
-**`base/`** is the shared vocabulary: token kinds and positions, loaded source with a line index, and diagnostics with caret rendering. It depends on nothing.
+**`ir/`** is described by its own `doc.go`. `types` is the solved type language — no unification variable, variables by name — and `core` is the typed calculus over it. `surface` is the node inventory of what the user wrote. `iface` is what one compiled package publishes to the next. The internal graph is a forest: `surface` over `token`, `core` and `iface` over `types`.
 
-**`syntax/`** turns text into the surface IR. `lexer` and `strlit` produce tokens; `parser` is recursive-descent with a Pratt expression parser; `ast` is the node inventory plus an s-expression printer. Hand-written throughout — no parser generator.
+**`base/`** is the shared machinery vocabulary: loaded source with a line index, and diagnostics with caret rendering.
 
-**`typing/`** decides which programs are legal. `types` is the type representation with first-order unification; `typecheck` is name resolution, bidirectional checking, bound entailment, places and mutability, and Maranget exhaustiveness.
+**`syntax/`** turns text into the surface IR. `lexer` and `strlit` produce tokens; `parser` is recursive-descent with a Pratt expression parser. Hand-written throughout — no parser generator.
 
-**`ir/`** holds the representations past parsing and the transform that produces them. `types` is the solved type language — no unification variable, variables by name — and `core` is the typed calculus over it, plus its well-formedness checker. `iface` is a module's published interface and its `.d.rei` codec. `elaborate` reads the surface IR and emits core; it is fused with checking, see §4.
+**`typing/`** decides which programs are legal and lowers them. `types` is the type representation with first-order unification; `typecheck` is name resolution, bidirectional checking, bound entailment, places and mutability, and Maranget exhaustiveness; `elaborate` reads the surface IR and emits core, fused with checking, see §4.
 
 **`backend/codegen`** is a total fold over core into a `go/ast` tree, printed with `go/format`.
 
@@ -71,22 +82,24 @@ compiler/
 
 ### 2.1 The dependency rule
 
-A package is either a **protocol** — a representation, a value with no machinery — or a **phase**. The rule is that a protocol package imports no phase package, so a representation can be built, held, encoded and compared without dragging a phase's mutable state along. Within `compiler`, the actual edges are:
+A package is either a **representation** — a value with no machinery — or a **phase**. The rule is that a representation names no phase, and the module boundary is where it is stated: every representation lives in `ir`, every phase in `compiler`, and `ir` imports nothing outside itself. A phase may name a representation freely; that is what a representation is for.
 
 ```
-protocol   base/token   base/source   syntax/strlit   ir/types      (no internal dependencies)
-           base/diag  → base/{source,token}
-           syntax/ast → base/token
-           ir/core    → ir/types
-           ir/iface   → ir/types
+ir         token   types                       (no dependencies)
+           surface → token
+           core    → types
+           iface   → types
 
-phase      typing/types     → ir/types
-           syntax/lexer     → base/{diag,token}, syntax/strlit
-           syntax/parser    → base/{diag,token}, syntax/{ast,lexer}
-           ffi              → base/token, typing/types
-           stdlib           → syntax/{ast,parser}
-           typing/typecheck → base/{diag,token}, syntax/{ast,strlit}, typing/types, ir/{iface,types}, ffi, stdlib
-           ir/elaborate     → base/{diag,token}, syntax/{ast,strlit}, typing/{typecheck,types}, ir/{core,iface,types}
+compiler   base/source                         (no dependencies)
+           syntax/strlit                       (no dependencies)
+           base/diag        → base/source, ir/token
+           syntax/lexer     → base/diag, syntax/strlit, ir/token
+           syntax/parser    → base/diag, syntax/lexer, ir/{surface,token}
+           stdlib           → syntax/parser, ir/surface
+           typing/types     → ir/types
+           ffi              → typing/types, ir/token
+           typing/typecheck → base/diag, syntax/strlit, typing/types, ffi, stdlib, ir/{iface,surface,token,types}
+           typing/elaborate → base/diag, syntax/strlit, typing/{typecheck,types}, ir/{core,iface,surface,token,types}
            backend/codegen  → ir/{core,types}
            driver           → everything
 ```
@@ -95,9 +108,9 @@ Three properties are load-bearing:
 
 - **`backend/codegen` imports `ir/core` and `ir/types`, and nothing else.** The back end reads core. It sees no surface syntax, no checker, and no solver.
 - **`typing/types` is private to the front end.** `Meta`, unification and substitution live there and reach no IR. The one edge outwards is `types.Solved`, which exports a solved type into `ir/types` and fails on anything unsolved — the door elaboration passes every type through.
-- **Only `ir/elaborate` names the checker**, because it is the one pass that spans two representations (§4).
+- **Only `typing/elaborate` names the checker**, because it is the one pass that spans two representations (§4).
 
-`compiler/layering_test.go` asserts this graph. It is the only test that can: every edge above is an *absence*, and adding the import that removes one breaks nothing else.
+Two tests assert this graph, one per module: `ir/layering_test.go` for the closure and the forest, `compiler/layering_test.go` for the phase edges. They are the only tests that can — every edge above is an *absence*, and adding the import that removes one breaks nothing else.
 
 ---
 
@@ -118,7 +131,7 @@ The root `compiler` package orchestrates a build and is what `cli` and `lsp` cal
 
 ## 4. Why checking and elaboration are one phase
 
-Elaboration is type-directed (`ELABORATION.md` §1): a contextual `.C` takes its owner from the expected type, an auto-`&mut` from the receiver's type, and an operator's representation from whether the operand type carries it natively. None can be decided before typing, so `ir/elaborate` runs *with* `typing/typecheck` rather than after it, and imports it.
+Elaboration is type-directed (`ELABORATION.md` §1): a contextual `.C` takes its owner from the expected type, an auto-`&mut` from the receiver's type, and an operator's representation from whether the operand type carries it natively. None can be decided before typing, so `typing/elaborate` runs *with* `typing/typecheck` rather than after it, and imports it.
 
 The consequence for the layering: the checker is an **implementation detail of one phase** whose output contract is core. Nothing downstream of elaboration names it. `lsp/` is the exception — it needs semantic facts keyed by surface syntax, which core deliberately does not carry — and so imports `typing/typecheck` for that index. It is tooling rather than language; `IR.md` §1 discusses it.
 
@@ -145,7 +158,7 @@ The end-to-end tier is the load-bearing one: it is the only place `CODEGEN.md` �
 
 | Go | rei |
 |---|---|
-| `syntax/ast` | `bootstrap/ast/ast.rei` |
+| `ir/surface` | `bootstrap/ast/ast.rei` |
 | `syntax/parser` | `bootstrap/parser/` |
 | `ir/core` | `bootstrap/compiler/core/core.rei` |
 | `ir/types`, `typing/types` | `bootstrap/compiler/types/types.rei` (one module, both roles) |
@@ -159,12 +172,12 @@ Both are implementations of one specified language, which makes the corresponden
 
 | To change… | Touch |
 |---|---|
-| what a program may look like | `docs/spec/SYNTAX.md`, then `syntax/lexer`, `syntax/parser`, `syntax/ast` |
+| what a program may look like | `docs/spec/SYNTAX.md`, then `syntax/lexer`, `syntax/parser`, `ir/surface` |
 | which programs are legal | `docs/spec/TYPING.md`, then `typing/typecheck` |
-| what a form means | `docs/spec/ELABORATION.md`, then `ir/elaborate` (and `ir/core` if a node is added) |
+| what a form means | `docs/spec/ELABORATION.md`, then `typing/elaborate` (and `ir/core` if a node is added) |
 | what the emitted Go looks like | `docs/spec/CODEGEN.md`, then `backend/codegen` |
 | how Go is surfaced | `docs/spec/FFI.md`, then `ffi` |
 | what a dependency publishes | `docs/spec/MODULES.md` §8, then `ir/iface` and both of the checker's conversions |
-| which packages may see which | `IR.md` §6, then `compiler/layering_test.go` |
+| which packages may see which | §2.1, then `ir/layering_test.go` and `compiler/layering_test.go` |
 
 A language feature typically threads through in that order, and lands with a parser golden, a codegen golden, and a `testscript`.

@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/syntax/parser"
+	"rei.dev/ir/surface"
 )
 
 //go:embed *.rei
@@ -29,7 +29,7 @@ var listLibSrc string
 // as the prelude module name like "option") and its AST.
 type Module struct {
 	Name string
-	AST  *ast.Module
+	AST  *surface.Module
 }
 
 // Library is a parsed standard-library *library*: a rei package the toolchain ships
@@ -38,7 +38,7 @@ type Module struct {
 type Library struct {
 	Name       string
 	ImportPath string
-	AST        *ast.Module
+	AST        *surface.Module
 }
 
 // Libraries returns the shipped, explicitly-imported standard-library packages

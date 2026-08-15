@@ -1,6 +1,6 @@
 package core
 
-import "rei.dev/compiler/ir/types"
+import "rei.dev/ir/types"
 
 // Module is one elaborated source file: its import path, its imports, and its
 // declarations. A package is the concatenation of its files' Modules (there is
@@ -34,8 +34,9 @@ type Import struct {
 }
 
 // Decl is a top-level declaration. Every Decl carries the defining file Stem and
-// its ExportLevel, the two facts the code generator needs to compute Go names and
-// import paths (file-qualifying a name only on a cross-file collision).
+// its ExportLevel — which file of the package declares it, and to whom it is
+// visible (CORE_IR.md §1.1). Together they are what MODULES.md §9's naming policy
+// reads.
 type Decl interface {
 	isDecl()
 	stem() string

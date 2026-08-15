@@ -1,9 +1,9 @@
 package elaborate
 
 import (
-	"rei.dev/compiler/ir/core"
-	"rei.dev/compiler/ir/types"
 	chk "rei.dev/compiler/typing/types"
+	"rei.dev/ir/core"
+	"rei.dev/ir/types"
 )
 
 // This file is the type half of the elaboration boundary (CORE_IR.md §2.2.1,

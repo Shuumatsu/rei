@@ -1,10 +1,10 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/ir/iface"
-	irtypes "rei.dev/compiler/ir/types"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/iface"
+	"rei.dev/ir/surface"
+	irtypes "rei.dev/ir/types"
 )
 
 // Consuming a module interface. Two things happen on the way in, and one importer does
@@ -181,15 +181,15 @@ func (im *importer) alias(a *iface.Alias) *aliasDef {
 	return &aliasDef{params: vars, target: im.typ(a.Target)}
 }
 
-func importRecv(r iface.Receiver) ast.Receiver {
+func importRecv(r iface.Receiver) surface.Receiver {
 	switch r {
 	case iface.RecvValue:
-		return ast.RecvValue
+		return surface.RecvValue
 	case iface.RecvRef:
-		return ast.RecvRef
+		return surface.RecvRef
 	case iface.RecvRefMut:
-		return ast.RecvRefMut
+		return surface.RecvRefMut
 	default:
-		return ast.RecvNone
+		return surface.RecvNone
 	}
 }

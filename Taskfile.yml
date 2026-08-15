@@ -3,8 +3,8 @@ version: '3'
 silent: true
 
 vars:
-  MODULE_DIRS: compiler cli lsp
-  GO_PACKAGES: ./compiler/... ./cli/... ./lsp/...
+  MODULE_DIRS: ir compiler cli lsp
+  GO_PACKAGES: ./ir/... ./compiler/... ./cli/... ./lsp/...
 
 tasks:
   default:

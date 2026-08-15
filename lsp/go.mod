@@ -7,6 +7,7 @@ require (
 	go.lsp.dev/protocol v1.0.0
 	go.lsp.dev/uri v1.0.0
 	rei.dev/compiler v0.0.0
+	rei.dev/ir v0.0.0
 )
 
 require (
@@ -17,3 +18,5 @@ require (
 )
 
 replace rei.dev/compiler => ../compiler
+
+replace rei.dev/ir => ../ir

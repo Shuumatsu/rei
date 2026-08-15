@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/ir/core"
-	"rei.dev/compiler/ir/elaborate"
 	"rei.dev/compiler/syntax/parser"
+	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/ir/core"
 )
 
 var update = flag.Bool("update", false, "rewrite golden .go files")

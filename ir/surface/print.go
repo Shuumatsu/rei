@@ -1,10 +1,10 @@
-package ast
+package surface
 
 import (
 	"fmt"
 	"strings"
 
-	"rei.dev/compiler/base/token"
+	"rei.dev/ir/token"
 )
 
 // Print renders a Module as a deterministic S-expression — one import/declaration

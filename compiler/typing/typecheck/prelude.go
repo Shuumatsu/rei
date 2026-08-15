@@ -1,14 +1,14 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/syntax/strlit"
+	"rei.dev/ir/iface"
 	"sync"
 
-	"rei.dev/compiler/base/token"
 	"rei.dev/compiler/stdlib"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // The prelude (TYPING.md §4, CODEGEN.md §3/§5). Option and Result are built-in
@@ -77,7 +77,7 @@ func (c *checker) registerPrelude() {
 	// staying zero-conversion at the Go boundary (FFI.md).
 	c.ifaces["Error"] = &ifaceDef{
 		name:    "Error",
-		methods: []*methodInfo{{name: "error", recv: ast.RecvRef, result: types.String}},
+		methods: []*methodInfo{{name: "error", recv: surface.RecvRef, result: types.String}},
 	}
 }
 
@@ -192,7 +192,7 @@ func IsPreludeModule(name string) bool { return preludeModules[name] }
 func IsPreludeConstructor(name string) bool { _, ok := bareConstructors[name]; return ok }
 
 // synthModuleCall types a call `mod.fn(ā)` to a prelude module function.
-func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
+func (c *checker) synthModuleCall(mod string, e *surface.MethodCall) types.Type {
 	if mod == "debug" {
 		return c.synthDebugCall(e)
 	}
@@ -220,7 +220,7 @@ func (c *checker) synthModuleCall(mod string, e *ast.MethodCall) types.Type {
 // total reiShow, so any argument type is accepted (no Show bound), and both
 // return Unit. printf's format must be a string literal so the `{}` hole count
 // is verified here, at compile time, rather than failing at runtime.
-func (c *checker) synthDebugCall(e *ast.MethodCall) types.Type {
+func (c *checker) synthDebugCall(e *surface.MethodCall) types.Type {
 	switch e.Name {
 	case "print":
 		if len(e.Args) != 1 {
@@ -231,7 +231,7 @@ func (c *checker) synthDebugCall(e *ast.MethodCall) types.Type {
 			c.bag.Errorf(posOf(e), "debug.printf expects a format string")
 			break
 		}
-		if lit, ok := e.Args[0].(*ast.Literal); !ok || lit.Kind != token.STRING {
+		if lit, ok := e.Args[0].(*surface.Literal); !ok || lit.Kind != token.STRING {
 			c.bag.Errorf(posOf(e.Args[0]), "debug.printf format must be a string literal")
 		} else if holes := formatHoles(lit.Lit); holes != len(e.Args)-1 {
 			c.bag.Errorf(posOf(e), "debug.printf format has %d `{}` placeholder(s) but %d argument(s) were given", holes, len(e.Args)-1)

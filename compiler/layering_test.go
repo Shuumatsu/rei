@@ -12,60 +12,53 @@ import (
 	"testing"
 )
 
-// The layering of docs/compiler/IR.md §6, asserted rather than observed. Every
-// decoupling in this compiler is an absence — core does not reach into the checker,
-// the back end does not read surface syntax — and an absence is invisible to every
-// other test in the repo: adding the import that destroys it breaks nothing until
-// someone notices. This file is what notices.
+// The layering of docs/compiler/ARCHITECTURE.md §2.1, asserted rather than observed.
+// Every decoupling in this compiler is an absence — the back end does not read surface
+// syntax, nothing downstream of elaboration names the checker — and an absence is
+// invisible to every other test in the repo: adding the import that destroys it breaks
+// nothing until someone notices. This file is what notices.
+//
+// The protocol half of the rule is not here. Every representation lives in rei.dev/ir,
+// whose own layering_test.go asserts that the module imports nothing outside itself, so
+// "a representation names no phase" is a property of a module rather than of a table
+// this file has to keep in step.
 //
 // Only non-test files are checked. A test may import anything (a codegen test builds
 // its input with the checker), and that freedom is not what decays.
 
-const modulePrefix = "rei.dev/compiler"
+const (
+	modulePrefix = "rei.dev/compiler"
+	irPrefix     = "rei.dev/ir"
+)
 
-// protocol packages are representations: a type language, an IR, a published
-// interface, the surface tree. They are values, not machinery, and the rule that keeps
-// them so is that they import no phase package.
-var protocol = []string{
-	"base/diag", "base/source", "base/token",
-	"ir/core", "ir/iface", "ir/types",
-	"syntax/ast", "syntax/strlit",
-}
-
-// layering is the complete set of in-module imports each package may have. A package
-// absent from the table (the root driver) may import anything.
+// layering is the complete set of non-stdlib imports each package may have, written
+// module-relative: "typing/types" for this module, "ir/core" for a representation. A
+// package absent from the table (the root driver) may import anything.
 var layering = map[string][]string{
-	"base/token":    {},
 	"base/source":   {},
-	"base/diag":     {"base/source", "base/token"},
+	"base/diag":     {"base/source", "ir/token"},
 	"syntax/strlit": {},
-	"syntax/ast":    {"base/token"},
 
-	// The IRs. Each depends on the solved type language and nothing else, which is what
-	// makes an IR node a finished value (CORE_IR.md §2.2.1).
-	"ir/types": {},
-	"ir/core":  {"ir/types"},
-	"ir/iface": {"ir/types"},
-
-	"syntax/lexer":  {"base/diag", "base/token", "syntax/strlit"},
-	"syntax/parser": {"base/diag", "base/token", "syntax/ast", "syntax/lexer"},
-	"stdlib":        {"syntax/ast", "syntax/parser"},
+	"syntax/lexer":  {"base/diag", "syntax/strlit", "ir/token"},
+	"syntax/parser": {"base/diag", "syntax/lexer", "ir/surface", "ir/token"},
+	"stdlib":        {"syntax/parser", "ir/surface"},
 
 	// The checker's own type language may export itself into the IRs' (types.Solved),
 	// which is the one-way door at the elaboration boundary.
 	"typing/types": {"ir/types"},
-	"ffi":          {"base/token", "typing/types"},
+	"ffi":          {"typing/types", "ir/token"},
 	"typing/typecheck": {
-		"base/diag", "base/token", "ffi", "ir/iface", "ir/types",
-		"stdlib", "syntax/ast", "syntax/strlit", "typing/types",
+		"base/diag", "ffi", "stdlib", "syntax/strlit", "typing/types",
+		"ir/iface", "ir/surface", "ir/token", "ir/types",
 	},
 
 	// Elaboration is the one pass that spans two representations: it reads the surface
 	// IR and emits core, fused with checking because it is type-directed
-	// (ELABORATION.md §1, IR.md §3). It is the only package that may name the checker.
-	"ir/elaborate": {
-		"base/diag", "base/token", "ir/core", "ir/iface", "ir/types",
-		"syntax/ast", "syntax/strlit", "typing/typecheck", "typing/types",
+	// (ELABORATION.md §1, ARCHITECTURE.md §4). It is the only package that may name the
+	// checker.
+	"typing/elaborate": {
+		"base/diag", "syntax/strlit", "typing/typecheck", "typing/types",
+		"ir/core", "ir/iface", "ir/surface", "ir/token", "ir/types",
 	},
 
 	// The back end reads core and nothing else.
@@ -81,22 +74,7 @@ func TestLayering(t *testing.T) {
 		}
 		for _, imp := range imports {
 			if !slices.Contains(allowed, imp) {
-				t.Errorf("%s imports %s, which its layer does not allow.\nIf the edge is intended, say so in docs/compiler/IR.md §6 and add it here.", pkg, imp)
-			}
-		}
-	}
-}
-
-// TestProtocolPackagesImportNoPhase is the rule the table exists to serve. A protocol
-// package that reaches into a phase stops being a value: it acquires that phase's
-// mutable state, its identity semantics, and its build order. Relaxing this means
-// reclassifying a package, which is a deliberate act rather than one more import line.
-func TestProtocolPackagesImportNoPhase(t *testing.T) {
-	all := packageImports(t)
-	for _, pkg := range protocol {
-		for _, imp := range all[pkg] {
-			if !slices.Contains(protocol, imp) {
-				t.Errorf("protocol package %s imports phase package %s", pkg, imp)
+				t.Errorf("%s imports %s, which its layer does not allow.\nIf the edge is intended, say so in docs/compiler/ARCHITECTURE.md §2.1 and add it here.", pkg, imp)
 			}
 		}
 	}
@@ -115,7 +93,21 @@ func TestBackEndReadsCoreOnly(t *testing.T) {
 	}
 }
 
-// packageImports maps each package (module-relative) to its in-module imports.
+// TestLayeringTableIsComplete keeps the table honest: a new package must be placed in
+// the layering explicitly, not silently exempted by being absent.
+func TestLayeringTableIsComplete(t *testing.T) {
+	for pkg := range packageImports(t) {
+		if pkg == "" {
+			continue // the driver
+		}
+		if _, ok := layering[pkg]; !ok {
+			t.Errorf("package %s is not in the layering table; add it (and its layer) here", pkg)
+		}
+	}
+}
+
+// packageImports maps each package (module-relative) to its non-stdlib imports, with
+// a representation written "ir/…".
 func packageImports(t *testing.T) map[string][]string {
 	t.Helper()
 	root, err := os.Getwd()
@@ -153,12 +145,18 @@ func packageImports(t *testing.T) map[string][]string {
 			if err != nil {
 				return err
 			}
-			if in, ok := strings.CutPrefix(p, modulePrefix+"/"); ok && !slices.Contains(out[pkg], in) {
+			in, ok := strings.CutPrefix(p, modulePrefix+"/")
+			if !ok {
+				if in, ok = strings.CutPrefix(p, irPrefix+"/"); ok {
+					in = "ir/" + in
+				}
+			}
+			if ok && !slices.Contains(out[pkg], in) {
 				out[pkg] = append(out[pkg], in)
 			}
 		}
 		if _, seen := out[pkg]; !seen {
-			out[pkg] = nil // a package with no in-module imports still exists
+			out[pkg] = nil // a package with no such imports still exists
 		}
 		return nil
 	})
@@ -166,17 +164,4 @@ func packageImports(t *testing.T) map[string][]string {
 		t.Fatalf("walk: %v", err)
 	}
 	return out
-}
-
-// TestLayeringTableIsComplete keeps the table honest: a new package must be placed in
-// the layering explicitly, not silently exempted by being absent.
-func TestLayeringTableIsComplete(t *testing.T) {
-	for pkg := range packageImports(t) {
-		if pkg == "" {
-			continue // the driver
-		}
-		if _, ok := layering[pkg]; !ok {
-			t.Errorf("package %s is not in the layering table; add it (and its layer) here", pkg)
-		}
-	}
 }

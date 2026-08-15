@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"go.lsp.dev/protocol"
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 	"rei.dev/lsp/internal/workspace"
 )
 
@@ -32,35 +32,35 @@ func (s *Server) documentSymbol(ctx context.Context, doc *workspace.Document) ([
 		}
 
 		switch d := decl.(type) {
-		case *ast.FnDecl:
+		case *surface.FnDecl:
 			symbols = append(symbols, protocol.DocumentSymbol{
 				Name:           d.Name,
 				Kind:           protocol.SymbolKindFunction,
 				Range:          rng,
 				SelectionRange: rng,
 			})
-		case *ast.TypeDecl:
+		case *surface.TypeDecl:
 			symbols = append(symbols, protocol.DocumentSymbol{
 				Name:           d.Name,
 				Kind:           protocol.SymbolKindStruct,
 				Range:          rng,
 				SelectionRange: rng,
 			})
-		case *ast.UsingDecl:
+		case *surface.UsingDecl:
 			symbols = append(symbols, protocol.DocumentSymbol{
 				Name:           d.Name,
 				Kind:           protocol.SymbolKindClass,
 				Range:          rng,
 				SelectionRange: rng,
 			})
-		case *ast.InterfaceDecl:
+		case *surface.InterfaceDecl:
 			symbols = append(symbols, protocol.DocumentSymbol{
 				Name:           d.Name,
 				Kind:           protocol.SymbolKindInterface,
 				Range:          rng,
 				SelectionRange: rng,
 			})
-		case *ast.ImplDecl:
+		case *surface.ImplDecl:
 			if d.Type == nil || d.Type.Name == "" {
 				break // parser recovery can leave an impl with no type name; skip it
 			}

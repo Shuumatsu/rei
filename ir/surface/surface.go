@@ -1,11 +1,17 @@
-// Package ast defines the surface syntax tree of rei (SYNTAX.md §9). Nodes are
-// pure data carrying source spans; all parsing logic lives in internal/parser
-// and all type information is attached later by typecheck. The full node set
-// for the whole grammar is defined here so later milestones add parsing and
-// checking without churning the tree.
-package ast
+// Package surface is the surface IR of rei: the program as written, specified by
+// docs/spec/SURFACE_IR.md over the grammar of docs/spec/SYNTAX.md §9.
+//
+// Its job is fidelity. Every sugar survives — |>, $, use, if let, ascription,
+// parens, field punning, contextual .C, the :: / . distinction — because the
+// language server reasons about source exactly as typed, and because elaboration
+// is the one place that decides what each form means. Nodes are pure data
+// carrying source spans, which is where diagnostics are quoted from.
+//
+// The full node set for the whole grammar lives here, so a parser and a checker
+// grow against a tree that does not churn.
+package surface
 
-import "rei.dev/compiler/base/token"
+import "rei.dev/ir/token"
 
 // Node is any AST node; every node reports the span it covers.
 type Node interface {

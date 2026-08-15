@@ -7,9 +7,9 @@ import (
 
 	"go.lsp.dev/protocol"
 
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 	"rei.dev/lsp/internal/workspace"
 )
 
@@ -252,8 +252,8 @@ func (b *stBuilder) setRoleAt(off int, typ, mods uint32) {
 	b.roleByOffset[off] = tokenRole{typ, mods}
 }
 
-func startOf(n ast.Node) int { s, _ := n.Span(); return s.Offset }
-func endOf(n ast.Node) int   { _, e := n.Span(); return e.Offset }
+func startOf(n surface.Node) int { s, _ := n.Span(); return s.Offset }
+func endOf(n surface.Node) int   { _, e := n.Span(); return e.Offset }
 
 // isModuleName reports whether name denotes an importable module (prelude, an
 // imported rei module, or a Go FFI package) rather than a value receiver.
@@ -271,9 +271,9 @@ func (b *stBuilder) isModuleName(name string) bool {
 // AST walk (layer 2, with inline sema refinement for layer 3)
 // ---------------------------------------------------------------------------
 
-func (b *stBuilder) walkDecl(d ast.Decl) {
+func (b *stBuilder) walkDecl(d surface.Decl) {
 	switch d := d.(type) {
-	case *ast.FnDecl:
+	case *surface.FnDecl:
 		if d == nil {
 			return
 		}
@@ -286,7 +286,7 @@ func (b *stBuilder) walkDecl(d ast.Decl) {
 		}
 		b.walkType(d.Result)
 		b.walkBlock(d.Body)
-	case *ast.TypeDecl:
+	case *surface.TypeDecl:
 		if d == nil {
 			return
 		}
@@ -298,7 +298,7 @@ func (b *stBuilder) walkDecl(d ast.Decl) {
 			b.walkBound(w)
 		}
 		b.walkTypeBody(d.Body)
-	case *ast.UsingDecl:
+	case *surface.UsingDecl:
 		if d == nil {
 			return
 		}
@@ -307,7 +307,7 @@ func (b *stBuilder) walkDecl(d ast.Decl) {
 			b.setRole(p, startOf(d), stTypeParameter, 0)
 		}
 		b.walkType(d.Type)
-	case *ast.InterfaceDecl:
+	case *surface.InterfaceDecl:
 		if d == nil {
 			return
 		}
@@ -321,7 +321,7 @@ func (b *stBuilder) walkDecl(d ast.Decl) {
 		for _, m := range d.Methods {
 			b.walkMethodSig(m)
 		}
-	case *ast.ImplDecl:
+	case *surface.ImplDecl:
 		if d == nil {
 			return
 		}
@@ -332,7 +332,7 @@ func (b *stBuilder) walkDecl(d ast.Decl) {
 	}
 }
 
-func (b *stBuilder) walkParam(p *ast.Param) {
+func (b *stBuilder) walkParam(p *surface.Param) {
 	if p == nil {
 		return
 	}
@@ -340,7 +340,7 @@ func (b *stBuilder) walkParam(p *ast.Param) {
 	b.walkType(p.Type)
 }
 
-func (b *stBuilder) walkBound(bd *ast.Bound) {
+func (b *stBuilder) walkBound(bd *surface.Bound) {
 	if bd == nil {
 		return
 	}
@@ -350,7 +350,7 @@ func (b *stBuilder) walkBound(bd *ast.Bound) {
 	}
 }
 
-func (b *stBuilder) walkMethodSig(m *ast.MethodSig) {
+func (b *stBuilder) walkMethodSig(m *surface.MethodSig) {
 	if m == nil {
 		return
 	}
@@ -361,7 +361,7 @@ func (b *stBuilder) walkMethodSig(m *ast.MethodSig) {
 	b.walkType(m.Result)
 }
 
-func (b *stBuilder) walkMethod(m *ast.Method) {
+func (b *stBuilder) walkMethod(m *surface.Method) {
 	if m == nil {
 		return
 	}
@@ -373,23 +373,23 @@ func (b *stBuilder) walkMethod(m *ast.Method) {
 	b.walkBlock(m.Body)
 }
 
-func (b *stBuilder) walkTypeBody(tb ast.TypeBody) {
+func (b *stBuilder) walkTypeBody(tb surface.TypeBody) {
 	switch tb := tb.(type) {
-	case *ast.SumBody:
+	case *surface.SumBody:
 		if tb == nil {
 			return
 		}
 		for _, v := range tb.Variants {
 			b.walkVariant(v)
 		}
-	case *ast.RecordBody:
+	case *surface.RecordBody:
 		if tb == nil {
 			return
 		}
 		for _, f := range tb.Fields {
 			b.walkField(f)
 		}
-	case *ast.AliasBody:
+	case *surface.AliasBody:
 		if tb == nil {
 			return
 		}
@@ -397,7 +397,7 @@ func (b *stBuilder) walkTypeBody(tb ast.TypeBody) {
 	}
 }
 
-func (b *stBuilder) walkVariant(v *ast.Variant) {
+func (b *stBuilder) walkVariant(v *surface.Variant) {
 	if v == nil {
 		return
 	}
@@ -407,7 +407,7 @@ func (b *stBuilder) walkVariant(v *ast.Variant) {
 	}
 }
 
-func (b *stBuilder) walkField(f *ast.Field) {
+func (b *stBuilder) walkField(f *surface.Field) {
 	if f == nil {
 		return
 	}
@@ -417,9 +417,9 @@ func (b *stBuilder) walkField(f *ast.Field) {
 	b.walkType(f.Type)
 }
 
-func (b *stBuilder) walkType(t ast.Type) {
+func (b *stBuilder) walkType(t surface.Type) {
 	switch t := t.(type) {
-	case *ast.NamedType:
+	case *surface.NamedType:
 		if t == nil {
 			return
 		}
@@ -434,17 +434,17 @@ func (b *stBuilder) walkType(t ast.Type) {
 		for _, a := range t.Args {
 			b.walkType(a)
 		}
-	case *ast.VarType:
+	case *surface.VarType:
 		if t == nil {
 			return
 		}
 		b.setRoleAt(startOf(t), stTypeParameter, 0)
-	case *ast.RefType:
+	case *surface.RefType:
 		if t == nil {
 			return
 		}
 		b.walkType(t.Elem)
-	case *ast.FnType:
+	case *surface.FnType:
 		if t == nil {
 			return
 		}
@@ -452,7 +452,7 @@ func (b *stBuilder) walkType(t ast.Type) {
 			b.walkType(p)
 		}
 		b.walkType(t.Result)
-	case *ast.TupleType:
+	case *surface.TupleType:
 		if t == nil {
 			return
 		}
@@ -462,7 +462,7 @@ func (b *stBuilder) walkType(t ast.Type) {
 	}
 }
 
-func (b *stBuilder) walkTypeName(tn *ast.TypeName) {
+func (b *stBuilder) walkTypeName(tn *surface.TypeName) {
 	if tn == nil {
 		return
 	}
@@ -476,7 +476,7 @@ func (b *stBuilder) walkTypeName(tn *ast.TypeName) {
 	b.setRole(tn.Name, from, stType, 0)
 }
 
-func (b *stBuilder) walkBlock(blk *ast.Block) {
+func (b *stBuilder) walkBlock(blk *surface.Block) {
 	if blk == nil {
 		return
 	}
@@ -485,16 +485,16 @@ func (b *stBuilder) walkBlock(blk *ast.Block) {
 	}
 }
 
-func (b *stBuilder) walkStmt(s ast.Stmt) {
+func (b *stBuilder) walkStmt(s surface.Stmt) {
 	switch s := s.(type) {
-	case *ast.LetStmt:
+	case *surface.LetStmt:
 		if s == nil {
 			return
 		}
 		b.walkBindingPattern(s.Pat, s.Mut)
 		b.walkType(s.Type)
 		b.walkExpr(s.Init)
-	case *ast.UseStmt:
+	case *surface.UseStmt:
 		if s == nil {
 			return
 		}
@@ -502,18 +502,18 @@ func (b *stBuilder) walkStmt(s ast.Stmt) {
 			b.walkBindingPattern(p, false)
 		}
 		b.walkExpr(s.Call)
-	case *ast.AssignStmt:
+	case *surface.AssignStmt:
 		if s == nil {
 			return
 		}
 		b.walkExpr(s.LValue)
 		b.walkExpr(s.Value)
-	case *ast.ExprStmt:
+	case *surface.ExprStmt:
 		if s == nil {
 			return
 		}
 		b.walkExpr(s.X)
-	case *ast.Block:
+	case *surface.Block:
 		b.walkBlock(s)
 	}
 }
@@ -521,8 +521,8 @@ func (b *stBuilder) walkStmt(s ast.Stmt) {
 // walkBindingPattern handles the pattern of a `let`/`use`: a top-level binder is
 // a variable declaration, readonly unless it was `let mut` (mutability does not
 // propagate through a destructuring bind — TYPING.md §10).
-func (b *stBuilder) walkBindingPattern(p ast.Pattern, mut bool) {
-	if bp, ok := p.(*ast.BindPat); ok && bp != nil {
+func (b *stBuilder) walkBindingPattern(p surface.Pattern, mut bool) {
+	if bp, ok := p.(*surface.BindPat); ok && bp != nil {
 		mods := uint32(modDeclaration)
 		if !mut {
 			mods |= modReadonly
@@ -533,14 +533,14 @@ func (b *stBuilder) walkBindingPattern(p ast.Pattern, mut bool) {
 	b.walkPattern(p)
 }
 
-func (b *stBuilder) walkPattern(p ast.Pattern) {
+func (b *stBuilder) walkPattern(p surface.Pattern) {
 	switch p := p.(type) {
-	case *ast.BindPat:
+	case *surface.BindPat:
 		if p == nil {
 			return
 		}
 		b.setRoleAt(startOf(p), stVariable, modDeclaration)
-	case *ast.ConPat:
+	case *surface.ConPat:
 		if p == nil {
 			return
 		}
@@ -551,21 +551,21 @@ func (b *stBuilder) walkPattern(p ast.Pattern) {
 		for _, f := range p.Fields {
 			b.walkFieldPat(f)
 		}
-	case *ast.RecordPat:
+	case *surface.RecordPat:
 		if p == nil {
 			return
 		}
 		for _, f := range p.Fields {
 			b.walkFieldPat(f)
 		}
-	case *ast.TuplePat:
+	case *surface.TuplePat:
 		if p == nil {
 			return
 		}
 		for _, e := range p.Elems {
 			b.walkPattern(e)
 		}
-	case *ast.SlicePat:
+	case *surface.SlicePat:
 		if p == nil {
 			return
 		}
@@ -575,14 +575,14 @@ func (b *stBuilder) walkPattern(p ast.Pattern) {
 		if p.HasRest && p.Rest != "" {
 			b.setRole(p.Rest, startOf(p), stVariable, modDeclaration)
 		}
-	case *ast.OrPat:
+	case *surface.OrPat:
 		if p == nil {
 			return
 		}
 		for _, a := range p.Alts {
 			b.walkPattern(a)
 		}
-	case *ast.AsPat:
+	case *surface.AsPat:
 		if p == nil {
 			return
 		}
@@ -591,7 +591,7 @@ func (b *stBuilder) walkPattern(p ast.Pattern) {
 	}
 }
 
-func (b *stBuilder) walkFieldPat(f *ast.FieldPat) {
+func (b *stBuilder) walkFieldPat(f *surface.FieldPat) {
 	if f == nil {
 		return
 	}
@@ -602,7 +602,7 @@ func (b *stBuilder) walkFieldPat(f *ast.FieldPat) {
 // walkConPath colors a constructor path `T.C` / `.C` / `C`: the optional owner
 // type (and its module) and the variant name. Bare prelude constructors
 // (Some/None/Ok/Err) carry the defaultLibrary modifier.
-func (b *stBuilder) walkConPath(cp ast.ConPath) {
+func (b *stBuilder) walkConPath(cp surface.ConPath) {
 	start, _ := cp.Span()
 	nameFrom := start.Offset
 	if cp.Type != nil {
@@ -625,38 +625,38 @@ func (b *stBuilder) walkConPath(cp ast.ConPath) {
 	b.setRole(cp.Name, nameFrom, stEnumMember, mods)
 }
 
-func (b *stBuilder) walkExpr(e ast.Expr) {
+func (b *stBuilder) walkExpr(e surface.Expr) {
 	switch e := e.(type) {
-	case *ast.Ident:
+	case *surface.Ident:
 		if e == nil {
 			return
 		}
 		b.classifyIdent(e)
-	case *ast.Paren:
+	case *surface.Paren:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.X)
-	case *ast.Ascription:
+	case *surface.Ascription:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.X)
 		b.walkType(e.Type)
-	case *ast.Downcast:
+	case *surface.Downcast:
 		if e == nil {
 			return
 		}
 		b.walkType(e.Type)
 		b.walkExpr(e.X)
-	case *ast.TupleLit:
+	case *surface.TupleLit:
 		if e == nil {
 			return
 		}
 		for _, x := range e.Elems {
 			b.walkExpr(x)
 		}
-	case *ast.SliceLit:
+	case *surface.SliceLit:
 		if e == nil {
 			return
 		}
@@ -664,24 +664,24 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 			b.walkExpr(x)
 		}
 		b.walkExpr(e.Tail)
-	case *ast.Unary:
+	case *surface.Unary:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.X)
-	case *ast.Binary:
+	case *surface.Binary:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.Left)
 		b.walkExpr(e.Right)
-	case *ast.Pipe:
+	case *surface.Pipe:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.Left)
 		b.walkExpr(e.Right)
-	case *ast.Call:
+	case *surface.Call:
 		if e == nil {
 			return
 		}
@@ -689,13 +689,13 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, a := range e.Args {
 			b.walkExpr(a)
 		}
-	case *ast.Index:
+	case *surface.Index:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.Recv)
 		b.walkExpr(e.Index)
-	case *ast.SliceExpr:
+	case *surface.SliceExpr:
 		if e == nil {
 			return
 		}
@@ -706,30 +706,30 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		if e.High != nil {
 			b.walkExpr(e.High)
 		}
-	case *ast.FieldAccess:
+	case *surface.FieldAccess:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.Recv)
 		if e.Recv != nil {
-			if id, ok := e.Recv.(*ast.Ident); ok && b.isModuleName(id.Name) {
+			if id, ok := e.Recv.(*surface.Ident); ok && b.isModuleName(id.Name) {
 				b.markModule(id)
 			}
 			b.setRole(e.Name, endOf(e.Recv), stProperty, 0)
 		}
-	case *ast.TupleField:
+	case *surface.TupleField:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.Recv)
-	case *ast.MethodCall:
+	case *surface.MethodCall:
 		if e == nil {
 			return
 		}
 		b.walkExpr(e.Recv)
 		if e.Recv != nil {
 			typ := stMethod
-			if id, ok := e.Recv.(*ast.Ident); ok && b.isModuleName(id.Name) {
+			if id, ok := e.Recv.(*surface.Ident); ok && b.isModuleName(id.Name) {
 				b.markModule(id)
 				typ = stFunction // a module function, not a method
 			}
@@ -738,7 +738,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, a := range e.Args {
 			b.walkExpr(a)
 		}
-	case *ast.Constructor:
+	case *surface.Constructor:
 		if e == nil {
 			return
 		}
@@ -749,7 +749,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, f := range e.Fields {
 			b.walkFieldInit(f)
 		}
-	case *ast.RecordLit:
+	case *surface.RecordLit:
 		if e == nil {
 			return
 		}
@@ -757,7 +757,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, f := range e.Fields {
 			b.walkFieldInit(f)
 		}
-	case *ast.RecordUpd:
+	case *surface.RecordUpd:
 		if e == nil {
 			return
 		}
@@ -765,7 +765,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, f := range e.Fields {
 			b.walkFieldInit(f)
 		}
-	case *ast.Closure:
+	case *surface.Closure:
 		if e == nil {
 			return
 		}
@@ -774,7 +774,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		}
 		b.walkType(e.Result)
 		b.walkExpr(e.Body)
-	case *ast.MatchExpr:
+	case *surface.MatchExpr:
 		if e == nil {
 			return
 		}
@@ -782,7 +782,7 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		for _, arm := range e.Arms {
 			b.walkMatchArm(arm)
 		}
-	case *ast.IfExpr:
+	case *surface.IfExpr:
 		if e == nil {
 			return
 		}
@@ -791,19 +791,19 @@ func (b *stBuilder) walkExpr(e ast.Expr) {
 		b.walkExpr(e.LetExpr)
 		b.walkBlock(e.Then)
 		b.walkExpr(e.Else)
-	case *ast.UnsafeExpr:
+	case *surface.UnsafeExpr:
 		if e == nil {
 			return
 		}
 		b.walkBlock(e.Body)
-	case *ast.Block:
+	case *surface.Block:
 		b.walkBlock(e)
 	}
 }
 
 // classifyIdent applies the sema (layer 3) classification of an identifier use.
 // Without sema info the lexer baseline (variable) stands.
-func (b *stBuilder) classifyIdent(e *ast.Ident) {
+func (b *stBuilder) classifyIdent(e *surface.Ident) {
 	if b.info == nil {
 		return
 	}
@@ -827,7 +827,7 @@ func (b *stBuilder) classifyIdent(e *ast.Ident) {
 	}
 }
 
-func (b *stBuilder) markModule(id *ast.Ident) {
+func (b *stBuilder) markModule(id *surface.Ident) {
 	mods := uint32(0)
 	if typecheck.IsPreludeModule(id.Name) {
 		mods = modDefaultLibrary
@@ -835,7 +835,7 @@ func (b *stBuilder) markModule(id *ast.Ident) {
 	b.setRoleAt(startOf(id), stNamespace, mods)
 }
 
-func (b *stBuilder) walkFieldInit(f *ast.FieldInit) {
+func (b *stBuilder) walkFieldInit(f *surface.FieldInit) {
 	if f == nil {
 		return
 	}
@@ -843,7 +843,7 @@ func (b *stBuilder) walkFieldInit(f *ast.FieldInit) {
 	b.walkExpr(f.Value)
 }
 
-func (b *stBuilder) walkClosureParam(p *ast.ClosureParam) {
+func (b *stBuilder) walkClosureParam(p *surface.ClosureParam) {
 	if p == nil {
 		return
 	}
@@ -854,19 +854,19 @@ func (b *stBuilder) walkClosureParam(p *ast.ClosureParam) {
 // walkParamPattern walks a closure parameter pattern, coloring every bound name
 // as a parameter declaration (not a plain variable) — including the binders of a
 // destructuring pattern such as |(a, b)|.
-func (b *stBuilder) walkParamPattern(p ast.Pattern) {
+func (b *stBuilder) walkParamPattern(p surface.Pattern) {
 	switch p := p.(type) {
-	case *ast.BindPat:
+	case *surface.BindPat:
 		if p != nil {
 			b.setRoleAt(startOf(p), stParameter, modDeclaration)
 		}
-	case *ast.TuplePat:
+	case *surface.TuplePat:
 		if p != nil {
 			for _, e := range p.Elems {
 				b.walkParamPattern(e)
 			}
 		}
-	case *ast.ConPat:
+	case *surface.ConPat:
 		if p != nil {
 			b.walkConPath(p.Con)
 			for _, a := range p.Args {
@@ -876,7 +876,7 @@ func (b *stBuilder) walkParamPattern(p ast.Pattern) {
 				b.walkFieldPat(f)
 			}
 		}
-	case *ast.SlicePat:
+	case *surface.SlicePat:
 		if p != nil {
 			for _, e := range p.Elems {
 				b.walkParamPattern(e)
@@ -885,7 +885,7 @@ func (b *stBuilder) walkParamPattern(p ast.Pattern) {
 				b.setRole(p.Rest, startOf(p), stParameter, modDeclaration)
 			}
 		}
-	case *ast.AsPat:
+	case *surface.AsPat:
 		if p != nil {
 			b.setRoleAt(startOf(p), stParameter, modDeclaration)
 			b.walkParamPattern(p.Pat)
@@ -895,7 +895,7 @@ func (b *stBuilder) walkParamPattern(p ast.Pattern) {
 	}
 }
 
-func (b *stBuilder) walkMatchArm(a *ast.MatchArm) {
+func (b *stBuilder) walkMatchArm(a *surface.MatchArm) {
 	if a == nil {
 		return
 	}

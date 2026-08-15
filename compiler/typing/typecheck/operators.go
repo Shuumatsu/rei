@@ -5,9 +5,9 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // Operators participate in the capability system. A relational operator requires
@@ -24,7 +24,7 @@ var opCapability = map[token.Kind]string{
 	token.EQ: capComparable, token.NEQ: capComparable,
 }
 
-func (c *checker) synthBinary(e *ast.Binary) types.Type {
+func (c *checker) synthBinary(e *surface.Binary) types.Type {
 	switch e.Op {
 	case token.PLUS, token.MINUS, token.STAR, token.SLASH, token.PERCENT:
 		t := c.synthOperands(e)
@@ -59,9 +59,9 @@ func (c *checker) synthBinary(e *ast.Binary) types.Type {
 // right-associative function application (SYNTAX.md §8), so it reuses the ordinary
 // Call path for both typing and (via Info.Apps) lowering. The caller records e; we
 // record the desugared call and return its type. Mirrors synthPipe.
-func (c *checker) synthApply(e *ast.Binary) types.Type {
+func (c *checker) synthApply(e *surface.Binary) types.Type {
 	start, end := e.Span()
-	call := &ast.Call{Fn: e.Left, Args: []ast.Expr{e.Right}}
+	call := &surface.Call{Fn: e.Left, Args: []surface.Expr{e.Right}}
 	call.NewSpanInto(start, end)
 	c.info.Apps[e] = call
 	return c.synthExpr(call)
@@ -71,8 +71,8 @@ func (c *checker) synthApply(e *ast.Binary) types.Type {
 // their unified type. Synthesis is not biased to the left (REVIEW.md M4): when one
 // operand is a bare numeric literal it is widened toward the other operand's type
 // (Go emits untyped numeric constants), so `x + 1` and `1 + x` infer identically.
-func (c *checker) synthOperands(e *ast.Binary) types.Type {
-	if lit, ok := e.Left.(*ast.Literal); ok && isNumericLit(lit) {
+func (c *checker) synthOperands(e *surface.Binary) types.Type {
+	if lit, ok := e.Left.(*surface.Literal); ok && isNumericLit(lit) {
 		rt := c.synthExpr(e.Right)
 		c.checkExpr(e.Left, rt)
 		return rt
@@ -82,7 +82,7 @@ func (c *checker) synthOperands(e *ast.Binary) types.Type {
 	return lt
 }
 
-func isNumericLit(l *ast.Literal) bool {
+func isNumericLit(l *surface.Literal) bool {
 	return l.Kind == token.INT || l.Kind == token.FLOAT
 }
 
@@ -91,7 +91,7 @@ func isNumericLit(l *ast.Literal) bool {
 // built-in numeric constraint, so a type variable cannot be accepted: that would
 // emit `x + y` on a Go type parameter, which the Go compiler rejects. Any integer
 // width (Int8…Uint64, Byte) or float width (Float32/Float) is accepted.
-func (c *checker) requireNumeric(e ast.Expr, t types.Type) {
+func (c *checker) requireNumeric(e surface.Expr, t types.Type) {
 	t = types.Force(t)
 	if types.IsIntegral(t) || types.IsFloating(t) {
 		return
@@ -108,7 +108,7 @@ func (c *checker) requireNumeric(e ast.Expr, t types.Type) {
 // requireIntegral enforces a concrete integer width for bitwise/shift operators.
 // Like arithmetic, these have no capability and no Go-generic form, so a type
 // variable is rejected rather than silently accepted.
-func (c *checker) requireIntegral(e ast.Expr, t types.Type) {
+func (c *checker) requireIntegral(e surface.Expr, t types.Type) {
 	t = types.Force(t)
 	if types.IsIntegral(t) {
 		return
@@ -122,7 +122,7 @@ func (c *checker) requireIntegral(e ast.Expr, t types.Type) {
 	}
 }
 
-func (c *checker) synthUnary(e *ast.Unary) types.Type {
+func (c *checker) synthUnary(e *surface.Unary) types.Type {
 	switch e.Op {
 	case token.MINUS:
 		t := c.synthExpr(e.X)
@@ -159,7 +159,7 @@ func (c *checker) synthUnary(e *ast.Unary) types.Type {
 // numericLitFits reports whether a numeric literal can directly take the expected
 // base numeric type. Go renders int/float literals as untyped constants, so a
 // literal is valid at any same-class width without an explicit conversion.
-func numericLitFits(l *ast.Literal, expected types.Type) bool {
+func numericLitFits(l *surface.Literal, expected types.Type) bool {
 	switch l.Kind {
 	case token.INT:
 		return types.IsIntegral(expected)
@@ -169,7 +169,7 @@ func numericLitFits(l *ast.Literal, expected types.Type) bool {
 	return false
 }
 
-func litType(l *ast.Literal) types.Type {
+func litType(l *surface.Literal) types.Type {
 	switch l.Kind {
 	case token.INT:
 		return types.Int

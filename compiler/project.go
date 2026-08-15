@@ -13,7 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"rei.dev/compiler/ir/iface"
+	"rei.dev/ir/iface"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -21,10 +21,10 @@ import (
 	"rei.dev/compiler/backend/codegen"
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/ir/elaborate"
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // projModulePath is the default Go module path for a project with no go.mod;
@@ -337,9 +337,9 @@ func goPackageName(seg string) string {
 	}
 }
 
-func hasMain(m *ast.Module) bool {
+func hasMain(m *surface.Module) bool {
 	for _, d := range m.Decls {
-		if fn, ok := d.(*ast.FnDecl); ok && fn.Name == "main" {
+		if fn, ok := d.(*surface.FnDecl); ok && fn.Name == "main" {
 			return true
 		}
 	}

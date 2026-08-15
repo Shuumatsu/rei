@@ -9,14 +9,14 @@ import (
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/ir/surface"
 )
 
 // packageSources is the parsed contents of one directory treated as a single
 // package (MODULES.md §3): every `.rei` file keyed by its stem, with each file's
 // source (for diagnostics) and parse bag, plus the stems in deterministic order.
 type packageSources struct {
-	files map[string]*ast.Module
+	files map[string]*surface.Module
 	srcs  map[string]*source.File
 	bags  map[string]*diag.Bag
 	order []string // stems, sorted
@@ -30,7 +30,7 @@ func discoverPackageFiles(dir string, includeTests bool) (*packageSources, error
 		return nil, err
 	}
 	ps := &packageSources{
-		files: map[string]*ast.Module{},
+		files: map[string]*surface.Module{},
 		srcs:  map[string]*source.File{},
 		bags:  map[string]*diag.Bag{},
 	}

@@ -1,6 +1,6 @@
 package core
 
-import "rei.dev/compiler/ir/types"
+import "rei.dev/ir/types"
 
 // Pattern is a typed core pattern. Like Expr, every pattern embeds Typed and is
 // fully resolved: a ConPat carries its ConRef and its sub-patterns in declared

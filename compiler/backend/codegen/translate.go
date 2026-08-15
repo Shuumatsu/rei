@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"rei.dev/compiler/ir/core"
-	typesys "rei.dev/compiler/ir/types"
+	"rei.dev/ir/core"
+	typesys "rei.dev/ir/types"
 )
 
 // Translate lowers a typed core module to Go source — the ⟦·⟧ of

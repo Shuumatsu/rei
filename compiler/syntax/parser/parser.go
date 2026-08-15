@@ -1,4 +1,4 @@
-// Package parser builds a surface ast.Module from a rei token stream by hand-
+// Package parser builds a surface surface.Module from a rei token stream by hand-
 // written recursive descent (SYNTAX.md §9). Two spec rules get special care:
 //
 //   - §7c statement termination. Newlines are insignificant whitespace; a
@@ -19,9 +19,9 @@ import (
 	"strings"
 
 	"rei.dev/compiler/base/diag"
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/syntax/lexer"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 type parser struct {
@@ -51,7 +51,7 @@ type parser struct {
 
 // Parse lexes and parses src into a Module, returning the bag of diagnostics
 // (lexical and syntactic). A non-nil Module is always returned, possibly partial.
-func Parse(src string) (*ast.Module, *diag.Bag) {
+func Parse(src string) (*surface.Module, *diag.Bag) {
 	toks, comments, bag := lexer.TokenizeWithComments(src)
 	p := &parser{toks: toks, comments: comments, bag: bag, splitPos: -1}
 	return p.parseModule(), bag
@@ -237,9 +237,9 @@ func desc(t token.Token) string {
 // Module and declarations (SYNTAX.md §9.1)
 // ---------------------------------------------------------------------------
 
-func (p *parser) parseModule() *ast.Module {
+func (p *parser) parseModule() *surface.Module {
 	start := p.at().Pos
-	m := &ast.Module{}
+	m := &surface.Module{}
 	for p.is(token.IMPORT) {
 		m.Imports = append(m.Imports, p.parseImport())
 		p.endStmt()
@@ -254,10 +254,10 @@ func (p *parser) parseModule() *ast.Module {
 	return m
 }
 
-func (p *parser) parseImport() *ast.Import {
+func (p *parser) parseImport() *surface.Import {
 	kw := p.expect(token.IMPORT)
 	path := p.expect(token.STRING)
-	imp := &ast.Import{Path: path.Lit}
+	imp := &surface.Import{Path: path.Lit}
 	if _, ok := p.accept(token.AS); ok {
 		alias := p.expect(token.IDENT)
 		imp.Alias = alias.Lit
@@ -299,7 +299,7 @@ func docLine(text string) string {
 	return strings.TrimRight(s, " \t\r")
 }
 
-func (p *parser) parseDecl() ast.Decl {
+func (p *parser) parseDecl() surface.Decl {
 	start := p.at().Pos
 	doc := p.docFor(start)
 	pub := false
@@ -329,10 +329,10 @@ func (p *parser) parseDecl() ast.Decl {
 	}
 }
 
-func (p *parser) parseFnDecl(pub bool, start token.Pos, doc string) *ast.FnDecl {
+func (p *parser) parseFnDecl(pub bool, start token.Pos, doc string) *surface.FnDecl {
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
-	fn := &ast.FnDecl{Doc: doc, Pub: pub, Name: name.Lit}
+	fn := &surface.FnDecl{Doc: doc, Pub: pub, Name: name.Lit}
 	_, fn.Params = p.parseParams(noReceiver)
 	p.expect(token.ARROW)
 	fn.Result = p.parseType()
@@ -356,19 +356,19 @@ const (
 // function, interface method, and impl method — so the `name: Type` grammar, the
 // receiver placement, and the bracket/recovery handling live in exactly one place
 // (SYNTAX.md §9.1). The returned receiver is RecvNone unless one was parsed.
-func (p *parser) parseParams(mode receiverMode) (ast.Receiver, []*ast.Param) {
+func (p *parser) parseParams(mode receiverMode) (surface.Receiver, []*surface.Param) {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
-	recv := ast.RecvNone
+	recv := surface.RecvNone
 	switch mode {
 	case requiredReceiver:
 		recv = p.parseReceiver()
 	case optionalReceiver:
 		recv = p.parseReceiverOpt()
 	}
-	var params []*ast.Param
-	needComma := recv != ast.RecvNone // a receiver already occupies the first slot
+	var params []*surface.Param
+	needComma := recv != surface.RecvNone // a receiver already occupies the first slot
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
 		if needComma {
 			if _, ok := p.accept(token.COMMA); !ok {
@@ -386,26 +386,26 @@ func (p *parser) parseParams(mode receiverMode) (ast.Receiver, []*ast.Param) {
 }
 
 // parseParam parses one annotated parameter `name: Type` (SYNTAX.md §9.1).
-func (p *parser) parseParam() *ast.Param {
+func (p *parser) parseParam() *surface.Param {
 	ps := p.at().Pos
 	name := p.expect(token.IDENT)
 	p.expect(token.COLON)
 	ty := p.parseType()
-	prm := &ast.Param{Name: name.Lit, Type: ty}
+	prm := &surface.Param{Name: name.Lit, Type: ty}
 	prm.NewSpanInto(ps, p.prevEnd())
 	return prm
 }
 
-func (p *parser) parseOptWhere() []*ast.Bound {
+func (p *parser) parseOptWhere() []*surface.Bound {
 	if _, ok := p.accept(token.WHERE); !ok {
 		return nil
 	}
-	var bounds []*ast.Bound
+	var bounds []*surface.Bound
 	for {
 		bs := p.at().Pos
 		v := p.expect(token.IDENT)
 		p.expect(token.COLON)
-		b := &ast.Bound{Var: v.Lit}
+		b := &surface.Bound{Var: v.Lit}
 		b.Constraints = append(b.Constraints, p.parseConstraintRef())
 		for {
 			if _, ok := p.accept(token.PLUS); !ok {
@@ -425,7 +425,7 @@ func (p *parser) parseOptWhere() []*ast.Bound {
 // parseUsingDecl parses a transparent type alias `using Name<params> = Type`.
 // Like `type`, the name may take type parameters; unlike `type` it has no
 // `where` or `derive`.
-func (p *parser) parseUsingDecl(pub bool, start token.Pos, doc string) *ast.UsingDecl {
+func (p *parser) parseUsingDecl(pub bool, start token.Pos, doc string) *surface.UsingDecl {
 	p.expect(token.USING)
 	// A lower-case name re-exports a value/function (`using name = path::item`); an
 	// upper-case name is a transparent type alias (`using Name<ā> = T`). Case marks
@@ -433,22 +433,22 @@ func (p *parser) parseUsingDecl(pub bool, start token.Pos, doc string) *ast.Usin
 	if p.is(token.IDENT) {
 		name := p.expect(token.IDENT)
 		p.expect(token.ASSIGN)
-		u := &ast.UsingDecl{Doc: doc, Pub: pub, Name: name.Lit, Value: p.parseExpr()}
+		u := &surface.UsingDecl{Doc: doc, Pub: pub, Name: name.Lit, Value: p.parseExpr()}
 		u.NewSpanInto(start, p.prevEnd())
 		return u
 	}
 	name := p.expect(token.UIDENT)
 	params := p.parseOptTypeParams()
 	p.expect(token.ASSIGN)
-	u := &ast.UsingDecl{Doc: doc, Pub: pub, Name: name.Lit, Params: params, Type: p.parseType()}
+	u := &surface.UsingDecl{Doc: doc, Pub: pub, Name: name.Lit, Params: params, Type: p.parseType()}
 	u.NewSpanInto(start, p.prevEnd())
 	return u
 }
 
-func (p *parser) parseTypeDecl(pub bool, start token.Pos, doc string) *ast.TypeDecl {
+func (p *parser) parseTypeDecl(pub bool, start token.Pos, doc string) *surface.TypeDecl {
 	p.expect(token.TYPE)
 	name := p.expect(token.UIDENT)
-	td := &ast.TypeDecl{Doc: doc, Pub: pub, Name: name.Lit}
+	td := &surface.TypeDecl{Doc: doc, Pub: pub, Name: name.Lit}
 	td.Params = p.parseOptTypeParams()
 	td.Where = p.parseOptWhere()
 	p.expect(token.ASSIGN)
@@ -502,22 +502,22 @@ func (p *parser) parseOptTypeParams() []string {
 // parseConstraintRef parses a `where`/embed constraint reference: a name with an
 // optional `<…>` type-argument list — a built-in capability (no args) or a
 // possibly-generic interface (e.g. `Iterator<a>`).
-func (p *parser) parseConstraintRef() ast.Type {
+func (p *parser) parseConstraintRef() surface.Type {
 	start := p.at().Pos
 	tn := p.parseTypeName()
 	args := p.parseOptTypeArgs()
-	nt := &ast.NamedType{Module: tn.Module, Name: tn.Name, Args: args}
+	nt := &surface.NamedType{Module: tn.Module, Name: tn.Name, Args: args}
 	nt.NewSpanInto(start, p.prevEnd())
 	return nt
 }
 
 // parseOptTypeArgs parses a `<T, …>` type-argument list after a name (e.g. an
 // interface in an impl head), or returns nil when none is present.
-func (p *parser) parseOptTypeArgs() []ast.Type {
+func (p *parser) parseOptTypeArgs() []surface.Type {
 	if _, ok := p.accept(token.LT); !ok {
 		return nil
 	}
-	var args []ast.Type
+	var args []surface.Type
 	for {
 		args = append(args, p.parseType())
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -528,7 +528,7 @@ func (p *parser) parseOptTypeArgs() []ast.Type {
 	return args
 }
 
-func (p *parser) parseTypeBody() ast.TypeBody {
+func (p *parser) parseTypeBody() surface.TypeBody {
 	start := p.at().Pos
 	switch {
 	case p.is(token.LBRACE):
@@ -538,7 +538,7 @@ func (p *parser) parseTypeBody() ast.TypeBody {
 	default:
 		// A type alias: `type Name = Type`.
 		ty := p.parseType()
-		body := &ast.AliasBody{Type: ty}
+		body := &surface.AliasBody{Type: ty}
 		s, e := ty.Span()
 		body.NewSpanInto(s, e)
 		return body
@@ -607,8 +607,8 @@ func (p *parser) looksLikeSum() bool {
 	return false
 }
 
-func (p *parser) parseSumBody(start token.Pos) *ast.SumBody {
-	body := &ast.SumBody{}
+func (p *parser) parseSumBody(start token.Pos) *surface.SumBody {
+	body := &surface.SumBody{}
 	p.accept(token.PIPE) // optional leading |
 	for {
 		body.Variants = append(body.Variants, p.parseVariant())
@@ -622,10 +622,10 @@ func (p *parser) parseSumBody(start token.Pos) *ast.SumBody {
 	return body
 }
 
-func (p *parser) parseVariant() *ast.Variant {
+func (p *parser) parseVariant() *surface.Variant {
 	start := p.at().Pos
 	name := p.expect(token.UIDENT)
-	v := &ast.Variant{Name: name.Lit}
+	v := &surface.Variant{Name: name.Lit}
 	switch {
 	case p.is(token.LPAREN):
 		// Positional payload `C(T, …)`.
@@ -639,8 +639,8 @@ func (p *parser) parseVariant() *ast.Variant {
 	return v
 }
 
-func (p *parser) parseRecordBody(start token.Pos) *ast.RecordBody {
-	body := &ast.RecordBody{}
+func (p *parser) parseRecordBody(start token.Pos) *surface.RecordBody {
+	body := &surface.RecordBody{}
 	p.expect(token.LBRACE)
 	p.pushSuppress()
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
@@ -648,7 +648,7 @@ func (p *parser) parseRecordBody(start token.Pos) *ast.RecordBody {
 		name := p.expect(token.IDENT)
 		p.expect(token.COLON)
 		ty := p.parseType()
-		f := &ast.Field{Name: name.Lit, Type: ty}
+		f := &surface.Field{Name: name.Lit, Type: ty}
 		f.NewSpanInto(fs, p.prevEnd())
 		body.Fields = append(body.Fields, f)
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -663,15 +663,15 @@ func (p *parser) parseRecordBody(start token.Pos) *ast.RecordBody {
 
 // parseVariantTypes parses a positional variant payload `( T, … )`: a
 // comma-separated list of types with no field labels.
-func (p *parser) parseVariantTypes() []*ast.Field {
+func (p *parser) parseVariantTypes() []*surface.Field {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
-	var fields []*ast.Field
+	var fields []*surface.Field
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
 		fs := p.at().Pos
 		ty := p.parseType()
-		f := &ast.Field{Type: ty}
+		f := &surface.Field{Type: ty}
 		f.NewSpanInto(fs, p.prevEnd())
 		fields = append(fields, f)
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -682,10 +682,10 @@ func (p *parser) parseVariantTypes() []*ast.Field {
 	return fields
 }
 
-func (p *parser) parseInterfaceDecl(pub bool, start token.Pos, doc string) *ast.InterfaceDecl {
+func (p *parser) parseInterfaceDecl(pub bool, start token.Pos, doc string) *surface.InterfaceDecl {
 	p.expect(token.INTERFACE)
 	name := p.expect(token.UIDENT)
-	id := &ast.InterfaceDecl{Doc: doc, Pub: pub, Name: name.Lit}
+	id := &surface.InterfaceDecl{Doc: doc, Pub: pub, Name: name.Lit}
 	id.Params = p.parseOptTypeParams()
 	if _, ok := p.accept(token.COLON); ok {
 		id.Embeds = append(id.Embeds, p.parseConstraintRef())
@@ -711,38 +711,38 @@ func (p *parser) parseInterfaceDecl(pub bool, start token.Pos, doc string) *ast.
 // parseReceiver parses a mandatory method receiver (`self` / `&self` / `&mut self`),
 // reporting an error when one is absent. It is parseReceiverOpt with absence turned
 // into an error, so the `&`/`&mut`/`self` decoding lives in exactly one place.
-func (p *parser) parseReceiver() ast.Receiver {
-	if r := p.parseReceiverOpt(); r != ast.RecvNone {
+func (p *parser) parseReceiver() surface.Receiver {
+	if r := p.parseReceiverOpt(); r != surface.RecvNone {
 		return r
 	}
 	p.expect(token.SELF) // mandatory receiver missing — report it
-	return ast.RecvValue
+	return surface.RecvValue
 }
 
 // parseReceiverOpt parses a method receiver (`self`/`&self`/`&mut self`) if one is
 // present, else returns RecvNone without consuming — the method is an associated
 // function. A receiver is unambiguous: a parameter starts with an identifier, never
 // `self` (a keyword) or a leading `&`.
-func (p *parser) parseReceiverOpt() ast.Receiver {
+func (p *parser) parseReceiverOpt() surface.Receiver {
 	if _, ok := p.accept(token.AMP); ok {
 		if _, ok := p.accept(token.MUT); ok {
 			p.expect(token.SELF)
-			return ast.RecvRefMut
+			return surface.RecvRefMut
 		}
 		p.expect(token.SELF)
-		return ast.RecvRef
+		return surface.RecvRef
 	}
 	if _, ok := p.accept(token.SELF); ok {
-		return ast.RecvValue
+		return surface.RecvValue
 	}
-	return ast.RecvNone
+	return surface.RecvNone
 }
 
-func (p *parser) parseMethodSig() *ast.MethodSig {
+func (p *parser) parseMethodSig() *surface.MethodSig {
 	start := p.at().Pos
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
-	sig := &ast.MethodSig{Name: name.Lit}
+	sig := &surface.MethodSig{Name: name.Lit}
 	if p.panicking {
 		// The `fn name` header failed; stop building rather than parsing a
 		// signature off the wrong cursor. memberList will sync past the bad token.
@@ -758,9 +758,9 @@ func (p *parser) parseMethodSig() *ast.MethodSig {
 
 // parseImplDecl parses an `impl` block. The pub flag is accepted by the grammar
 // (`pub impl`) but carries no meaning, so the parameter is intentionally unnamed.
-func (p *parser) parseImplDecl(_ bool, start token.Pos, doc string) *ast.ImplDecl {
+func (p *parser) parseImplDecl(_ bool, start token.Pos, doc string) *surface.ImplDecl {
 	p.expect(token.IMPL)
-	id := &ast.ImplDecl{Doc: doc}
+	id := &surface.ImplDecl{Doc: doc}
 	tn := p.parseTypeName()
 	id.Params = p.parseOptTypeParams() // lowerIdent parameters that rename the owner's, bound positionally
 	id.Type = &tn
@@ -776,7 +776,7 @@ func (p *parser) parseImplDecl(_ bool, start token.Pos, doc string) *ast.ImplDec
 	return id
 }
 
-func (p *parser) parseMethod() *ast.Method {
+func (p *parser) parseMethod() *surface.Method {
 	start := p.at().Pos
 	pub := false
 	if _, ok := p.accept(token.PUB); ok {
@@ -784,7 +784,7 @@ func (p *parser) parseMethod() *ast.Method {
 	}
 	p.expect(token.FN)
 	name := p.expect(token.IDENT)
-	m := &ast.Method{Pub: pub, Name: name.Lit}
+	m := &surface.Method{Pub: pub, Name: name.Lit}
 	if p.panicking {
 		// The `fn name` header failed; stop building (no params, no body) so we do
 		// not parse a method off the wrong cursor. memberList syncs past the token.
@@ -806,7 +806,7 @@ func (p *parser) parseMethod() *ast.Method {
 // Types (SYNTAX.md §9.2), including §7a closeAngle
 // ---------------------------------------------------------------------------
 
-func (p *parser) parseType() ast.Type {
+func (p *parser) parseType() surface.Type {
 	start := p.at().Pos
 	switch p.at().Kind {
 	case token.AMP:
@@ -816,7 +816,7 @@ func (p *parser) parseType() ast.Type {
 			mut = true
 		}
 		elem := p.parseType()
-		t := &ast.RefType{Mut: mut, Elem: elem}
+		t := &surface.RefType{Mut: mut, Elem: elem}
 		t.NewSpanInto(start, p.prevEnd())
 		return t
 	case token.FN:
@@ -831,7 +831,7 @@ func (p *parser) parseType() ast.Type {
 			name := p.expect(token.UIDENT)
 			return p.parseNamedTail(start, id.Lit, name.Lit)
 		}
-		t := &ast.VarType{Name: id.Lit}
+		t := &surface.VarType{Name: id.Lit}
 		t.NewSpanInto(start, id.End)
 		return t
 	case token.UIDENT:
@@ -840,14 +840,14 @@ func (p *parser) parseType() ast.Type {
 	default:
 		t := p.at()
 		p.expected("a type")
-		bad := &ast.NamedType{Name: "?"}
+		bad := &surface.NamedType{Name: "?"}
 		bad.NewSpanInto(start, t.End)
 		return bad
 	}
 }
 
-func (p *parser) parseNamedTail(start token.Pos, module, name string) ast.Type {
-	nt := &ast.NamedType{Module: module, Name: name}
+func (p *parser) parseNamedTail(start token.Pos, module, name string) surface.Type {
+	nt := &surface.NamedType{Module: module, Name: name}
 	if _, ok := p.accept(token.LT); ok {
 		for {
 			nt.Args = append(nt.Args, p.parseType())
@@ -861,11 +861,11 @@ func (p *parser) parseNamedTail(start token.Pos, module, name string) ast.Type {
 	return nt
 }
 
-func (p *parser) parseFnType(start token.Pos) ast.Type {
+func (p *parser) parseFnType(start token.Pos) surface.Type {
 	p.expect(token.FN)
 	p.expect(token.LPAREN)
 	p.pushSuppress()
-	ft := &ast.FnType{}
+	ft := &surface.FnType{}
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
 		ft.Params = append(ft.Params, p.parseType())
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -881,7 +881,7 @@ func (p *parser) parseFnType(start token.Pos) ast.Type {
 }
 
 // parseParenType handles `( T )` grouping and `( T1, T2, … )` tuples.
-func (p *parser) parseParenType(start token.Pos) ast.Type {
+func (p *parser) parseParenType(start token.Pos) surface.Type {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -890,7 +890,7 @@ func (p *parser) parseParenType(start token.Pos) ast.Type {
 		p.expect(token.RPAREN)
 		return first // grouping
 	}
-	tt := &ast.TupleType{Elems: []ast.Type{first}}
+	tt := &surface.TupleType{Elems: []surface.Type{first}}
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
 		tt.Elems = append(tt.Elems, p.parseType())
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -902,7 +902,7 @@ func (p *parser) parseParenType(start token.Pos) ast.Type {
 	return tt
 }
 
-func (p *parser) parseTypeName() ast.TypeName {
+func (p *parser) parseTypeName() surface.TypeName {
 	start := p.at().Pos
 	module := ""
 	if p.is(token.IDENT) {
@@ -910,7 +910,7 @@ func (p *parser) parseTypeName() ast.TypeName {
 		p.expect(token.COLONCOLON)
 	}
 	name := p.expect(token.UIDENT)
-	tn := ast.TypeName{Module: module, Name: name.Lit}
+	tn := surface.TypeName{Module: module, Name: name.Lit}
 	tn.NewSpanInto(start, name.End)
 	return tn
 }
@@ -956,12 +956,12 @@ func splitAngle(t token.Token, rest token.Kind) token.Token {
 // Statements and blocks (SYNTAX.md §9.3)
 // ---------------------------------------------------------------------------
 
-func (p *parser) parseBlock() *ast.Block {
+func (p *parser) parseBlock() *surface.Block {
 	start := p.at().Pos
 	p.expect(token.LBRACE)
 	p.pushSuppress() // clears noStruct: a bare `T { … }` literal is allowed again inside the block
 	defer p.popSuppress()
-	b := &ast.Block{}
+	b := &surface.Block{}
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		before := p.pos
 		// parseStmt always returns a non-nil statement (every path returns a
@@ -971,7 +971,7 @@ func (p *parser) parseBlock() *ast.Block {
 			// Final statement with no trailing `;`: an expression statement is the
 			// block's value (SYNTAX.md §9.3); anything else leaves the block Unit.
 			if n := len(b.Stmts); n > 0 {
-				_, b.HasValue = b.Stmts[n-1].(*ast.ExprStmt)
+				_, b.HasValue = b.Stmts[n-1].(*surface.ExprStmt)
 			}
 			break
 		}
@@ -999,7 +999,7 @@ func (p *parser) parseBlock() *ast.Block {
 	return b
 }
 
-func (p *parser) parseStmt() ast.Stmt {
+func (p *parser) parseStmt() surface.Stmt {
 	start := p.at().Pos
 	switch p.at().Kind {
 	case token.LET:
@@ -1020,11 +1020,11 @@ func (p *parser) parseStmt() ast.Stmt {
 				ls, _ := e.Span()
 				p.errorf(ls, "the left side of `=` must be an assignable place")
 			}
-			as := &ast.AssignStmt{LValue: e, Op: op, Value: val}
+			as := &surface.AssignStmt{LValue: e, Op: op, Value: val}
 			as.NewSpanInto(start, p.prevEnd())
 			return as
 		}
-		es := &ast.ExprStmt{X: e}
+		es := &surface.ExprStmt{X: e}
 		s, en := e.Span()
 		es.NewSpanInto(s, en)
 		return es
@@ -1035,8 +1035,8 @@ func (p *parser) parseStmt() ast.Stmt {
 // §9.3: `"*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*`. The optional
 // leading `*` (deref through a `&mut`) may appear only once, at the outermost
 // position; the remainder is an identifier with field/index suffixes.
-func isLValue(e ast.Expr) bool {
-	if u, ok := e.(*ast.Unary); ok && u.Op == token.STAR {
+func isLValue(e surface.Expr) bool {
+	if u, ok := e.(*surface.Unary); ok && u.Op == token.STAR {
 		return isLValueChain(u.X) // `*place`
 	}
 	return isLValueChain(e)
@@ -1046,27 +1046,27 @@ func isLValue(e ast.Expr) bool {
 // part of an LValue: an identifier base with any number of field-access or index
 // suffixes, and no leading deref (tuple-field `.0`, calls, and operators are not
 // assignable places).
-func isLValueChain(e ast.Expr) bool {
+func isLValueChain(e surface.Expr) bool {
 	switch x := e.(type) {
-	case *ast.Ident:
+	case *surface.Ident:
 		return true
-	case *ast.FieldAccess:
+	case *surface.FieldAccess:
 		return isLValueChain(x.Recv)
-	case *ast.Index:
+	case *surface.Index:
 		return isLValueChain(x.Recv)
 	default:
 		return false
 	}
 }
 
-func (p *parser) parseLet(start token.Pos) ast.Stmt {
+func (p *parser) parseLet(start token.Pos) surface.Stmt {
 	p.expect(token.LET)
 	mut := false
 	if _, ok := p.accept(token.MUT); ok {
 		mut = true
 	}
 	pat := p.parsePattern()
-	ls := &ast.LetStmt{Mut: mut, Pat: pat}
+	ls := &surface.LetStmt{Mut: mut, Pat: pat}
 	if _, ok := p.accept(token.COLON); ok {
 		ls.Type = p.parseType()
 	}
@@ -1076,9 +1076,9 @@ func (p *parser) parseLet(start token.Pos) ast.Stmt {
 	return ls
 }
 
-func (p *parser) parseUse(start token.Pos) ast.Stmt {
+func (p *parser) parseUse(start token.Pos) surface.Stmt {
 	p.expect(token.USE)
-	us := &ast.UseStmt{}
+	us := &surface.UseStmt{}
 	us.Pats = append(us.Pats, p.parsePattern())
 	for {
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -1110,12 +1110,12 @@ func (p *parser) endStmt() {
 // Patterns (SYNTAX.md §9.5)
 // ---------------------------------------------------------------------------
 
-func (p *parser) parsePattern() ast.Pattern {
+func (p *parser) parsePattern() surface.Pattern {
 	left := p.parsePatternPrimary()
 	if !p.is(token.PIPE) {
 		return left
 	}
-	or := &ast.OrPat{Alts: []ast.Pattern{left}}
+	or := &surface.OrPat{Alts: []surface.Pattern{left}}
 	s, _ := left.Span()
 	for {
 		if _, ok := p.accept(token.PIPE); !ok {
@@ -1127,7 +1127,7 @@ func (p *parser) parsePattern() ast.Pattern {
 	return or
 }
 
-func (p *parser) parsePatternPrimary() ast.Pattern {
+func (p *parser) parsePatternPrimary() surface.Pattern {
 	start := p.at().Pos
 	switch p.at().Kind {
 	case token.IDENT:
@@ -1137,18 +1137,18 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 		}
 		id := p.advance()
 		if id.Lit == "_" {
-			w := &ast.WildcardPat{}
+			w := &surface.WildcardPat{}
 			w.NewSpanInto(start, id.End)
 			return w
 		}
 		// as-pattern: name @ pat
 		if _, ok := p.accept(token.AT); ok {
 			inner := p.parsePatternPrimary()
-			as := &ast.AsPat{Name: id.Lit, Pat: inner}
+			as := &surface.AsPat{Name: id.Lit, Pat: inner}
 			as.NewSpanInto(start, p.prevEnd())
 			return as
 		}
-		b := &ast.BindPat{Name: id.Lit}
+		b := &surface.BindPat{Name: id.Lit}
 		b.NewSpanInto(start, id.End)
 		return b
 	case token.INT, token.FLOAT, token.STRING, token.BYTE, token.TRUE, token.FALSE:
@@ -1159,12 +1159,12 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 		t := p.at()
 		if t.Kind == token.INT || t.Kind == token.FLOAT {
 			p.advance()
-			lp := &ast.LitPat{Kind: t.Kind, Lit: "-" + t.Lit}
+			lp := &surface.LitPat{Kind: t.Kind, Lit: "-" + t.Lit}
 			lp.NewSpanInto(start, t.End)
 			return lp
 		}
 		p.expected("a numeric literal after '-' in a pattern")
-		bad := &ast.WildcardPat{}
+		bad := &surface.WildcardPat{}
 		bad.NewSpanInto(start, t.End)
 		return bad
 	case token.DOT, token.UIDENT:
@@ -1178,22 +1178,22 @@ func (p *parser) parsePatternPrimary() ast.Pattern {
 	default:
 		t := p.at()
 		p.expected("a pattern")
-		w := &ast.WildcardPat{}
+		w := &surface.WildcardPat{}
 		w.NewSpanInto(start, t.End)
 		return w
 	}
 }
 
-func (p *parser) parseLitPattern(start token.Pos) ast.Pattern {
+func (p *parser) parseLitPattern(start token.Pos) surface.Pattern {
 	t := p.advance()
-	lp := &ast.LitPat{Kind: t.Kind, Lit: litText(t)}
+	lp := &surface.LitPat{Kind: t.Kind, Lit: litText(t)}
 	lp.NewSpanInto(start, t.End)
 	return lp
 }
 
-func (p *parser) parseConPattern(start token.Pos) ast.Pattern {
+func (p *parser) parseConPattern(start token.Pos) surface.Pattern {
 	con := p.parseConPath(start)
-	cp := &ast.ConPat{Con: con}
+	cp := &surface.ConPat{Con: con}
 	if p.is(token.LPAREN) {
 		p.expect(token.LPAREN)
 		p.pushSuppress()
@@ -1215,14 +1215,14 @@ func (p *parser) parseConPattern(start token.Pos) ast.Pattern {
 
 // parseFieldPats parses `{ name, name: pat, … }` for record and record-variant
 // patterns. A bare `name` (no `:`) is field-punning, binding `name`.
-func (p *parser) parseFieldPats() []*ast.FieldPat {
-	var fields []*ast.FieldPat
+func (p *parser) parseFieldPats() []*surface.FieldPat {
+	var fields []*surface.FieldPat
 	p.expect(token.LBRACE)
 	p.pushSuppress()
 	for !p.is(token.RBRACE) && !p.is(token.EOF) {
 		fs := p.at().Pos
 		name := p.expect(token.IDENT)
-		fp := &ast.FieldPat{Name: name.Lit}
+		fp := &surface.FieldPat{Name: name.Lit}
 		if _, ok := p.accept(token.COLON); ok {
 			fp.Pat = p.parsePattern()
 		}
@@ -1237,14 +1237,14 @@ func (p *parser) parseFieldPats() []*ast.FieldPat {
 	return fields
 }
 
-func (p *parser) parseRecordPattern(start token.Pos) ast.Pattern {
-	rp := &ast.RecordPat{Fields: p.parseFieldPats()}
+func (p *parser) parseRecordPattern(start token.Pos) surface.Pattern {
+	rp := &surface.RecordPat{Fields: p.parseFieldPats()}
 	rp.NewSpanInto(start, p.prevEnd())
 	return rp
 }
 
-func (p *parser) parseConPath(start token.Pos) ast.ConPath {
-	cp := ast.ConPath{}
+func (p *parser) parseConPath(start token.Pos) surface.ConPath {
+	cp := surface.ConPath{}
 	if _, ok := p.accept(token.DOT); ok {
 		cp.Leading = true
 		cp.Name = p.expect(token.UIDENT).Lit
@@ -1257,7 +1257,7 @@ func (p *parser) parseConPath(start token.Pos) ast.ConPath {
 		owner := p.expect(token.UIDENT)
 		p.expect(token.COLONCOLON)
 		variant := p.expect(token.UIDENT)
-		tn := ast.TypeName{Module: module.Lit, Name: owner.Lit}
+		tn := surface.TypeName{Module: module.Lit, Name: owner.Lit}
 		tn.NewSpanInto(module.Pos, owner.End)
 		cp.Type = &tn
 		cp.Name = variant.Lit
@@ -1268,7 +1268,7 @@ func (p *parser) parseConPath(start token.Pos) ast.ConPath {
 	if _, ok := p.accept(token.COLONCOLON); ok {
 		// Qualified: Type::Variant (Type may itself be module-qualified via a
 		// leading `mod::`; here the common case is Type::C).
-		tn := ast.TypeName{Name: first.Lit}
+		tn := surface.TypeName{Name: first.Lit}
 		tn.NewSpanInto(first.Pos, first.End)
 		cp.Type = &tn
 		cp.Name = p.expect(token.UIDENT).Lit
@@ -1279,7 +1279,7 @@ func (p *parser) parseConPath(start token.Pos) ast.ConPath {
 	return cp
 }
 
-func (p *parser) parseTuplePattern(start token.Pos) ast.Pattern {
+func (p *parser) parseTuplePattern(start token.Pos) surface.Pattern {
 	p.expect(token.LPAREN)
 	p.pushSuppress()
 	defer p.popSuppress()
@@ -1288,7 +1288,7 @@ func (p *parser) parseTuplePattern(start token.Pos) ast.Pattern {
 		p.expect(token.RPAREN)
 		return first // grouping
 	}
-	tp := &ast.TuplePat{Elems: []ast.Pattern{first}}
+	tp := &surface.TuplePat{Elems: []surface.Pattern{first}}
 	for !p.is(token.RPAREN) && !p.is(token.EOF) {
 		tp.Elems = append(tp.Elems, p.parsePattern())
 		if _, ok := p.accept(token.COMMA); !ok {
@@ -1300,11 +1300,11 @@ func (p *parser) parseTuplePattern(start token.Pos) ast.Pattern {
 	return tp
 }
 
-func (p *parser) parseSlicePattern(start token.Pos) ast.Pattern {
+func (p *parser) parseSlicePattern(start token.Pos) surface.Pattern {
 	p.expect(token.LBRACK)
 	p.pushSuppress()
 	defer p.popSuppress()
-	lp := &ast.SlicePat{}
+	lp := &surface.SlicePat{}
 	for !p.is(token.RBRACK) && !p.is(token.EOF) {
 		if _, ok := p.accept(token.DOTDOT); ok {
 			lp.HasRest = true

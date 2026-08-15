@@ -2,8 +2,8 @@ package typecheck
 
 import (
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
 )
 
 // Foreign struct records (FFI.md: an exported-field Go struct is a
@@ -14,7 +14,7 @@ import (
 
 // foreignStruct resolves a record TypeName to a surfaced Go struct, when its
 // module names an imported Go package and the type's underlying is a struct.
-func (c *checker) foreignStruct(tn ast.TypeName) *ffi.ForeignType {
+func (c *checker) foreignStruct(tn surface.TypeName) *ffi.ForeignType {
 	if tn.Module == "" {
 		return nil
 	}
@@ -43,7 +43,7 @@ func foreignField(ft *ffi.ForeignType, reiName string) *ffi.ForeignField {
 // structural subsumption (C-Iface across the FFI). Omitted fields are allowed:
 // Go zero-values them, which is exactly how the optional position/decoration
 // fields of a go/ast node are left unset.
-func (c *checker) synthForeignRecordLit(e *ast.RecordLit, ft *ffi.ForeignType) types.Type {
+func (c *checker) synthForeignRecordLit(e *surface.RecordLit, ft *ffi.ForeignType) types.Type {
 	seen := map[string]bool{}
 	for _, fi := range e.Fields {
 		ff := foreignField(ft, fi.Name)

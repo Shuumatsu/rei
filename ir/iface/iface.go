@@ -11,7 +11,7 @@
 // from a checked package, and consumes one when surfacing an import.
 package iface
 
-import "rei.dev/compiler/ir/types"
+import "rei.dev/ir/types"
 
 // Module is the complete `pub` surface of a compiled rei module together with the Go
 // binding the driver assigns it. It is the single canonical model: produced once,

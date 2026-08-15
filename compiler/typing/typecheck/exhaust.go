@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
 )
 
 // Exhaustiveness checking via Maranget's usefulness algorithm (TYPING.md §9.2):
@@ -45,7 +45,7 @@ func (c *checker) dischargeExhaustive(start int) {
 // solved; if it is still an unsolved metavariable, its constructor set is unknown,
 // so we cannot decide coverage — report that precisely rather than silently
 // treating it as an open type (M3).
-func (c *checker) checkExhaustive(e *ast.MatchExpr, st types.Type) {
+func (c *checker) checkExhaustive(e *surface.MatchExpr, st types.Type) {
 	if _, unsolved := types.Force(st).(*types.Meta); unsolved {
 		start, _ := e.Span()
 		c.bag.Errorf(start, "cannot determine the type of the matched value; add a type annotation")
@@ -98,7 +98,7 @@ func (c *checker) missing(colTypes []types.Type, matrix [][]pat) bool {
 // exhaustiveness. Guarded arms are skipped: a guard may fail at runtime, so a
 // guarded arm neither shadows a later arm (it is not added to the preceding
 // matrix) nor is reported as unreachable itself (it may well be reached).
-func (c *checker) checkArmUsefulness(e *ast.MatchExpr, st types.Type) {
+func (c *checker) checkArmUsefulness(e *surface.MatchExpr, st types.Type) {
 	var prior [][]pat // rows of the arms before the current one (guarded arms excluded)
 	for _, arm := range e.Arms {
 		if arm.Guard != nil {
@@ -330,27 +330,27 @@ func (c *checker) uncoveredHint(st types.Type, matrix [][]pat) string {
 // wildcard), so their refutable sub-patterns enter the usefulness matrix — without
 // it, a record pattern would collapse to a bare wildcard and a non-exhaustive
 // record match would be silently accepted (then panic at runtime).
-func (c *checker) normalizePat(p ast.Pattern, t types.Type) []pat {
+func (c *checker) normalizePat(p surface.Pattern, t types.Type) []pat {
 	switch p := p.(type) {
-	case *ast.WildcardPat, *ast.BindPat:
+	case *surface.WildcardPat, *surface.BindPat:
 		return []pat{{wild: true}}
-	case *ast.AsPat:
+	case *surface.AsPat:
 		return c.normalizePat(p.Pat, t)
-	case *ast.LitPat:
+	case *surface.LitPat:
 		return []pat{{ctor: p.Lit}}
-	case *ast.OrPat:
+	case *surface.OrPat:
 		var out []pat
 		for _, alt := range p.Alts {
 			out = append(out, c.normalizePat(alt, t)...)
 		}
 		return out
-	case *ast.TuplePat:
+	case *surface.TuplePat:
 		return productPat("()", c.subAlts(p.Elems, tupleElemTypes(t, len(p.Elems))))
-	case *ast.ConPat:
+	case *surface.ConPat:
 		return c.conPat(p, t)
-	case *ast.RecordPat:
+	case *surface.RecordPat:
 		return c.recordPat(p, t)
-	case *ast.SlicePat:
+	case *surface.SlicePat:
 		if p.HasRest && len(p.Elems) == 0 {
 			return []pat{{wild: true}} // [..rest] matches any list
 		}
@@ -374,7 +374,7 @@ func (c *checker) normalizePat(p ast.Pattern, t types.Type) []pat {
 
 // conPat normalizes a constructor pattern, aligning a record-form variant's field
 // sub-patterns to the variant's declared field order.
-func (c *checker) conPat(p *ast.ConPat, t types.Type) []pat {
+func (c *checker) conPat(p *surface.ConPat, t types.Type) []pat {
 	vd, sub := c.variantOf(t, p.Con.Name)
 	if vd == nil {
 		return productPat(p.Con.Name, c.subAlts(p.Args, nil)) // unknown ctor (already an error)
@@ -391,7 +391,7 @@ func (c *checker) conPat(p *ast.ConPat, t types.Type) []pat {
 
 // recordPat normalizes a record pattern, aligning its field sub-patterns to the
 // record type's declared field order (a single-constructor product type).
-func (c *checker) recordPat(p *ast.RecordPat, t types.Type) []pat {
+func (c *checker) recordPat(p *surface.RecordPat, t types.Type) []pat {
 	rec, sub, ok := c.recordDefOf(t)
 	if !ok {
 		return []pat{{wild: true}}
@@ -412,8 +412,8 @@ const recordCtor = "{}"
 // fieldAlts aligns record-form field patterns to the declared field order,
 // producing one sub-alternative set per declared field (an omitted or punned field
 // is a wildcard), each normalized at the field's type.
-func (c *checker) fieldAlts(fields []*ast.FieldPat, names []string, fieldTypes []types.Type) [][]pat {
-	byName := map[string]*ast.FieldPat{}
+func (c *checker) fieldAlts(fields []*surface.FieldPat, names []string, fieldTypes []types.Type) [][]pat {
+	byName := map[string]*surface.FieldPat{}
 	for _, f := range fields {
 		byName[f.Name] = f
 	}
@@ -434,7 +434,7 @@ func (c *checker) fieldAlts(fields []*ast.FieldPat, names []string, fieldTypes [
 
 // subAlts normalizes positional sub-patterns, each at its column type (Dynamic when
 // the type is unknown, which is side-effect-free for an open column).
-func (c *checker) subAlts(subs []ast.Pattern, subTypes []types.Type) [][]pat {
+func (c *checker) subAlts(subs []surface.Pattern, subTypes []types.Type) [][]pat {
 	out := make([][]pat, len(subs))
 	for i, s := range subs {
 		ft := types.Type(types.Dynamic)

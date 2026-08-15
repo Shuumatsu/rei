@@ -1,15 +1,15 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
 )
 
 // Typing for closures (C-Lam), tuples (S-Tup), list literals (C-List), indexing,
 // and tuple projection (TYPING.md §7).
 
 // checkClosure checks a closure against an expected function type (C-Lam).
-func (c *checker) checkClosure(e *ast.Closure, expected types.Type) {
+func (c *checker) checkClosure(e *surface.Closure, expected types.Type) {
 	fn, ok := types.Force(expected).(*types.Fn)
 	if !ok {
 		c.bag.Errorf(posOf(e), "a closure was used where a %s was expected", expected)
@@ -41,7 +41,7 @@ func (c *checker) checkClosure(e *ast.Closure, expected types.Type) {
 
 // synthClosure synthesizes a closure type when every parameter is annotated;
 // otherwise the closure must be used in checking position (C-Lam).
-func (c *checker) synthClosure(e *ast.Closure) types.Type {
+func (c *checker) synthClosure(e *surface.Closure) types.Type {
 	params := make([]types.Type, len(e.Params))
 	c.pushScope()
 	for i, cp := range e.Params {
@@ -65,7 +65,7 @@ func (c *checker) synthClosure(e *ast.Closure) types.Type {
 	return c.record(e, t)
 }
 
-func (c *checker) synthTuple(e *ast.TupleLit) types.Type {
+func (c *checker) synthTuple(e *surface.TupleLit) types.Type {
 	elems := make([]types.Type, len(e.Elems))
 	for i, el := range e.Elems {
 		elems[i] = c.synthExpr(el)
@@ -73,7 +73,7 @@ func (c *checker) synthTuple(e *ast.TupleLit) types.Type {
 	return c.record(e, &types.Tuple{Elems: elems})
 }
 
-func (c *checker) synthTupleField(e *ast.TupleField) types.Type {
+func (c *checker) synthTupleField(e *surface.TupleField) types.Type {
 	t := types.Force(c.synthExpr(e.Recv))
 	if ref, ok := t.(*types.Ref); ok {
 		t = types.Force(ref.Elem)
@@ -86,7 +86,7 @@ func (c *checker) synthTupleField(e *ast.TupleField) types.Type {
 	return c.record(e, tup.Elems[e.Index])
 }
 
-func (c *checker) synthSliceLit(e *ast.SliceLit) types.Type {
+func (c *checker) synthSliceLit(e *surface.SliceLit) types.Type {
 	elem := c.fresh()
 	for _, el := range e.Elems {
 		c.checkExpr(el, elem)
@@ -101,7 +101,7 @@ func (c *checker) synthSliceLit(e *ast.SliceLit) types.Type {
 // element type into each element. This lets a heterogeneous slice of concrete types
 // be a `Slice<Iface>`: each element coerces to the interface element type
 // (TYPING.md §6, C-Slice).
-func (c *checker) checkSliceLit(e *ast.SliceLit, elem types.Type) {
+func (c *checker) checkSliceLit(e *surface.SliceLit, elem types.Type) {
 	for _, el := range e.Elems {
 		c.checkExpr(el, elem)
 	}
@@ -111,7 +111,7 @@ func (c *checker) checkSliceLit(e *ast.SliceLit, elem types.Type) {
 	c.record(e, &types.Con{Name: "Slice", Args: []types.Type{elem}})
 }
 
-func (c *checker) synthIndex(e *ast.Index) types.Type {
+func (c *checker) synthIndex(e *surface.Index) types.Type {
 	recv := types.Force(c.synthExpr(e.Recv))
 	if ref, ok := recv.(*types.Ref); ok { // index through a reference auto-derefs
 		recv = types.Force(ref.Elem)
@@ -134,7 +134,7 @@ func (c *checker) synthIndex(e *ast.Index) types.Type {
 // synthSlice types a range slice `recv[lo..hi]` (and the `..=`/open-ended forms).
 // Only `Slice` supports it; the result is a `Slice` of the same element type (an
 // aliasing sub-slice). Both bounds, when present, must be `Int`.
-func (c *checker) synthSlice(e *ast.SliceExpr) types.Type {
+func (c *checker) synthSlice(e *surface.SliceExpr) types.Type {
 	recv := types.Force(c.synthExpr(e.Recv))
 	if ref, ok := recv.(*types.Ref); ok { // range-slice through a reference auto-derefs
 		recv = types.Force(ref.Elem)
@@ -155,7 +155,7 @@ func (c *checker) synthSlice(e *ast.SliceExpr) types.Type {
 
 // synthExprDefault is used to keep checking after an error by synthesizing the
 // node's components for their side effects.
-func (c *checker) synthExprDefault(e *ast.Closure) {
+func (c *checker) synthExprDefault(e *surface.Closure) {
 	c.pushScope()
 	for _, cp := range e.Params {
 		c.checkPattern(cp.Pat, c.fresh())

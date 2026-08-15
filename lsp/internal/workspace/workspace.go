@@ -5,18 +5,18 @@ import (
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/syntax/lexer"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 type Document struct {
 	URI     string
 	Text    string
 	File    *source.File
-	Module  *ast.Module
+	Module  *surface.Module
 	Info    *typecheck.Info
 	DiagBag *diag.Bag
 

@@ -1,13 +1,13 @@
-// Type resolution (TYPING.md §3, §6): converting a surface ast.Type to a
+// Type resolution (TYPING.md §3, §6): converting a surface surface.Type to a
 // semantic types.Type, including transparent-alias expansion and well-formedness
 // checks. This file is a cohesive slice of the checker, extracted from checker.go as
 // a pure move.
 package typecheck
 
 import (
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // resolveAlias resolves a transparent alias's body once (cached on the
@@ -47,7 +47,7 @@ func (c *checker) resolveAlias(name string, a *aliasInfo, pos token.Pos) types.T
 
 // instantiateAlias expands an alias application `Name<ā>`: it substitutes the
 // alias's parameters with the resolved arguments in its target. Arity is checked.
-func (c *checker) instantiateAlias(name string, params []*types.Var, target types.Type, args []ast.Type, pos token.Pos) types.Type {
+func (c *checker) instantiateAlias(name string, params []*types.Var, target types.Type, args []surface.Type, pos token.Pos) types.Type {
 	if len(args) != len(params) {
 		c.bag.Errorf(pos, "type alias %s expects %d type argument(s), found %d", name, len(params), len(args))
 		return target
@@ -62,7 +62,7 @@ func (c *checker) instantiateAlias(name string, params []*types.Var, target type
 	return types.Substitute(target, sub)
 }
 
-func posOf(n ast.Node) token.Pos {
+func posOf(n surface.Node) token.Pos {
 	p, _ := n.Span()
 	return p
 }
@@ -70,9 +70,9 @@ func posOf(n ast.Node) token.Pos {
 // resolveType converts a surface type to a semantic type. M3 covers base types,
 // references, function types, and tuples; other named types pass through as a
 // Con and unknown type variables become rigid Vars (fully handled in M6).
-func (c *checker) resolveType(t ast.Type) types.Type {
+func (c *checker) resolveType(t surface.Type) types.Type {
 	switch t := t.(type) {
-	case *ast.NamedType:
+	case *surface.NamedType:
 		// A module-qualified type `mod.T` from an imported rei module resolves to
 		// its Go-qualified name (e.g. "geom.Shape"), which the foreign type was
 		// registered under in loadImports.
@@ -150,7 +150,7 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 		}
 		c.checkConWF(t.Name, args, posOf(t)) // WF-Con: discharge declared bounds
 		return &types.Con{Name: t.Name, Args: args}
-	case *ast.VarType:
+	case *surface.VarType:
 		if v, ok := c.tvars[t.Name]; ok {
 			return v
 		}
@@ -162,15 +162,15 @@ func (c *checker) resolveType(t ast.Type) types.Type {
 		// resolveAlias's handling of free vars in alias bodies.
 		c.bag.Errorf(posOf(t), "undefined type variable %q", t.Name)
 		return c.fresh()
-	case *ast.RefType:
+	case *surface.RefType:
 		return &types.Ref{Mut: t.Mut, Elem: c.resolveType(t.Elem)}
-	case *ast.FnType:
+	case *surface.FnType:
 		params := make([]types.Type, len(t.Params))
 		for i, p := range t.Params {
 			params[i] = c.resolveType(p)
 		}
 		return &types.Fn{Params: params, Result: c.resolveType(t.Result)}
-	case *ast.TupleType:
+	case *surface.TupleType:
 		elems := make([]types.Type, len(t.Elems))
 		for i, e := range t.Elems {
 			elems[i] = c.resolveType(e)

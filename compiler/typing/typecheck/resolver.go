@@ -2,9 +2,9 @@ package typecheck
 
 import (
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/ir/iface"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/iface"
+	"rei.dev/ir/surface"
 )
 
 // Resolver is the resolved model the elaborator reads to lower the surface AST to
@@ -22,7 +22,7 @@ type Resolver interface {
 	Alias(name string) (AliasShape, bool)
 	ReiModule(name string) (*iface.Module, bool)
 	FFIPackage(name string) (*ffi.Package, bool)
-	ResolveType(t ast.Type) types.Type
+	ResolveType(t surface.Type) types.Type
 }
 
 // FieldShape is one record field: its name and resolved type.
@@ -60,7 +60,7 @@ type ADTShape struct {
 // method's own type parameters (a generic method).
 type MethodShape struct {
 	Name    string
-	Recv    ast.Receiver
+	Recv    surface.Receiver
 	Params  []types.Type
 	Result  types.Type
 	TParams []*types.Var
@@ -166,4 +166,4 @@ func (c *checker) FFIPackage(name string) (*ffi.Package, bool) {
 	return p, ok
 }
 
-func (c *checker) ResolveType(t ast.Type) types.Type { return c.resolveType(t) }
+func (c *checker) ResolveType(t surface.Type) types.Type { return c.resolveType(t) }

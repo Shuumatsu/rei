@@ -11,11 +11,11 @@ import (
 // method set covers the interface's, the same structural rule (E-Iface, STATICS
 // §5) rei applies to its own interfaces. This is what lets a `*bytes.Buffer` be
 // passed as an `io.Writer`, and a concrete go/ast node be stored in an
-// `ast.Expr`/`ast.Stmt`/`ast.Decl` field.
+// `surface.Expr`/`surface.Stmt`/`surface.Decl` field.
 
 // foreignSatisfies reports whether `got` structurally satisfies foreign interface
 // `ift`. rei observes only EXPORTED methods, so it cannot see Go's unexported
-// interface discriminators (e.g. ast.Expr.exprNode()); a false positive therefore
+// interface discriminators (e.g. surface.Expr.exprNode()); a false positive therefore
 // fails safe — the emitted Go assignment is rejected by `go build`, never
 // miscompiled.
 func (c *checker) foreignSatisfies(got types.Type, ift *ffi.ForeignType) bool {

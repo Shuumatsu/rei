@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/base/token"
+	"rei.dev/ir/token"
 )
 
 func TestRenderCaret(t *testing.T) {

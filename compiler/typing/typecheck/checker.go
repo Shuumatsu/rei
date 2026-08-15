@@ -9,37 +9,37 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/ir/iface"
+	"rei.dev/ir/iface"
 	"slices"
 
 	"rei.dev/compiler/base/diag"
-	"rei.dev/compiler/base/token"
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // Info carries the results of checking that code generation consumes.
 type Info struct {
 	// Types is the resolved type of each checked expression.
-	Types map[ast.Expr]types.Type
+	Types map[surface.Expr]types.Type
 	// FnScheme is the signature of each top-level function, by name (Σ).
 	FnScheme map[string]*types.Scheme
 	// Cons resolves each constructor expression and constructor pattern to its
 	// owning ADT and variant, so codegen can emit the right struct / type-switch
 	// case (needed especially for contextual `.C`, whose owner comes from typing).
-	Cons map[ast.Node]*ConRef
+	Cons map[surface.Node]*ConRef
 	// Pipes maps each `x |> f(…)` to its desugared application `f(x, …)`, so
 	// codegen emits the call directly (ELABORATION.md).
-	Pipes map[*ast.Pipe]ast.Expr
+	Pipes map[*surface.Pipe]surface.Expr
 	// Apps maps each `f $ x` to its desugared application `f(x)`, so codegen emits
 	// the call directly. `$` is low-precedence right-associative function
 	// application (SYNTAX.md §8), typed and lowered through the ordinary Call path.
-	Apps map[*ast.Binary]ast.Expr
+	Apps map[*surface.Binary]surface.Expr
 	// Uses maps each `use p̄ <- f(ā)` to its desugared call `f(ā, |p̄| { rest })`
 	// (SYNTAX.md §10), which codegen emits either directly or — for a recognized
 	// Result/Option combinator — as an early return (CODEGEN.md §5).
-	Uses map[*ast.UseStmt]*UseInfo
+	Uses map[*surface.UseStmt]*UseInfo
 	// FFI maps an imported module name to its loaded Go package (FFI.md),
 	// so codegen can emit the real call with boundary marshaling.
 	FFI map[string]*ffi.Package
@@ -56,7 +56,7 @@ type Info struct {
 	// tooling (the LSP semantic-token highlighter) so a use site can be classified
 	// without re-deriving scope. Best-effort: only identifiers reached during a
 	// successful-enough check appear here.
-	Idents map[*ast.Ident]IdentInfo
+	Idents map[*surface.Ident]IdentInfo
 	// CallTypeArgs records, for a generic call that instantiates a scheme (a
 	// function reference, a generic method call, or a prelude combinator call), the
 	// type each scheme variable was instantiated to, in scheme-variable order.
@@ -64,7 +64,7 @@ type Info struct {
 	// arguments where Go's own inference would fail — e.g. a type parameter that
 	// appears only inside a generic-interface-typed argument (an ADT, Option, or
 	// Result), which Go cannot infer from the argument value.
-	CallTypeArgs map[ast.Node][]types.Type
+	CallTypeArgs map[surface.Node][]types.Type
 }
 
 // IdentKind classifies how an identifier expression resolved (S-Var, TYPING.md §7).
@@ -86,12 +86,12 @@ type IdentInfo struct {
 
 // UseInfo is the elaboration of a `use` statement.
 type UseInfo struct {
-	Call    ast.Expr // the desugared call f(ā, |p̄| { rest })
-	Module  string   // recognized combinator module ("result"/"option"), or ""
-	Fn      string   // recognized combinator name ("try"/"then"), or ""
-	Pats    []ast.Pattern
-	Rest    *ast.Block // the continuation block
-	ArgExpr ast.Expr   // the first call argument (the scrutinee), for early-return
+	Call    surface.Expr // the desugared call f(ā, |p̄| { rest })
+	Module  string       // recognized combinator module ("result"/"option"), or ""
+	Fn      string       // recognized combinator name ("try"/"then"), or ""
+	Pats    []surface.Pattern
+	Rest    *surface.Block // the continuation block
+	ArgExpr surface.Expr   // the first call argument (the scrutinee), for early-return
 }
 
 // ConRef is the resolved owner/variant of a constructor occurrence.
@@ -116,7 +116,7 @@ type LoadConfig struct {
 // Check builds Σ and checks a standalone module, returning decorations and
 // diagnostics. It is CheckModule with no rei-module dependencies and no project
 // directory (FFI imports resolve from the default go/packages context).
-func Check(m *ast.Module) (*Info, *diag.Bag) {
+func Check(m *surface.Module) (*Info, *diag.Bag) {
 	info, _, bag := CheckModule(m, nil)
 	return info, bag
 }
@@ -127,14 +127,14 @@ func Check(m *ast.Module) (*Info, *diag.Bag) {
 // returns the decorations codegen consumes, the module's own exported interface,
 // and diagnostics. FFI imports resolve from the default go/packages context; use
 // CheckModuleConfig to supply the project directory explicitly.
-func CheckModule(m *ast.Module, reiDeps map[string]*iface.Module) (*Info, *iface.Module, *diag.Bag) {
+func CheckModule(m *surface.Module, reiDeps map[string]*iface.Module) (*Info, *iface.Module, *diag.Bag) {
 	return CheckModuleConfig(m, reiDeps, LoadConfig{})
 }
 
 // CheckModuleConfig is CheckModule with an explicit LoadConfig, so the driver can
 // thread the project directory down to the FFI loader (a project-local Go package
 // resolves relative to cfg.Dir, never the process cwd).
-func CheckModuleConfig(m *ast.Module, reiDeps map[string]*iface.Module, cfg LoadConfig) (*Info, *iface.Module, *diag.Bag) {
+func CheckModuleConfig(m *surface.Module, reiDeps map[string]*iface.Module, cfg LoadConfig) (*Info, *iface.Module, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := newChecker(bag, reiDeps)
 	c.dir = cfg.Dir
@@ -164,19 +164,19 @@ func newChecker(bag *diag.Bag, reiDeps map[string]*iface.Module) *checker {
 		foreignTypes:   map[string]*ffi.ForeignType{},
 		reiDeps:        reiDeps,
 		reiModules:     map[string]*iface.Module{},
-		shadowed:       map[ast.Node]bool{},
+		shadowed:       map[surface.Node]bool{},
 		info: &Info{
-			Types:          map[ast.Expr]types.Type{},
+			Types:          map[surface.Expr]types.Type{},
 			FnScheme:       map[string]*types.Scheme{},
-			Cons:           map[ast.Node]*ConRef{},
-			Pipes:          map[*ast.Pipe]ast.Expr{},
-			Apps:           map[*ast.Binary]ast.Expr{},
-			Uses:           map[*ast.UseStmt]*UseInfo{},
+			Cons:           map[surface.Node]*ConRef{},
+			Pipes:          map[*surface.Pipe]surface.Expr{},
+			Apps:           map[*surface.Binary]surface.Expr{},
+			Uses:           map[*surface.UseStmt]*UseInfo{},
 			FFI:            map[string]*ffi.Package{},
 			ReiModules:     map[string]*iface.Module{},
 			ReiTypeModules: map[string]*iface.Module{},
-			Idents:         map[*ast.Ident]IdentInfo{},
-			CallTypeArgs:   map[ast.Node][]types.Type{},
+			Idents:         map[*surface.Ident]IdentInfo{},
+			CallTypeArgs:   map[surface.Node][]types.Type{},
 		},
 	}
 }
@@ -206,7 +206,7 @@ type checker struct {
 	reiModules      map[string]*iface.Module          // local import name -> rei module interface
 	siblings        map[string]bool                   // in-package sibling file stems: lenient type resolution in the interface pass (MODULES.md §4)
 	info            *Info
-	shadowed        map[ast.Node]bool // decls reported as redeclarations; the first wins, the rest are not checked
+	shadowed        map[surface.Node]bool // decls reported as redeclarations; the first wins, the rest are not checked
 	metaID          int
 	scopes          []map[string]binding
 	inParams        bool                        // binding a parameter scope: names bound now are parameters, not locals
@@ -237,7 +237,7 @@ type pendingTypeRef struct {
 // treat a finite ADT as an open/infinite type and miss real non-exhaustiveness;
 // deferring lets the head resolve first (M3).
 type exhaustObligation struct {
-	e  *ast.MatchExpr
+	e  *surface.MatchExpr
 	st types.Type
 }
 
@@ -322,29 +322,29 @@ func (c *checker) fresh() *types.Meta { c.metaID++; return types.Fresh(c.metaID)
 // Pass 1 — collect Σ
 // ---------------------------------------------------------------------------
 
-func (c *checker) collect(m *ast.Module) {
+func (c *checker) collect(m *surface.Module) {
 	// Transparent aliases first: their names must be known before any type body,
 	// signature, or impl resolves a reference to one. Their RHS is resolved lazily
 	// (in resolveType), so referenced types need not be collected yet.
 	for _, d := range m.Decls {
-		if u, ok := d.(*ast.UsingDecl); ok {
+		if u, ok := d.(*surface.UsingDecl); ok {
 			c.collectUsing(u)
 		}
 	}
 	// Types and interfaces first, so signatures and impls can refer to them.
 	for _, d := range m.Decls {
 		switch d := d.(type) {
-		case *ast.TypeDecl:
+		case *surface.TypeDecl:
 			c.collectType(d)
 			c.recordDerives(d)
-		case *ast.InterfaceDecl:
+		case *surface.InterfaceDecl:
 			c.collectInterface(d)
 		}
 	}
 	// With every type now collected, resolve each alias's RHS once (cycle-guarded)
 	// so errors in an unused alias still surface.
 	for _, d := range m.Decls {
-		if u, ok := d.(*ast.UsingDecl); ok {
+		if u, ok := d.(*surface.UsingDecl); ok {
 			if a, ok := c.aliases[u.Name]; ok {
 				c.resolveAlias(u.Name, a, posOf(u))
 			}
@@ -352,20 +352,20 @@ func (c *checker) collect(m *ast.Module) {
 	}
 	// Impls next (they reference types and interfaces).
 	for _, d := range m.Decls {
-		if id, ok := d.(*ast.ImplDecl); ok {
+		if id, ok := d.(*surface.ImplDecl); ok {
 			c.collectImpl(id)
 		}
 	}
 	// Function signatures last.
 	for _, d := range m.Decls {
-		if fn, ok := d.(*ast.FnDecl); ok {
+		if fn, ok := d.(*surface.FnDecl); ok {
 			c.collectFn(fn)
 		}
 	}
 	// Value re-exports after signatures: a local target is now in Σ, and sibling /
 	// imported modules were surfaced before collect ran.
 	for _, d := range m.Decls {
-		if u, ok := d.(*ast.UsingDecl); ok && u.Value != nil {
+		if u, ok := d.(*surface.UsingDecl); ok && u.Value != nil {
 			c.collectValueReexport(u)
 		}
 	}
@@ -381,7 +381,7 @@ func (c *checker) collect(m *ast.Module) {
 	c.collected = true
 }
 
-func (c *checker) collectFn(fn *ast.FnDecl) {
+func (c *checker) collectFn(fn *surface.FnDecl) {
 	// Type variables are implicit: they are the lowerIdent names appearing in the
 	// signature, in order of first appearance; the `where` clause only constrains
 	// them (TYPING.md §11).
@@ -409,7 +409,7 @@ func (c *checker) collectFn(fn *ast.FnDecl) {
 
 // signatureVars gathers the rigid type variables of a function signature (param
 // and result types), with their declared bounds from the `where` clause.
-func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]*types.Con) {
+func (c *checker) signatureVars(fn *surface.FnDecl) (vars []*types.Var, byName map[string]*types.Var, bounds map[*types.Var][]*types.Con) {
 	byName = map[string]*types.Var{}
 	bounds = map[*types.Var][]*types.Con{}
 	add := func(name string) {
@@ -440,22 +440,22 @@ func (c *checker) signatureVars(fn *ast.FnDecl) (vars []*types.Var, byName map[s
 }
 
 // collectTypeVars calls add for each lowerIdent type variable in t.
-func collectTypeVars(t ast.Type, add func(string)) {
+func collectTypeVars(t surface.Type, add func(string)) {
 	switch t := t.(type) {
-	case *ast.VarType:
+	case *surface.VarType:
 		add(t.Name)
-	case *ast.NamedType:
+	case *surface.NamedType:
 		for _, a := range t.Args {
 			collectTypeVars(a, add)
 		}
-	case *ast.RefType:
+	case *surface.RefType:
 		collectTypeVars(t.Elem, add)
-	case *ast.FnType:
+	case *surface.FnType:
 		for _, p := range t.Params {
 			collectTypeVars(p, add)
 		}
 		collectTypeVars(t.Result, add)
-	case *ast.TupleType:
+	case *surface.TupleType:
 		for _, e := range t.Elems {
 			collectTypeVars(e, add)
 		}
@@ -472,7 +472,7 @@ func varBounds(vars []*types.Var, bounds map[*types.Var][]*types.Con) map[*types
 	return out
 }
 
-func (c *checker) collectType(td *ast.TypeDecl) {
+func (c *checker) collectType(td *surface.TypeDecl) {
 	params := make([]*types.Var, len(td.Params))
 	c.tvars = map[string]*types.Var{}
 	c.xi = map[*types.Var][]*types.Con{}
@@ -499,7 +499,7 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 	defer func() { c.tvars = nil; c.xi = nil }()
 
 	switch body := td.Body.(type) {
-	case *ast.RecordBody:
+	case *surface.RecordBody:
 		def := &recordDef{name: td.Name, params: params, paramBounds: paramBounds}
 		for _, f := range body.Fields {
 			def.fields = append(def.fields, fieldDef{name: f.Name, typ: c.resolveType(f.Type)})
@@ -511,7 +511,7 @@ func (c *checker) collectType(td *ast.TypeDecl) {
 			return
 		}
 		c.records[td.Name] = def
-	case *ast.SumBody:
+	case *surface.SumBody:
 		def := &adtDef{name: td.Name, params: params, paramBounds: paramBounds}
 		for _, v := range body.Variants {
 			vd := &variantDef{name: v.Name, isRecord: v.IsRecord}
@@ -568,7 +568,7 @@ func (c *checker) knownTypeName(name string) bool {
 type aliasInfo struct {
 	params []*types.Var
 	byName map[string]*types.Var // parameter name -> Var, for resolving the body
-	rhs    ast.Type              // unresolved body
+	rhs    surface.Type          // unresolved body
 	target types.Type            // resolved body (cached); references params
 }
 
@@ -579,7 +579,7 @@ type aliasDef struct {
 	target types.Type
 }
 
-func (c *checker) collectUsing(u *ast.UsingDecl) {
+func (c *checker) collectUsing(u *surface.UsingDecl) {
 	if u.Value != nil {
 		return // a value re-export; resolved after function signatures (collectValueReexport)
 	}
@@ -602,7 +602,7 @@ func (c *checker) collectUsing(u *ast.UsingDecl) {
 // after function signatures so a local target is already in Σ; a sibling/imported
 // target resolves through the surfaced module interface (its scheme qualified for this
 // package, mirroring synthReiModuleCall).
-func (c *checker) collectValueReexport(u *ast.UsingDecl) {
+func (c *checker) collectValueReexport(u *surface.UsingDecl) {
 	sch := c.reexportScheme(u.Value)
 	if sch == nil {
 		c.bag.Errorf(posOf(u), "re-exported value in `using %s` is not a function or value in scope", u.Name)
@@ -621,12 +621,12 @@ func (c *checker) collectValueReexport(u *ast.UsingDecl) {
 // reexportScheme resolves the scheme of a value re-export's target — a local function
 // (`item`) or a sibling/imported one (`mod::item`). Returns nil if it does not name a
 // known function.
-func (c *checker) reexportScheme(e ast.Expr) *types.Scheme {
+func (c *checker) reexportScheme(e surface.Expr) *types.Scheme {
 	switch e := e.(type) {
-	case *ast.Ident:
+	case *surface.Ident:
 		return c.sigma[e.Name]
-	case *ast.FieldAccess:
-		if id, ok := e.Recv.(*ast.Ident); ok {
+	case *surface.FieldAccess:
+		if id, ok := e.Recv.(*surface.Ident); ok {
 			if dep := c.reiModules[id.Name]; dep != nil {
 				if sch, ok := dep.Funcs[e.Name]; ok {
 					return newImporter(dep.LocalTypeNames(), dep.GoPkgName).scheme(sch)
@@ -641,23 +641,23 @@ func (c *checker) reexportScheme(e ast.Expr) *types.Scheme {
 // Pass 2 — check declarations
 // ---------------------------------------------------------------------------
 
-func (c *checker) check(m *ast.Module) {
+func (c *checker) check(m *surface.Module) {
 	for _, d := range m.Decls {
 		if c.shadowed[d] {
 			continue // a reported redeclaration; the first definition was checked in its place
 		}
 		switch d := d.(type) {
-		case *ast.FnDecl:
+		case *surface.FnDecl:
 			c.checkFn(d)
-		case *ast.ImplDecl:
+		case *surface.ImplDecl:
 			c.checkImpl(d)
-		case *ast.InterfaceDecl:
+		case *surface.InterfaceDecl:
 			c.checkInterfaceEmbeds(d)
 		}
 	}
 }
 
-func (c *checker) checkFn(fn *ast.FnDecl) {
+func (c *checker) checkFn(fn *surface.FnDecl) {
 	sch := c.sigma[fn.Name]
 	ft := sch.Type.(*types.Fn)
 	// Restore Ξ and the rigid type variables for the body.
@@ -738,9 +738,9 @@ func (c *checker) lookup(name string) (binding, bool) {
 // Statements
 // ---------------------------------------------------------------------------
 
-func (c *checker) threadStmt(s ast.Stmt) {
+func (c *checker) threadStmt(s surface.Stmt) {
 	switch s := s.(type) {
-	case *ast.LetStmt:
+	case *surface.LetStmt:
 		var t types.Type
 		if s.Type != nil {
 			t = c.resolveType(s.Type)
@@ -749,11 +749,11 @@ func (c *checker) threadStmt(s ast.Stmt) {
 			t = c.synthExpr(s.Init)
 		}
 		c.bindPattern(s.Pat, t, s.Mut)
-	case *ast.ExprStmt:
+	case *surface.ExprStmt:
 		c.synthExpr(s.X) // value discarded
-	case *ast.AssignStmt:
+	case *surface.AssignStmt:
 		c.checkAssign(s)
-	case *ast.UseStmt:
+	case *surface.UseStmt:
 		start, _ := s.Span()
 		c.bag.Errorf(start, "`use` is not yet supported (arrives in M10)")
 	default:
@@ -764,11 +764,11 @@ func (c *checker) threadStmt(s ast.Stmt) {
 
 // bindPattern binds the names introduced by a pattern. M3 supports the simple
 // binder and wildcard; richer patterns arrive with their milestones.
-func (c *checker) bindPattern(p ast.Pattern, t types.Type, mut bool) {
+func (c *checker) bindPattern(p surface.Pattern, t types.Type, mut bool) {
 	switch p := p.(type) {
-	case *ast.BindPat:
+	case *surface.BindPat:
 		c.bind(p.Name, t, mut)
-	case *ast.WildcardPat:
+	case *surface.WildcardPat:
 		// binds nothing
 	default:
 		// Tuple / constructor / list patterns in a `let` bind their sub-patterns
@@ -781,37 +781,37 @@ func (c *checker) bindPattern(p ast.Pattern, t types.Type, mut bool) {
 // Expressions — synthesis (⇒) and checking (⇐)
 // ---------------------------------------------------------------------------
 
-func (c *checker) record(e ast.Expr, t types.Type) types.Type {
+func (c *checker) record(e surface.Expr, t types.Type) types.Type {
 	c.info.Types[e] = t
 	return t
 }
 
-func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
+func (c *checker) checkExpr(e surface.Expr, expected types.Type) {
 	switch e := e.(type) {
-	case *ast.Block:
+	case *surface.Block:
 		c.checkBlock(e, expected)
 		return
-	case *ast.MatchExpr:
+	case *surface.MatchExpr:
 		c.checkMatch(e, expected)
 		return
-	case *ast.IfExpr:
+	case *surface.IfExpr:
 		c.checkIf(e, expected)
 		return
-	case *ast.Closure:
+	case *surface.Closure:
 		c.checkClosure(e, expected)
 		return
-	case *ast.UnsafeExpr:
+	case *surface.UnsafeExpr:
 		// Transparent to its block, in checking mode too — so an `unsafe { None }`
 		// in a checking position type-checks like the bare block would.
 		c.checkBlock(e.Body, expected)
 		c.record(e, c.info.Types[e.Body])
 		return
-	case *ast.SliceLit:
+	case *surface.SliceLit:
 		if con, ok := types.Force(expected).(*types.Con); ok && con.Name == "Slice" && len(con.Args) == 1 {
 			c.checkSliceLit(e, con.Args[0])
 			return
 		}
-	case *ast.Literal:
+	case *surface.Literal:
 		// A numeric literal adapts to any expected numeric width: Go emits int/float
 		// literals as untyped constants, so `f(3)` targets an Int64 parameter
 		// directly. Genuine (non-literal) width mismatches still fail to unify below.
@@ -819,7 +819,7 @@ func (c *checker) checkExpr(e ast.Expr, expected types.Type) {
 			c.record(e, types.Force(expected))
 			return
 		}
-	case *ast.Constructor:
+	case *surface.Constructor:
 		if e.Con.Leading { // contextual .C resolves its owner from `expected` (C-DotCon)
 			c.checkConstructorDot(e, expected)
 			return
@@ -874,60 +874,60 @@ func (c *checker) coercesToInterface(got, expected types.Type) bool {
 	return c.satisfies(got, exp)
 }
 
-func (c *checker) synthExpr(e ast.Expr) types.Type {
+func (c *checker) synthExpr(e surface.Expr) types.Type {
 	switch e := e.(type) {
-	case *ast.Literal:
+	case *surface.Literal:
 		return c.record(e, litType(e))
-	case *ast.Ident:
+	case *surface.Ident:
 		return c.record(e, c.synthIdent(e))
-	case *ast.Paren:
+	case *surface.Paren:
 		return c.record(e, c.synthExpr(e.X))
-	case *ast.Ascription:
+	case *surface.Ascription:
 		t := c.resolveType(e.Type)
 		c.checkExpr(e.X, t)
 		return c.record(e, t)
-	case *ast.Downcast:
+	case *surface.Downcast:
 		// `as<T>(d)` recovers a concrete T from a Dynamic value, yielding Option<T>.
 		c.checkExpr(e.X, types.Dynamic)
 		t := c.resolveType(e.Type)
 		return c.record(e, &types.Con{Name: "Option", Args: []types.Type{t}})
-	case *ast.Call:
+	case *surface.Call:
 		return c.record(e, c.synthCall(e))
-	case *ast.Binary:
+	case *surface.Binary:
 		return c.record(e, c.synthBinary(e))
-	case *ast.Unary:
+	case *surface.Unary:
 		return c.record(e, c.synthUnary(e))
-	case *ast.Block:
+	case *surface.Block:
 		return c.record(e, c.synthBlock(e))
-	case *ast.FieldAccess:
+	case *surface.FieldAccess:
 		return c.record(e, c.synthField(e))
-	case *ast.RecordLit:
+	case *surface.RecordLit:
 		return c.record(e, c.synthRecordLit(e))
-	case *ast.RecordUpd:
+	case *surface.RecordUpd:
 		return c.record(e, c.synthRecordUpd(e))
-	case *ast.Constructor:
+	case *surface.Constructor:
 		return c.synthConstructor(e)
-	case *ast.MatchExpr:
+	case *surface.MatchExpr:
 		return c.synthMatch(e)
-	case *ast.IfExpr:
+	case *surface.IfExpr:
 		return c.synthIf(e)
-	case *ast.Pipe:
+	case *surface.Pipe:
 		return c.synthPipe(e)
-	case *ast.MethodCall:
+	case *surface.MethodCall:
 		return c.synthMethodCall(e)
-	case *ast.Closure:
+	case *surface.Closure:
 		return c.synthClosure(e)
-	case *ast.TupleLit:
+	case *surface.TupleLit:
 		return c.synthTuple(e)
-	case *ast.TupleField:
+	case *surface.TupleField:
 		return c.synthTupleField(e)
-	case *ast.SliceLit:
+	case *surface.SliceLit:
 		return c.synthSliceLit(e)
-	case *ast.Index:
+	case *surface.Index:
 		return c.synthIndex(e)
-	case *ast.SliceExpr:
+	case *surface.SliceExpr:
 		return c.synthSlice(e)
-	case *ast.UnsafeExpr:
+	case *surface.UnsafeExpr:
 		// `unsafe { … }` has no typing rule of its own: it is its block, evaluated
 		// (the marker only relaxes the unsafe-operation restrictions). Type the body
 		// and record the unsafe node at the block's type.
@@ -940,19 +940,19 @@ func (c *checker) synthExpr(e ast.Expr) types.Type {
 }
 
 // synthField types `e.f` against a record type (TYPING.md §7, S-Field).
-func (c *checker) synthField(e *ast.FieldAccess) types.Type {
+func (c *checker) synthField(e *surface.FieldAccess) types.Type {
 	// `Type.member` where the receiver is a bare type name is a first-class static
 	// member — a method or associated function as a function value (form A, the
 	// receiver first). The parser builds the bare type as a `constructor`, so detect
 	// it before synthesizing the receiver (which is not a value).
-	if con, ok := e.Recv.(*ast.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
+	if con, ok := e.Recv.(*surface.Constructor); ok && con.Con.Type == nil && !con.Con.Leading &&
 		len(con.Args) == 0 && len(con.Fields) == 0 &&
 		(c.records[con.Con.Name] != nil || c.adts[con.Con.Name] != nil) {
 		return c.synthStaticMemberValue(con.Con.Name, e)
 	}
 	// `pkg.name` where pkg is an imported Go package and name is a surfaced
 	// constant or var is a foreign value reference, not a record field.
-	if id, ok := e.Recv.(*ast.Ident); ok {
+	if id, ok := e.Recv.(*surface.Ident); ok {
 		if _, bound := c.lookup(id.Name); !bound {
 			if pkg := c.imports[id.Name]; pkg != nil {
 				if v, ok := pkg.Values[e.Name]; ok {
@@ -997,7 +997,7 @@ func (c *checker) synthField(e *ast.FieldAccess) types.Type {
 	return types.Substitute(fd.typ, paramSubVars(def.params, con.Args))
 }
 
-func (c *checker) recordKey(tn ast.TypeName) string {
+func (c *checker) recordKey(tn surface.TypeName) string {
 	if tn.Module != "" {
 		if iface := c.reiModules[tn.Module]; iface != nil {
 			return iface.GoPkgName + "." + tn.Name
@@ -1007,7 +1007,7 @@ func (c *checker) recordKey(tn ast.TypeName) string {
 }
 
 // synthRecordLit types `T { f: e, … }` (TYPING.md §7, record literal).
-func (c *checker) synthRecordLit(e *ast.RecordLit) types.Type {
+func (c *checker) synthRecordLit(e *surface.RecordLit) types.Type {
 	key := c.recordKey(e.Type)
 	def, ok := c.records[key]
 	if !ok {
@@ -1031,7 +1031,7 @@ func (c *checker) synthRecordLit(e *ast.RecordLit) types.Type {
 }
 
 // synthRecordUpd types `{ ..base, f: e, … }`; the type is the base's type.
-func (c *checker) synthRecordUpd(e *ast.RecordUpd) types.Type {
+func (c *checker) synthRecordUpd(e *surface.RecordUpd) types.Type {
 	bt := types.Force(c.synthExpr(e.Base))
 	con, ok := bt.(*types.Con)
 	if !ok {
@@ -1052,7 +1052,7 @@ func (c *checker) synthRecordUpd(e *ast.RecordUpd) types.Type {
 	return bt
 }
 
-func (c *checker) checkFieldInits(inits []*ast.FieldInit, def *recordDef, sub map[*types.Var]types.Type, e ast.Expr) {
+func (c *checker) checkFieldInits(inits []*surface.FieldInit, def *recordDef, sub map[*types.Var]types.Type, e surface.Expr) {
 	seen := map[string]bool{}
 	for _, fi := range inits {
 		seen[fi.Name] = true
@@ -1066,7 +1066,7 @@ func (c *checker) checkFieldInits(inits []*ast.FieldInit, def *recordDef, sub ma
 	}
 }
 
-func (c *checker) checkOneFieldInit(fi *ast.FieldInit, def *recordDef, sub map[*types.Var]types.Type) {
+func (c *checker) checkOneFieldInit(fi *surface.FieldInit, def *recordDef, sub map[*types.Var]types.Type) {
 	fd, ok := def.field(fi.Name)
 	if !ok {
 		start, _ := fi.Span()
@@ -1090,7 +1090,7 @@ func (c *checker) checkOneFieldInit(fi *ast.FieldInit, def *recordDef, sub map[*
 	}
 }
 
-func (c *checker) synthIdent(e *ast.Ident) types.Type {
+func (c *checker) synthIdent(e *surface.Ident) types.Type {
 	if b, ok := c.lookup(e.Name); ok {
 		kind := IdentLocal
 		if b.param {
@@ -1152,7 +1152,7 @@ func (c *checker) instantiateArgs(sch *types.Scheme, pos token.Pos) (types.Type,
 	return types.Substitute(sch.Type, sub), args
 }
 
-func (c *checker) synthCall(e *ast.Call) types.Type {
+func (c *checker) synthCall(e *surface.Call) types.Type {
 	ft := types.Force(c.synthExpr(e.Fn))
 	fn, ok := ft.(*types.Fn)
 	if !ok {
@@ -1173,7 +1173,7 @@ func (c *checker) synthCall(e *ast.Call) types.Type {
 // caller (with a context-specific message), so a mismatched count still has its
 // overlapping prefix checked. When sub is non-nil each parameter is instantiated
 // through it, matching the lazy per-argument substitution the call sites used.
-func (c *checker) checkArgs(args []ast.Expr, params []types.Type, sub map[*types.Var]types.Type) {
+func (c *checker) checkArgs(args []surface.Expr, params []types.Type, sub map[*types.Var]types.Type) {
 	for i, a := range args {
 		if i >= len(params) {
 			c.synthExpr(a)
@@ -1190,34 +1190,34 @@ func (c *checker) checkArgs(args []ast.Expr, params []types.Type, sub map[*types
 // pipeDesugar rewrites `x |> rhs` into a plain application with x prepended
 // (ELABORATION.md): `x |> f(ā) ⇝ f(x, ā)`, `x |> r.m(ā) ⇝ r.m(x, ā)`,
 // `x |> f ⇝ f(x)`.
-func pipeDesugar(p *ast.Pipe) ast.Expr {
+func pipeDesugar(p *surface.Pipe) surface.Expr {
 	start, end := p.Span()
-	prepend := func(args []ast.Expr) []ast.Expr {
-		return append([]ast.Expr{p.Left}, args...)
+	prepend := func(args []surface.Expr) []surface.Expr {
+		return append([]surface.Expr{p.Left}, args...)
 	}
 	switch r := p.Right.(type) {
-	case *ast.Call:
-		n := &ast.Call{Fn: r.Fn, Args: prepend(r.Args)}
+	case *surface.Call:
+		n := &surface.Call{Fn: r.Fn, Args: prepend(r.Args)}
 		n.NewSpanInto(start, end)
 		return n
-	case *ast.MethodCall:
-		n := &ast.MethodCall{Recv: r.Recv, Name: r.Name, Args: prepend(r.Args)}
+	case *surface.MethodCall:
+		n := &surface.MethodCall{Recv: r.Recv, Name: r.Name, Args: prepend(r.Args)}
 		n.NewSpanInto(start, end)
 		return n
-	case *ast.FieldAccess:
+	case *surface.FieldAccess:
 		// `x |> recv.name` (point-free) ⇝ `recv.name(x)`.
-		n := &ast.MethodCall{Recv: r.Recv, Name: r.Name, Args: []ast.Expr{p.Left}}
+		n := &surface.MethodCall{Recv: r.Recv, Name: r.Name, Args: []surface.Expr{p.Left}}
 		n.NewSpanInto(start, end)
 		return n
 	default:
-		n := &ast.Call{Fn: r, Args: []ast.Expr{p.Left}}
+		n := &surface.Call{Fn: r, Args: []surface.Expr{p.Left}}
 		n.NewSpanInto(start, end)
 		return n
 	}
 }
 
 // synthPipe types `x |> f(ā)` as its desugaring `f(x, ā)`.
-func (c *checker) synthPipe(p *ast.Pipe) types.Type {
+func (c *checker) synthPipe(p *surface.Pipe) types.Type {
 	eff := pipeDesugar(p)
 	c.info.Pipes[p] = eff
 	return c.record(p, c.synthExpr(eff))
@@ -1227,19 +1227,19 @@ func (c *checker) synthPipe(p *ast.Pipe) types.Type {
 // Blocks (TYPING.md §8, S-Block) — value is the trailing expression
 // ---------------------------------------------------------------------------
 
-func (c *checker) checkBlock(b *ast.Block, expected types.Type) {
+func (c *checker) checkBlock(b *surface.Block, expected types.Type) {
 	c.pushScope()
 	defer c.popScope()
 	last := len(b.Stmts) - 1
 	hasValue := b.HasValue
 	for i, s := range b.Stmts {
-		if u, ok := s.(*ast.UseStmt); ok {
+		if u, ok := s.(*surface.UseStmt); ok {
 			c.checkUseTail(u, b.Stmts[i+1:], hasValue, expected) // the use + its continuation is the block's value
 			c.record(b, expected)
 			return
 		}
 		if i == last && hasValue {
-			c.checkExpr(s.(*ast.ExprStmt).X, expected)
+			c.checkExpr(s.(*surface.ExprStmt).X, expected)
 		} else {
 			c.threadStmt(s)
 		}
@@ -1253,19 +1253,19 @@ func (c *checker) checkBlock(b *ast.Block, expected types.Type) {
 	c.record(b, expected)
 }
 
-func (c *checker) synthBlock(b *ast.Block) types.Type {
+func (c *checker) synthBlock(b *surface.Block) types.Type {
 	c.pushScope()
 	defer c.popScope()
 	last := len(b.Stmts) - 1
 	hasValue := b.HasValue
 	var result types.Type = types.Unit
 	for i, s := range b.Stmts {
-		if u, ok := s.(*ast.UseStmt); ok {
+		if u, ok := s.(*surface.UseStmt); ok {
 			result = c.synthUseTail(u, b.Stmts[i+1:], hasValue)
 			return c.record(b, result)
 		}
 		if i == last && hasValue {
-			result = c.synthExpr(s.(*ast.ExprStmt).X)
+			result = c.synthExpr(s.(*surface.ExprStmt).X)
 		} else {
 			c.threadStmt(s)
 		}

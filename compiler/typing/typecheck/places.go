@@ -5,12 +5,12 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
-func (c *checker) checkAssign(s *ast.AssignStmt) {
+func (c *checker) checkAssign(s *surface.AssignStmt) {
 	lt := c.synthExpr(s.LValue)
 	// A range slice `s[a..b]` is a value (a fresh, aliasing slice header), not an
 	// assignable location; the parser already rejects it as a non-lvalue chain, so
@@ -29,26 +29,26 @@ func (c *checker) checkAssign(s *ast.AssignStmt) {
 // placeMut reports whether lv denotes an l-value place and, if so, whether that
 // place is mutable (TYPING.md §10). Mutability flows through field/index
 // projections and is granted by deref of a &mut.
-func (c *checker) placeMut(lv ast.Expr) (mutable, isPlace bool) {
+func (c *checker) placeMut(lv surface.Expr) (mutable, isPlace bool) {
 	switch lv := lv.(type) {
-	case *ast.Ident:
+	case *surface.Ident:
 		if b, ok := c.lookup(lv.Name); ok {
 			return b.mut, true // Pl-Var
 		}
 		return false, false
-	case *ast.Paren:
+	case *surface.Paren:
 		return c.placeMut(lv.X)
-	case *ast.FieldAccess:
+	case *surface.FieldAccess:
 		return c.projMut(lv.Recv) // Pl-Fld (with auto-deref through a reference)
-	case *ast.TupleField:
+	case *surface.TupleField:
 		return c.projMut(lv.Recv)
-	case *ast.Index:
+	case *surface.Index:
 		return c.projMut(lv.Recv)
-	case *ast.SliceExpr:
+	case *surface.SliceExpr:
 		// A range slice borrows its receiver: `&mut s[a..b]` is a mutable view iff
 		// `s` is a mutable place (the reslice aliases s's backing array).
 		return c.projMut(lv.Recv)
-	case *ast.Unary:
+	case *surface.Unary:
 		if lv.Op == token.STAR { // *lv: mutable iff ty(lv) = &mut τ (Pl-Deref)
 			if ref, ok := types.Force(c.info.Types[lv.X]).(*types.Ref); ok {
 				return ref.Mut, true
@@ -62,7 +62,7 @@ func (c *checker) placeMut(lv ast.Expr) (mutable, isPlace bool) {
 // projMut gives the mutability of a projection's receiver, accounting for the
 // implicit deref of a reference: a field/index reached through a &mut is mutable,
 // through a shared & is not, and otherwise it inherits the receiver's mutability.
-func (c *checker) projMut(recv ast.Expr) (mutable, isPlace bool) {
+func (c *checker) projMut(recv surface.Expr) (mutable, isPlace bool) {
 	if ref, ok := types.Force(c.info.Types[recv]).(*types.Ref); ok {
 		return ref.Mut, true
 	}

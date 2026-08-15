@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"rei.dev/compiler/ir/iface"
+	"rei.dev/ir/iface"
 	"strings"
 
 	"golang.org/x/mod/modfile"

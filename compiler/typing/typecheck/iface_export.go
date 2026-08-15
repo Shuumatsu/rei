@@ -1,10 +1,10 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/ir/iface"
-	irtypes "rei.dev/compiler/ir/types"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/iface"
+	"rei.dev/ir/surface"
+	irtypes "rei.dev/ir/types"
 )
 
 // Publishing a module interface (MODULES.md §8). The checker's definition tables are
@@ -17,18 +17,18 @@ import (
 // record types with their parameter bounds and derived capabilities, interfaces, and
 // the methods defined on exported types — into its interface. The Go binding fields
 // are filled by the driver after checking.
-func (c *checker) exportedIface(m *ast.Module) *iface.Module {
+func (c *checker) exportedIface(m *surface.Module) *iface.Module {
 	out := iface.New()
 	exported := map[string]bool{} // exported sum/record type names, to gate their methods
 	for _, d := range m.Decls {
 		switch d := d.(type) {
-		case *ast.FnDecl:
+		case *surface.FnDecl:
 			if d.Pub {
 				if sch, ok := c.sigma[d.Name]; ok {
 					out.Funcs[d.Name] = exportScheme(sch)
 				}
 			}
-		case *ast.TypeDecl:
+		case *surface.TypeDecl:
 			if d.Pub {
 				if a, ok := c.adts[d.Name]; ok {
 					out.ADTs[d.Name] = exportADT(a)
@@ -39,13 +39,13 @@ func (c *checker) exportedIface(m *ast.Module) *iface.Module {
 					exported[d.Name] = true
 				}
 			}
-		case *ast.InterfaceDecl:
+		case *surface.InterfaceDecl:
 			if d.Pub {
 				if def, ok := c.ifaces[d.Name]; ok {
 					out.Interfaces[d.Name] = exportInterface(def)
 				}
 			}
-		case *ast.UsingDecl:
+		case *surface.UsingDecl:
 			if d.Pub {
 				if d.Value != nil {
 					if sch, ok := c.sigma[d.Name]; ok {
@@ -186,13 +186,13 @@ func exportMethod(m *methodInfo) *iface.Method {
 	}
 }
 
-func exportRecv(r ast.Receiver) iface.Receiver {
+func exportRecv(r surface.Receiver) iface.Receiver {
 	switch r {
-	case ast.RecvValue:
+	case surface.RecvValue:
 		return iface.RecvValue
-	case ast.RecvRef:
+	case surface.RecvRef:
 		return iface.RecvRef
-	case ast.RecvRefMut:
+	case surface.RecvRefMut:
 		return iface.RecvRefMut
 	default:
 		return iface.RecvNone

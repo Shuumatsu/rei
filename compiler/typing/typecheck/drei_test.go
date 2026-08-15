@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	"rei.dev/compiler/base/diag"
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/ir/iface"
 	"rei.dev/compiler/stdlib"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/iface"
+	"rei.dev/ir/token"
 )
 
 // The checker's half of the interface protocol: that a real module's whole public

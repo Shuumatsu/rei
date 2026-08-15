@@ -6,9 +6,9 @@ import (
 
 	"go.lsp.dev/protocol"
 
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	types "rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 	"rei.dev/lsp/internal/workspace"
 )
 
@@ -74,7 +74,7 @@ func (s *Server) hover(ctx context.Context, doc *workspace.Document, pos protoco
 	// a tie" (F10). We rank by (span length, end offset, rendered type) — the last
 	// key makes the choice fully deterministic even if two distinct expressions
 	// share the exact same span.
-	var best ast.Expr
+	var best surface.Expr
 	var bestEnd int
 	var bestLen int
 	var bestStr string

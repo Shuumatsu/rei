@@ -1,6 +1,6 @@
-package ast
+package surface
 
-import "rei.dev/compiler/base/token"
+import "rei.dev/ir/token"
 
 // Operator-properties table: the single source of truth for operator precedence
 // and associativity, mirroring SYNTAX.md §8. Both the Pratt parser
@@ -54,7 +54,7 @@ const (
 
 // BinOpInfo returns the precedence and associativity of k as a binary operator,
 // or ok=false if k is not a binary operator. `|>` is reported here as a binary
-// operator even though the parser builds an *ast.Pipe rather than an *ast.Binary
+// operator even though the parser builds an *surface.Pipe rather than an *surface.Binary
 // for it.
 func BinOpInfo(k token.Kind) (OpInfo, bool) {
 	switch k {

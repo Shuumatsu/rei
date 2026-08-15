@@ -19,8 +19,8 @@ import (
 	"unicode/utf8"
 
 	"rei.dev/compiler/base/diag"
-	"rei.dev/compiler/base/token"
 	"rei.dev/compiler/syntax/strlit"
+	"rei.dev/ir/token"
 )
 
 // Lexer scans a single source string.

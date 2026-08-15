@@ -15,10 +15,10 @@ import (
 	"rei.dev/compiler"
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/base/token"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/syntax/lexer"
 	"rei.dev/compiler/syntax/parser"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 func main() {
@@ -246,7 +246,7 @@ func parseCommand() *cli.Command {
 			}
 			file := source.New(path, string(src))
 			mod, bag := parser.Parse(file.Src)
-			fmt.Print(ast.Print(mod))
+			fmt.Print(surface.Print(mod))
 			if bag.Count() > 0 {
 				fmt.Fprint(os.Stderr, diag.RenderAll(file, bag))
 			}

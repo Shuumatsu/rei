@@ -1,8 +1,8 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/base/token"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/token"
 )
 
 // Bound entailment Σ;Ξ ⊨ τ : κ (TYPING.md §5): "type τ has capability κ".

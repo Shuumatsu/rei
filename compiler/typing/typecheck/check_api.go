@@ -2,8 +2,8 @@ package typecheck
 
 import (
 	"rei.dev/compiler/base/diag"
-	"rei.dev/compiler/ir/iface"
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/ir/iface"
+	"rei.dev/ir/surface"
 )
 
 // CheckedFile is the checker's per-file output that the elaborator lowers to
@@ -19,7 +19,7 @@ type CheckedFile struct {
 // constraint/derive validation, body check) and returns the resolved model for
 // elaboration. prelude registers the built-in Option/Result (off for the stdlib
 // module that defines them); cfg supplies the FFI import directory + loader.
-func CheckFile(m *ast.Module, reiDeps map[string]*iface.Module, cfg LoadConfig, prelude bool) (*CheckedFile, *diag.Bag) {
+func CheckFile(m *surface.Module, reiDeps map[string]*iface.Module, cfg LoadConfig, prelude bool) (*CheckedFile, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := newChecker(bag, reiDeps)
 	c.dir, c.loader = cfg.Dir, cfg.Loader
@@ -51,7 +51,7 @@ type CheckedPackage struct {
 // and facade set. Pass 1 computes each file's exported interface (siblings not
 // yet surfaced) and resolves re-exports; pass 2 checks each file's bodies with
 // its siblings surfaced. The elaborator lifts each file from the result.
-func CheckPackage(files map[string]*ast.Module, externalDeps map[string]*iface.Module, cfg LoadConfig) (*CheckedPackage, *diag.Bag) {
+func CheckPackage(files map[string]*surface.Module, externalDeps map[string]*iface.Module, cfg LoadConfig) (*CheckedPackage, *diag.Bag) {
 	bag := &diag.Bag{}
 	stems := sortedMapKeys(files)
 	siblingSet := make(map[string]bool, len(files))

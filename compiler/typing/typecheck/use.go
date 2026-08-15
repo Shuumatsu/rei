@@ -1,8 +1,8 @@
 package typecheck
 
 import (
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/surface"
 )
 
 // `use` — the monadic flattener (SYNTAX.md §10, ELABORATION.md / CODEGEN.md §5).
@@ -24,43 +24,43 @@ var recognizedCombinators = map[string]bool{
 // statements, recording it for codegen. hasValue is the enclosing block's
 // value flag: the continuation's value IS the enclosing block's value (they
 // share the same final statement), so it carries straight over.
-func (c *checker) elaborateUse(u *ast.UseStmt, rest []ast.Stmt, hasValue bool) *UseInfo {
+func (c *checker) elaborateUse(u *surface.UseStmt, rest []surface.Stmt, hasValue bool) *UseInfo {
 	start, end := u.Span()
-	cont := &ast.Block{Stmts: rest, HasValue: hasValue}
+	cont := &surface.Block{Stmts: rest, HasValue: hasValue}
 	cont.NewSpanInto(start, end)
 
-	cps := make([]*ast.ClosureParam, len(u.Pats))
+	cps := make([]*surface.ClosureParam, len(u.Pats))
 	for i, p := range u.Pats {
-		cp := &ast.ClosureParam{Pat: p}
+		cp := &surface.ClosureParam{Pat: p}
 		ps, pe := p.Span()
 		cp.NewSpanInto(ps, pe)
 		cps[i] = cp
 	}
-	closure := &ast.Closure{Params: cps, Body: cont}
+	closure := &surface.Closure{Params: cps, Body: cont}
 	closure.NewSpanInto(start, end)
 
 	info := &UseInfo{Pats: u.Pats, Rest: cont}
 
 	switch call := u.Call.(type) {
-	case *ast.Call:
-		n := &ast.Call{Fn: call.Fn, Args: append(append([]ast.Expr{}, call.Args...), closure)}
+	case *surface.Call:
+		n := &surface.Call{Fn: call.Fn, Args: append(append([]surface.Expr{}, call.Args...), closure)}
 		n.NewSpanInto(start, end)
 		info.Call = n
 		if len(call.Args) > 0 {
 			info.ArgExpr = call.Args[0]
 		}
-	case *ast.MethodCall:
-		n := &ast.MethodCall{Recv: call.Recv, Name: call.Name, Args: append(append([]ast.Expr{}, call.Args...), closure)}
+	case *surface.MethodCall:
+		n := &surface.MethodCall{Recv: call.Recv, Name: call.Name, Args: append(append([]surface.Expr{}, call.Args...), closure)}
 		n.NewSpanInto(start, end)
 		info.Call = n
-		if id, ok := call.Recv.(*ast.Ident); ok && isModule(id.Name) {
+		if id, ok := call.Recv.(*surface.Ident); ok && isModule(id.Name) {
 			info.Module, info.Fn = id.Name, call.Name
 		}
 		if len(call.Args) > 0 {
 			info.ArgExpr = call.Args[0]
 		}
 	default:
-		n := &ast.Call{Fn: u.Call, Args: []ast.Expr{closure}}
+		n := &surface.Call{Fn: u.Call, Args: []surface.Expr{closure}}
 		n.NewSpanInto(start, end)
 		info.Call = n
 	}
@@ -75,7 +75,7 @@ func (c *checker) elaborateUse(u *ast.UseStmt, rest []ast.Stmt, hasValue bool) *
 
 // checkUseTail types a `use` whose continuation is `rest`, against the expected
 // block-result type. Returns the use's (and thus the block's) result type.
-func (c *checker) checkUseTail(u *ast.UseStmt, rest []ast.Stmt, hasValue bool, expected types.Type) {
+func (c *checker) checkUseTail(u *surface.UseStmt, rest []surface.Stmt, hasValue bool, expected types.Type) {
 	if len(rest) == 0 {
 		c.bag.Errorf(posOf(u), "`use` cannot be the last statement of a block (it has no continuation)")
 		return
@@ -84,7 +84,7 @@ func (c *checker) checkUseTail(u *ast.UseStmt, rest []ast.Stmt, hasValue bool, e
 	c.checkExpr(info.Call, expected)
 }
 
-func (c *checker) synthUseTail(u *ast.UseStmt, rest []ast.Stmt, hasValue bool) types.Type {
+func (c *checker) synthUseTail(u *surface.UseStmt, rest []surface.Stmt, hasValue bool) types.Type {
 	if len(rest) == 0 {
 		c.bag.Errorf(posOf(u), "`use` cannot be the last statement of a block (it has no continuation)")
 		return c.fresh()

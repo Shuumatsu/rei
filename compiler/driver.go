@@ -11,13 +11,13 @@ import (
 	"rei.dev/compiler/backend/codegen"
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/source"
-	"rei.dev/compiler/base/token"
 	"rei.dev/compiler/ffi"
-	"rei.dev/compiler/ir/core"
-	"rei.dev/compiler/ir/elaborate"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/syntax/parser"
+	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
+	"rei.dev/ir/core"
+	"rei.dev/ir/surface"
+	"rei.dev/ir/token"
 )
 
 // Result holds everything a CLI command needs after a compile stage.
@@ -28,7 +28,7 @@ type Result struct {
 }
 
 // load reads and parses a file. mod is nil only when the file cannot be read.
-func load(path string) (*source.File, *ast.Module, *diag.Bag) {
+func load(path string) (*source.File, *surface.Module, *diag.Bag) {
 	bag := &diag.Bag{}
 	src, err := os.ReadFile(path)
 	if err != nil {

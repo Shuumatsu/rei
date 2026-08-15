@@ -2,9 +2,9 @@ package typecheck
 
 import (
 	"rei.dev/compiler/base/diag"
-	"rei.dev/compiler/ir/iface"
-	"rei.dev/compiler/syntax/ast"
 	"rei.dev/compiler/typing/types"
+	"rei.dev/ir/iface"
+	"rei.dev/ir/surface"
 )
 
 // Cross-module references (the rei side of the module system): a rei `import` of
@@ -16,7 +16,7 @@ import (
 // prelude types (Option, Result) themselves, so they are checked WITHOUT the
 // built-in prelude registered (which would otherwise collide). Otherwise it is
 // identical to CheckModule.
-func CheckBootstrap(m *ast.Module, reiDeps map[string]*iface.Module) (*Info, *iface.Module, *diag.Bag) {
+func CheckBootstrap(m *surface.Module, reiDeps map[string]*iface.Module) (*Info, *iface.Module, *diag.Bag) {
 	bag := &diag.Bag{}
 	c := newChecker(bag, reiDeps)
 	c.loadImports(m)
@@ -30,7 +30,7 @@ func CheckBootstrap(m *ast.Module, reiDeps map[string]*iface.Module) (*Info, *if
 // references to the module's own types — and its declared bounds — are qualified
 // for this importer, so the call's capability obligations discharge against the
 // dependency's interfaces/derived types registered under their qualified names.
-func (c *checker) synthReiModuleCall(dep *iface.Module, e *ast.MethodCall) types.Type {
+func (c *checker) synthReiModuleCall(dep *iface.Module, e *surface.MethodCall) types.Type {
 	sch, ok := dep.Funcs[e.Name]
 	if !ok {
 		c.bag.Errorf(posOf(e), "module %q has no exported function %q", dep.GoPkgName, e.Name)

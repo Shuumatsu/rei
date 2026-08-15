@@ -3,7 +3,7 @@ package stdlib
 import (
 	"testing"
 
-	"rei.dev/compiler/syntax/ast"
+	"rei.dev/ir/surface"
 )
 
 // TestModulesParse checks the embedded prelude (option, result) loads from the
@@ -43,20 +43,20 @@ func byName(t *testing.T) map[string]Module {
 }
 
 // typeDecls / fnDecls collect declared type and function names from a module AST.
-func typeDecls(m *ast.Module) map[string]*ast.TypeDecl {
-	out := map[string]*ast.TypeDecl{}
+func typeDecls(m *surface.Module) map[string]*surface.TypeDecl {
+	out := map[string]*surface.TypeDecl{}
 	for _, d := range m.Decls {
-		if td, ok := d.(*ast.TypeDecl); ok {
+		if td, ok := d.(*surface.TypeDecl); ok {
 			out[td.Name] = td
 		}
 	}
 	return out
 }
 
-func fnDecls(m *ast.Module) map[string]*ast.FnDecl {
-	out := map[string]*ast.FnDecl{}
+func fnDecls(m *surface.Module) map[string]*surface.FnDecl {
+	out := map[string]*surface.FnDecl{}
 	for _, d := range m.Decls {
-		if fd, ok := d.(*ast.FnDecl); ok {
+		if fd, ok := d.(*surface.FnDecl); ok {
 			out[fd.Name] = fd
 		}
 	}
