@@ -13,10 +13,10 @@ import (
 	"rei.dev/compiler/syntax/strlit"
 	"rei.dev/compiler/typing/typecheck"
 	chk "rei.dev/compiler/typing/types"
-	"rei.dev/ir/core"
-	"rei.dev/ir/core/types"
-	"rei.dev/ir/iface"
-	"rei.dev/ir/surface"
+	"rei.dev/core"
+	"rei.dev/iface"
+	"rei.dev/surface"
+	"rei.dev/types"
 )
 
 // Elaborate is the surface→core half of the pipeline (docs/spec/ELABORATION.md):

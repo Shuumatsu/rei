@@ -3,7 +3,7 @@ package typecheck
 import (
 	"rei.dev/compiler/ffi"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // Foreign struct records (FFI.md: an exported-field Go struct is a

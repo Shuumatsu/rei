@@ -2,9 +2,9 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	irtypes "rei.dev/ir/core/types"
-	"rei.dev/ir/iface"
-	"rei.dev/ir/surface"
+	"rei.dev/iface"
+	"rei.dev/surface"
+	irtypes "rei.dev/types"
 )
 
 // Consuming a module interface. Two things happen on the way in, and one importer does

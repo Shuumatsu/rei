@@ -10,7 +10,7 @@ import (
 	"rei.dev/compiler/backend/codegen"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/elaborate"
-	"rei.dev/ir/core"
+	"rei.dev/core"
 )
 
 // coreLintEnv is a LintEnv built from a module's declared sum types.

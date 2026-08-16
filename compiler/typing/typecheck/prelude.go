@@ -4,11 +4,11 @@ import (
 	"sync"
 
 	"rei.dev/compiler/syntax/strlit"
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"rei.dev/compiler/stdlib"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // The prelude (TYPING.md §4, CODEGEN.md §3/§5). Option and Result are built-in

@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"golang.org/x/mod/modfile"
 

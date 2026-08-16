@@ -14,11 +14,11 @@ Each representation has one job, and shrinks the language it speaks:
 
 | Representation | Package | Job | Keeps |
 |---|---|---|---|
-| **surface IR** (`SURFACE_IR.md`) | `ir/surface` (bootstrap: `bootstrap/ast`) | **fidelity** — what the user wrote | all sugar: `\|>`, `$`, `if let`, `use`, `unsafe`, ascription, parens, field punning, contextual `.C`, the `::`/`.` distinction |
-| **core IR** (`CORE_IR.md`) | `ir/core` over `ir/core/types` (bootstrap: `bootstrap/compiler/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its type |
+| **surface IR** (`SURFACE_IR.md`) | `surface` (bootstrap: `bootstrap/ast`) | **fidelity** — what the user wrote | all sugar: `\|>`, `$`, `if let`, `use`, `unsafe`, ascription, parens, field punning, contextual `.C`, the `::`/`.` distinction |
+| **core IR** (`CORE_IR.md`) | `core` over `types` (bootstrap: `bootstrap/compiler/core`) | **uniformity** — one meaning per construct, every choice resolved | a small typed calculus; no sugar; every node carries its type |
 | **Go AST** | `go/ast`, built by `backend/codegen` | **target** | Go |
 
-The module interface (`MODULES.md` §8) is the fourth representation and the one that crosses a compilation boundary rather than a phase boundary: `ir/iface` over `ir/core/types`, with `.d.rei` as its serialized form.
+The module interface (`MODULES.md` §8) is the fourth representation and the one that crosses a compilation boundary rather than a phase boundary: `iface` over `types`, with `.d.rei` as its serialized form.
 
 The surface IR exists because the **LSP** reasons about source exactly as written: go-to-definition on `pkg::item` needs to know it was a path, and hover and semantic tokens need to see the sugar (`|>`, `use`, contextual constructors) rather than its desugaring. Sugar and the surface namespacing therefore survive into the representation the front-end tooling consumes.
 
@@ -103,24 +103,26 @@ With `SURFACE_IR.md` and `CORE_IR.md` normative, that mapping is an **obligation
 
 ## 6. The layering, and what is still missing
 
-The type language is split: `ir/core/types` holds the solved types of `CORE_IR.md` §2 and nothing else — no metavariable, variables by name, structurally comparable — while `Meta`, unification and substitution stay private to the checker. `types.Solved` is the one-way door, applied at the elaboration boundary and when publishing an interface, and it fails on anything unsolved. The consequences are the point of the split:
+The type language is split: `types` holds the solved types of `CORE_IR.md` §2 and nothing else — no metavariable, variables by name, structurally comparable — while `Meta`, unification and substitution stay private to the checker. `types.Solved` is the one-way door, applied at the elaboration boundary and when publishing an interface, and it fails on anything unsolved. The consequences are the point of the split:
 
 - A core node is a value. It cannot hold a pointer into solver state, so `CORE_IR.md` §3.1's fourth invariant ("no solver state") is structural rather than checked, and `Lint` no longer has a case for it.
 - "Let Go infer this instantiation" is `core.TypeArgs.Elided` (§2.3), not a residual metavariable the back end pattern-matches for. The `hasUnboundMeta` walk that guarded six emit sites is gone.
 - Literals carry decoded values (§1.7). Format-literal splitting happens in elaboration and reaches the back end structurally, as alternating segments and values.
-- **`backend/codegen` imports `ir/core` and `ir/core/types`, and nothing else.** It reads core, with no access to surface syntax, the checker, or its solver.
-- `ir/iface` carries the module interface, with the `.d.rei` codec beside it. Its encoder is total, because there is no unrepresentable type to reject; its decoder needs no variable-interning scope, because a published parameter is a name. Interning happens where identity is actually required — the importing checker — which is also what makes an imported definition private to that checker.
+- **`backend/codegen` imports `core` and `types`, and nothing else.** It reads core, with no access to surface syntax, the checker, or its solver.
+- `iface` carries the module interface, with the `.d.rei` codec beside it. Its encoder is total, because there is no unrepresentable type to reject; its decoder needs no variable-interning scope, because a published parameter is a name. Interning happens where identity is actually required — the importing checker — which is also what makes an imported definition private to that checker.
 
-The rule those consequences rest on is that a representation names no phase, and it is stated as a **module boundary**: every representation lives in `rei.dev/ir`, every phase in `rei.dev/compiler`, and `ir` imports nothing but the standard library and itself.
+The rule those consequences rest on is that a language names no phase, and it is stated as a **module boundary**: each language is its own module — `rei.dev/surface`, `rei.dev/types`, `rei.dev/core`, `rei.dev/iface` — requiring nothing but another language, while every phase lives in `rei.dev/compiler`.
 
 ```
-ir         surface    core → core/types    iface → core/types
+languages  surface   types    core → types    iface → types
 compiler   base/{source,diag}   syntax/{token,lexer,strlit,parser}   typing/{types,typecheck,elaborate}   backend/codegen   ffi   stdlib
 ```
 
-Both languages are leaves of that graph. Nothing reaches out of `ir/surface` or out of `ir/core`, and there is no edge between them: an operator is a production of `SYNTAX.md` §8 rather than a token, a source extent is a pair of byte offsets rather than a line and column, and `ir/core/types` is `CORE_IR.md` §2 — part of the core language, split across two Go packages only because `Var`, `Tuple` and `Con` each name both a term and a type.
+Each language is its own module and depends on nothing but another language. `surface` and `types` have an empty `go.mod`; `core` and `iface` require `types`. An operator is a production of `SYNTAX.md` §8 rather than a token, and a source extent is a pair of byte offsets rather than a line and column, so a language names neither a lexer nor a file.
 
-Closure is what a module boundary is good for and what it does not enforce. It is good for it because a representation with no path out cannot acquire a phase's mutable state, a phase's identity semantics, or a phase's build order — and because reclassifying a package is then an edit to `go.mod` rather than one more import line. It does not enforce it because in a Go workspace a cross-module import resolves without a `require`, so the property is asserted: `ir/layering_test.go` for the closure and the internal forest, `compiler/layering_test.go` for the phase edges. Every edge above is an *absence*, and adding the import that removes one breaks nothing else.
+`types` is a module rather than a package inside `core` because it has consumers the term language does not: the checker's solver and a published interface are both stated in types, and neither has any use for a core expression.
+
+Closure is what a module boundary is good for and what it does not enforce. It is good for it because a representation with no path out cannot acquire a phase's mutable state, a phase's identity semantics, or a phase's build order — and because reclassifying a package is then an edit to `go.mod` rather than one more import line. It does not enforce it because in a Go workspace a cross-module import resolves without a `require`, so the property is asserted in `layering/`, a module whose only job is to read the others and hold them to a table. Every edge above is an *absence*, and adding the import that removes one breaks nothing else.
 
 `typing/elaborate` is the one pass that spans two representations — it reads the surface IR and emits core — and the only package that may name the checker (§3, §4). `lsp/` imports the checker for its semantic index, which is tooling rather than language (§1).
 
@@ -146,6 +148,6 @@ The three are one defect and are fixed together: `Con` carries the defining modu
 
 - Core has no codec, so no law is tested — including consumer invariance, `translate(dec(enc(M))) = translate(M)`, the operative test of decoupling (§2).
 - The surface IR has `surface.Print`, an encoder written directly against strings. It already backs recorded expectations (`parser/testdata/parse/*.sexp`), which is the job `PROTOCOL.md` §2.1's `spans` elision set serves; a decoder completes it. It elides absent optional fields instead of writing `#f`, so it does not yet satisfy the fixed arity of `PROTOCOL.md` §2.
-- The module interface's codec satisfies its laws, proven by round-trip test. Its s-expression layer is unexported inside `ir/iface`.
+- The module interface's codec satisfies its laws, proven by round-trip test. Its s-expression layer is unexported inside `iface`.
 
 So the encoding is implemented twice, specified once, and core has neither half. `PROTOCOL.md` §3.3 requires one codec for all three: the s-expression layer becomes a package of its own, `surface.Print` is restated over it at fixed arity, and core gets both halves. That codec is what would make core's decoupling a tested property rather than an asserted import graph.

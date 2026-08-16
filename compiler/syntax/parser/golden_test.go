@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 var update = flag.Bool("update", false, "rewrite golden .sexp files")

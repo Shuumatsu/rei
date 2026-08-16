@@ -9,7 +9,7 @@ import (
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/base/source"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // packageSources is the parsed contents of one directory treated as a single

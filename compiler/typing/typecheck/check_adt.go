@@ -2,7 +2,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // This file types constructors, `match`, `if`, and patterns (TYPING.md §7, §9).

@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 
-	"rei.dev/ir/core/types"
+	"rei.dev/types"
 )
 
 // LintEnv is the resolution context Lint needs to verify the "resolved"

@@ -6,7 +6,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 func (c *checker) checkAssign(s *surface.AssignStmt) {

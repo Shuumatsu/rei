@@ -2,7 +2,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // `use` — the monadic flattener (SYNTAX.md §10, ELABORATION.md / CODEGEN.md §5).

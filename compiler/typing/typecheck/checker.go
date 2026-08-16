@@ -11,12 +11,12 @@ package typecheck
 import (
 	"slices"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/ffi"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // Info carries the results of checking that code generation consumes.

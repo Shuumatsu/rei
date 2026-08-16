@@ -2,9 +2,9 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	irtypes "rei.dev/ir/core/types"
-	"rei.dev/ir/iface"
-	"rei.dev/ir/surface"
+	"rei.dev/iface"
+	"rei.dev/surface"
+	irtypes "rei.dev/types"
 )
 
 // Publishing a module interface (MODULES.md §8). The checker's definition tables are

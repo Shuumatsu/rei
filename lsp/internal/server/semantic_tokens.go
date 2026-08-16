@@ -9,8 +9,8 @@ import (
 
 	"rei.dev/compiler/syntax/token"
 	"rei.dev/compiler/typing/typecheck"
-	"rei.dev/ir/surface"
 	"rei.dev/lsp/internal/workspace"
+	"rei.dev/surface"
 )
 
 // Semantic-token highlighting reuses the compiler front end as the single source

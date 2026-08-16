@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"rei.dev/compiler/syntax/parser"
 )

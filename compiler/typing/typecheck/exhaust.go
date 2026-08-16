@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // Exhaustiveness checking via Maranget's usefulness algorithm (TYPING.md §9.2):

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"rei.dev/compiler/syntax/parser"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 //go:embed *.rei

@@ -9,7 +9,7 @@ import (
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/syntax/token"
 	"rei.dev/compiler/typing/typecheck"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 type Document struct {

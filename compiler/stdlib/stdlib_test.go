@@ -3,7 +3,7 @@ package stdlib
 import (
 	"testing"
 
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // TestModulesParse checks the embedded prelude (option, result) loads from the

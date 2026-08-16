@@ -15,8 +15,8 @@ import (
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
-	"rei.dev/ir/core"
-	"rei.dev/ir/surface"
+	"rei.dev/core"
+	"rei.dev/surface"
 )
 
 // Result holds everything a CLI command needs after a compile stage.

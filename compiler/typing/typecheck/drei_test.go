@@ -8,7 +8,7 @@ import (
 	"rei.dev/compiler/stdlib"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 )
 
 // The checker's half of the interface protocol: that a real module's whole public

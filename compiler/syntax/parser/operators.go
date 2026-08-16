@@ -2,7 +2,7 @@ package parser
 
 import (
 	"rei.dev/compiler/syntax/token"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // The lexer's alphabet mapped onto the surface language's operators. This is the

@@ -5,7 +5,7 @@ import (
 
 	"rei.dev/compiler/ffi"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // This file handles interfaces, impl blocks, methods, and `derive` (TYPING.md

@@ -18,7 +18,7 @@ import (
 	"rei.dev/compiler/syntax/lexer"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/syntax/token"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 func main() {

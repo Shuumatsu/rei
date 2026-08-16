@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rei.dev/ir/core/types"
+	"rei.dev/types"
 )
 
 // .d.rei is the serialized public interface of a compiled rei module. It lets a

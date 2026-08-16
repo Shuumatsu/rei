@@ -158,15 +158,21 @@ VSCode extension additionally needs Node.js if you want to package it.
 ### Workspace shape
 
 The repo is a **multi-module Go workspace** (`go.work`) with **no root module** —
-`go build ./...` from the repository root does *not* work. There are four
+`go build ./...` from the repository root does *not* work. There are seven
 modules:
 
 ```
-ir/         rei.dev/ir         the two languages (surface, core) + the published interface
+surface/    rei.dev/surface    the surface language — what the user wrote
+types/      rei.dev/types      the type language
+core/       rei.dev/core       the core language, over types
+iface/      rei.dev/iface      a module's published interface, over types
 compiler/   rei.dev/compiler   the phases that produce and consume them, plus the driver
 cli/        rei.dev/cli        the `rei` binary (cli/cmd/rei)
 lsp/        rei.dev/lsp        the `reilsp` language server (lsp/cmd/reilsp)
 ```
+
+plus `layering/`, whose only job is to read the others and assert the dependency
+graph.
 
 and, outside the workspace:
 
@@ -177,9 +183,9 @@ docs/              spec (normative), compiler design, deprecated drafts
 examples/          one .rei program per feature (+ calc/, a directory project)
 ```
 
-`ir/` holds the surface and core languages, each a leaf of the dependency graph
-that imports nothing outside itself, so either can be built, held, encoded and
-compared without a phase's mutable state. `compiler/` is organized by pipeline phase —
+A language module depends on nothing but another language module — `surface` and
+`types` have an empty `go.mod` — so a program's representation can be built, held,
+encoded and compared without a phase's mutable state. `compiler/` is organized by pipeline phase —
 `base/`, `syntax/`, `typing/`, `backend/`, `ffi/`, `stdlib/`. The package-level
 map, the dependency graph, and which package implements which part of the spec
 are in [`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md).

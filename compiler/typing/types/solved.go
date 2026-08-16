@@ -1,6 +1,6 @@
 package types
 
-import irtypes "rei.dev/ir/core/types"
+import irtypes "rei.dev/types"
 
 // Solved exports a checked type into the solved type language the IRs speak
 // (CORE_IR.md §2.2.1), reporting false if any part of it is still an unbound

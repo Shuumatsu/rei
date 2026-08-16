@@ -4,7 +4,7 @@ import (
 	"strconv"
 
 	"rei.dev/compiler/syntax/token"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // Expression parsing: a Pratt (precedence-climbing) parser over the operator

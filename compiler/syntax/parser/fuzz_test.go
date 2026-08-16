@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // FuzzParse asserts the parser never panics and always terminates on arbitrary

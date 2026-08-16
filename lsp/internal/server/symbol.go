@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"go.lsp.dev/protocol"
-	"rei.dev/ir/surface"
 	"rei.dev/lsp/internal/workspace"
+	"rei.dev/surface"
 )
 
 func (s *Server) documentSymbol(ctx context.Context, doc *workspace.Document) ([]protocol.DocumentSymbol, error) {

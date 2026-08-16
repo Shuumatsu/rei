@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/ir/core/types"
+	"rei.dev/types"
 )
 
 // The codec's own tests: the round-trip law over a hand-built interface, and

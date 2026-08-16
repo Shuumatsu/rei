@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"golang.org/x/mod/modfile"
 
@@ -24,7 +24,7 @@ import (
 	"rei.dev/compiler/base/source"
 	"rei.dev/compiler/typing/elaborate"
 	"rei.dev/compiler/typing/typecheck"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // projModulePath is the default Go module path for a project with no go.mod;

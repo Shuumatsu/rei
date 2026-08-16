@@ -1,6 +1,6 @@
 package core
 
-import "rei.dev/ir/core/types"
+import "rei.dev/types"
 
 // Module is one elaborated source file: its import path, its imports, and its
 // declarations. A package is the concatenation of its files' Modules (there is

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"rei.dev/ir/core"
-	"rei.dev/ir/core/types"
+	"rei.dev/core"
+	"rei.dev/types"
 )
 
 // testEnv is a minimal LintEnv: a set of known "Ty.Variant" constructor keys.

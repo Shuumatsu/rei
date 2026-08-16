@@ -3,8 +3,8 @@ package typecheck
 import (
 	"maps"
 
-	"rei.dev/ir/iface"
-	"rei.dev/ir/surface"
+	"rei.dev/iface"
+	"rei.dev/surface"
 )
 
 // packageInterface assembles a package's external interface — what another package

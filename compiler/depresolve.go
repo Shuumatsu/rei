@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"golang.org/x/mod/modfile"
 )

@@ -6,7 +6,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // Operators participate in the capability system. A relational operator requires

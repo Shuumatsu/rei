@@ -3,7 +3,7 @@ package typecheck
 import (
 	"sync"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"rei.dev/compiler/stdlib"
 )

@@ -6,7 +6,7 @@ package typecheck
 
 import (
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // resolveAlias resolves a transparent alias's body once (cached on the

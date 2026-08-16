@@ -8,8 +8,8 @@ import (
 
 	"rei.dev/compiler/syntax/token"
 	types "rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
 	"rei.dev/lsp/internal/workspace"
+	"rei.dev/surface"
 )
 
 // tokenAt returns the lexer token whose span covers byte offset, if any.

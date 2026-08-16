@@ -21,7 +21,7 @@ import (
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/syntax/lexer"
 	"rei.dev/compiler/syntax/token"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 type parser struct {

@@ -4,11 +4,11 @@ import (
 	"strconv"
 	"strings"
 
-	"rei.dev/ir/iface"
+	"rei.dev/iface"
 
 	"rei.dev/compiler/ffi"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/surface"
+	"rei.dev/surface"
 )
 
 // Import handling (FFI.md): each `import "pkg"` loads the Go package and

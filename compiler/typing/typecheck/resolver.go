@@ -3,8 +3,8 @@ package typecheck
 import (
 	"rei.dev/compiler/ffi"
 	"rei.dev/compiler/typing/types"
-	"rei.dev/ir/iface"
-	"rei.dev/ir/surface"
+	"rei.dev/iface"
+	"rei.dev/surface"
 )
 
 // Resolver is the resolved model the elaborator reads to lower the surface AST to

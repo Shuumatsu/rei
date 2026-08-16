@@ -2,8 +2,8 @@ package typecheck
 
 import (
 	"rei.dev/compiler/base/diag"
-	"rei.dev/ir/iface"
-	"rei.dev/ir/surface"
+	"rei.dev/iface"
+	"rei.dev/surface"
 )
 
 // CheckedFile is the checker's per-file output that the elaborator lowers to

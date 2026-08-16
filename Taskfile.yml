@@ -3,8 +3,8 @@ version: '3'
 silent: true
 
 vars:
-  MODULE_DIRS: ir compiler cli lsp
-  GO_PACKAGES: ./ir/... ./compiler/... ./cli/... ./lsp/...
+  MODULE_DIRS: surface types core iface layering compiler cli lsp
+  GO_PACKAGES: ./surface/... ./types/... ./core/... ./iface/... ./layering/... ./compiler/... ./cli/... ./lsp/...
 
 tasks:
   default:
@@ -29,7 +29,12 @@ tasks:
   test:
     desc: Test all Go packages
     dir: '{{.TASKFILE_DIR}}'
-    cmd: go test {{.GO_PACKAGES}}
+    cmds:
+      - go test {{.GO_PACKAGES}}
+      # The layering assertion reads the other modules rather than importing them, so
+      # its own sources are unchanged when the graph changes and `go test` would serve
+      # a stale pass. It is one fast test; always run it.
+      - go test -count=1 ./layering/...
 
   e2e:
     desc: Compile and run emitted Go for every example

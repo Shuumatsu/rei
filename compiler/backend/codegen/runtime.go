@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	types "rei.dev/ir/core/types"
+	types "rei.dev/types"
 )
 
 // Prelude/stdlib code generation: closures, tuples, lists, module-function calls,
