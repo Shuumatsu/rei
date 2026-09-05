@@ -1,41 +1,29 @@
-## Engineering standards
+## Engineering Principles
 
-- **No patch-style fixes.** Do not paper over a problem at the symptom site. Fix the root cause, even when that means more work or a larger change.
-- **Always apply best practices.** Extra effort and architectural changes are acceptable and expected when they lead to a cleaner, more correct design.
-- **Don't repeat yourself (DRY).** No duplicated logic. Extract shared behavior into a single source of truth.
-- **No split-brain.** A given piece of state, logic, or knowledge must live in exactly one place. Never let two parts of the system independently track or decide the same thing.
-
-- Strict Modularity: Enforce logical file splitting and absolute separation of concerns. Do not output monolithic, single-file solutions.
-
-- High Reusability: Design highly modular, decoupled components and modular implementations aimed at maximum reusability across the codebase.
+- **Reason from first principles.** Ground all architecture, logic, and abstractions strictly in intrinsic domain requirements. Cut off circular rationalizations, downstream caller accommodations, and treating legacy implementations as proof of necessity.
+- **Root-cause resolution.** Trace and solve problems at their fundamental architectural origin. Cut off symptomatic patches and local workarounds, regardless of implementation effort.
+- **Single source of truth (SSOT).** Maintain each piece of state, domain knowledge, and logic in exactly one authoritative location. Disallow redundant state tracking, duplicate representations, and split-brain synchronization.
+- **Modular decomposition.** Divide responsibilities across cohesive, decoupled modules with minimal public interfaces. Cut off monolithic structures, flat namespaces, and leaky internal abstractions.
 
 ---
 
-- git history does not make sense. focus on current codes
-- be simple on git commit messages
-- do not drop comments everywhere. write comments in a conservative and restrained manner
-- do not wrap texts
-- codes/comments should be self-contained, do not cite externals unless asked
+## Paradigm & Type Discipline
+
+- **Functional programming.** Model state transitions and computations through pure functions and deterministic data flows (see @mutability.md). Eliminate hidden side effects and unconstrained mutable state.
+- **Typed errors.** Model failure modes explicitly through typed domain return types. Disallow unchecked exceptions for recoverable control flow.
 
 ---
 
-- currently at early stage, not compability required
-- avoid adhoc solutions
+## Development & Codebase Grounding
+
+- **Grounding in active code.** Derive system behavior and facts strictly from the active workspace codebase. Disregard Git history and past iterations.
+- **Optimal end-state architecture.** Refactor decisively toward the cleanest global design. Disregard backward compatibility constraints and transitional or incremental stopgaps.
+- **Intentional documentation.** Express intent primarily through self-documenting code, reserving concise comments solely for non-obvious domain decisions; continuously reconcile and prune outdated comments. Do not generate documentation files unless explicitly requested.
+- **Atomic commits.** Write single-line commit messages that concisely capture core intent. Disallow multi-line bodies and verbose descriptions.
 
 ---
 
-For docs: 你正在编辑一份长期使用的 doc，而不是生成讨论记录。
+## Documentation & Comment Editing
 
-讨论内容仅用于判断事实是否正确。不要把讨论过程、错误假设、 反驳过程或纠正痕迹写进最终 doc。
+- **Authoritative reference material.** Record only confirmed conclusions and official invariants as standalone reference material. Strip all discussion traces, historical narratives, debunked hypotheses, and conversational negations (e.g., "unlike before", "not A"). Retain negation strictly when defining an essential structural boundary.
 
-编辑要求：
-1. 最终文本必须像独立的 official document，读者不需要知道此前发生过讨论。
-2. 只保留最终确认的知识结论。
-3. 优先使用肯定式陈述句。
-4. 如果结论由“A 是错误的，正确的是 B”得出，只写 B。
-5. 不要写“不是 A”“容易误以为 A”“与此前说法不同”等讨论性表述。
-6. 除了事实纠正之外，尽量保持原笔记的结构、信息密度和语气。
-7. 只有当否定本身构成重要知识边界时，才保留否定句。
-8. 只输出修改后的 doc。
-
----
