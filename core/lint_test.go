@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -8,22 +9,11 @@ import (
 	"rei.dev/types"
 )
 
-// testEnv is a minimal LintEnv: a set of known "Ty.Variant" constructor keys.
-type testEnv struct{ variants map[string]bool }
-
-func (e testEnv) VariantExists(cr core.ConRef) bool {
-	return e.variants[cr.Ty+"."+cr.Variant]
-}
-
-// VariantCount counts the keys recorded for cr's owning type.
-func (e testEnv) VariantCount(cr core.ConRef) int {
-	n := 0
-	for k := range e.variants {
-		if strings.HasPrefix(k, cr.Ty+".") {
-			n++
-		}
-	}
-	return n
+// colorEnv knows one variant of Color, so Mauve is unresolved.
+func colorEnv() *core.VariantSet {
+	env := core.NewVariantSet()
+	env.Add("Color", "Red")
+	return env
 }
 
 func intLit(v uint64) *core.Lit {
@@ -47,17 +37,17 @@ func TestLintCleanModule(t *testing.T) {
 	mod := &core.Module{
 		Path: "m",
 		Decls: []core.Decl{
-			&core.FnDecl{Stem: "m", Export: core.External, Name: "answer", Result: types.Int, Body: body},
+			&core.FnDecl{Stemmed: core.Stemmed{Stem: "m"}, Export: core.External, Name: "answer", Result: types.Int, Body: body},
 		},
 	}
-	if errs := core.Lint(mod, testEnv{}); len(errs) != 0 {
+	if errs := core.Lint(mod, core.NewVariantSet()); len(errs) != 0 {
 		t.Fatalf("clean module should lint clean, got %d: %v", len(errs), errs)
 	}
 }
 
 // TestLintCatchesViolations: unresolved symbol, nil type, and unknown constructor
-// are each reported. There is no "unsolved metavariable" case to test: ir/core/types has
-// no such form, so CORE_IR.md §3.1's invariant (4) is structural (§2.2.1).
+// are each reported. There is no "unsolved metavariable" case to test: core's type language
+// has no such form, so CORE_IR.md §3.1's invariant (4) is structural (§2.2.1).
 func TestLintCatchesViolations(t *testing.T) {
 	adt := &types.Con{Name: "Color"}
 	body := &core.Block{
@@ -74,10 +64,10 @@ func TestLintCatchesViolations(t *testing.T) {
 	mod := &core.Module{
 		Path: "m",
 		Decls: []core.Decl{
-			&core.FnDecl{Stem: "m", Name: "f", Result: types.Unit, Body: body},
+			&core.FnDecl{Stemmed: core.Stemmed{Stem: "m"}, Name: "f", Result: types.Unit, Body: body},
 		},
 	}
-	errs := core.Lint(mod, testEnv{variants: map[string]bool{"Color.Red": true}})
+	errs := core.Lint(mod, colorEnv())
 	joined := errsString(errs)
 	for _, want := range []string{
 		"unresolved symbol kind",
@@ -91,8 +81,7 @@ func TestLintCatchesViolations(t *testing.T) {
 }
 
 // TestLintElidedTyArgsAllowed: an elided type-argument vector is well-formed
-// (CORE_IR.md §2.3) — it is how "let Go infer the instantiation" is recorded, and
-// it replaces the residual unsolved metavariable the vector used to carry.
+// (CORE_IR.md §2.3) — it is how "let Go infer the instantiation" is recorded.
 func TestLintElidedTyArgsAllowed(t *testing.T) {
 	// id(42) with the instantiation left to Go — the call's own type is solved (Int).
 	call := &core.App{
@@ -104,20 +93,20 @@ func TestLintElidedTyArgsAllowed(t *testing.T) {
 	mod := &core.Module{
 		Path: "m",
 		Decls: []core.Decl{
-			&core.FnDecl{Stem: "m", Name: "g", Result: types.Int, Body: &core.Block{Typed: core.Typed{T: types.Int}, Result: call}},
+			&core.FnDecl{Stemmed: core.Stemmed{Stem: "m"}, Name: "g", Result: types.Int, Body: &core.Block{Typed: core.Typed{T: types.Int}, Result: call}},
 		},
 	}
-	if errs := core.Lint(mod, testEnv{}); len(errs) != 0 {
-		t.Fatalf("residual meta in TyArgs must not fail lint, got %d: %v", len(errs), errs)
+	if errs := core.Lint(mod, core.NewVariantSet()); len(errs) != 0 {
+		t.Fatalf("an elided instantiation must lint clean, got %d: %v", len(errs), errs)
 	}
 }
 
+// errsString joins every violation for a containment assertion.
 func errsString(errs []error) string {
-	parts := make([]string, len(errs))
-	for i, e := range errs {
-		parts[i] = e.Error()
+	if len(errs) == 0 {
+		return ""
 	}
-	return strings.Join(parts, "\n")
+	return errors.Join(errs...).Error()
 }
 
 // TestLintRejectsImmutableAssign: `let x = 1; x = 2` writes to an imm binding, which
@@ -134,13 +123,13 @@ func TestLintRejectsImmutableAssign(t *testing.T) {
 		},
 		Result: xref(),
 	}
-	errs := core.Lint(mod1(body), testEnv{})
+	errs := core.Lint(mod1(body), core.NewVariantSet())
 	if !hasErr(errs, "not a mutable place") {
 		t.Fatalf("want a mutable-place violation, got %v", errs)
 	}
 	// The same module with `let mut x` is clean: the tier is what decides it.
 	body.Stmts[0].(*core.Let).Mut = true
-	if errs := core.Lint(mod1(body), testEnv{}); len(errs) != 0 {
+	if errs := core.Lint(mod1(body), core.NewVariantSet()); len(errs) != 0 {
 		t.Fatalf("let mut should lint clean, got %v", errs)
 	}
 }
@@ -158,7 +147,7 @@ func TestLintRejectsRefutableLet(t *testing.T) {
 		},
 		Result: intLit(0),
 	}
-	if errs := core.Lint(mod1(body), testEnv{}); !hasErr(errs, "refutable pattern") {
+	if errs := core.Lint(mod1(body), core.NewVariantSet()); !hasErr(errs, "refutable pattern") {
 		t.Fatalf("want a refutable-pattern violation, got %v", errs)
 	}
 }
@@ -171,7 +160,7 @@ func TestLintRejectsNonLValue(t *testing.T) {
 		Stmts:  []core.Stmt{&core.Assign{LValue: intLit(1), Value: intLit(2)}},
 		Result: intLit(0),
 	}
-	if errs := core.Lint(mod1(body), testEnv{}); !hasErr(errs, "not an l-value") {
+	if errs := core.Lint(mod1(body), core.NewVariantSet()); !hasErr(errs, "not an l-value") {
 		t.Fatalf("want an l-value violation, got %v", errs)
 	}
 }
@@ -179,15 +168,10 @@ func TestLintRejectsNonLValue(t *testing.T) {
 // mod1 wraps a body as the sole declaration of a module.
 func mod1(body *core.Block) *core.Module {
 	return &core.Module{Path: "m", Decls: []core.Decl{
-		&core.FnDecl{Stem: "m", Name: "f", Result: types.Int, Body: body},
+		&core.FnDecl{Stemmed: core.Stemmed{Stem: "m"}, Name: "f", Result: types.Int, Body: body},
 	}}
 }
 
 func hasErr(errs []error, substr string) bool {
-	for _, e := range errs {
-		if strings.Contains(e.Error(), substr) {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(errsString(errs), substr)
 }

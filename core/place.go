@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"iter"
 
 	"rei.dev/types"
 )
@@ -11,26 +12,38 @@ import (
 // §3.5. They are the premises Lint needs that are about a term's *shape* rather than
 // its type, so they live apart from the type walk in lint.go.
 
-// binding is a local's entry in Γ: its type and its mutability tier (CORE_IR.md §3.2).
+// binding is a local's entry in Γ. Lint consults only the mutability tier (CORE_IR.md
+// §3.2); a term's type is carried on the node itself, so Γ does not restate it.
 type binding struct {
-	ty  types.Type
-	mut bool
+	name string
+	mut  bool
 }
 
-// scope is Γ as a stack of frames. A frame is one binder group (a function's params, a
-// block, a lambda, a match arm); a later binding in the same frame shadows an earlier
-// one, which is the ⊕ of TYPING.md §8.
-type scope []map[string]binding
+// scope is Γ: one flat stack of bindings plus the index each frame opens at. A frame is one
+// binder group (a function's params, a block, a lambda, a match arm); lookup scans backwards,
+// so a later binding shadows an earlier one, which is the ⊕ of TYPING.md §8. Most frames bind
+// nothing and none bind many, so scanning the flat stack costs less than a map per frame.
+type scope struct {
+	binds  []binding
+	frames []int
+}
 
-func (s *scope) push()                       { *s = append(*s, map[string]binding{}) }
-func (s *scope) pop()                        { *s = (*s)[:len(*s)-1] }
-func (s *scope) bind(name string, b binding) { (*s)[len(*s)-1][name] = b }
+func (s *scope) push() { s.frames = append(s.frames, len(s.binds)) }
+
+func (s *scope) pop() {
+	top := len(s.frames) - 1
+	s.binds, s.frames = s.binds[:s.frames[top]], s.frames[:top]
+}
+
+func (s *scope) bind(name string, mut bool) {
+	s.binds = append(s.binds, binding{name: name, mut: mut})
+}
 
 // lookup finds a binding, innermost frame first.
 func (s *scope) lookup(name string) (binding, bool) {
-	for i := len(*s) - 1; i >= 0; i-- {
-		if b, ok := (*s)[i][name]; ok {
-			return b, true
+	for i := len(s.binds) - 1; i >= 0; i-- {
+		if s.binds[i].name == name {
+			return s.binds[i], true
 		}
 	}
 	return binding{}, false
@@ -69,11 +82,7 @@ func (s *scope) mutable(e Expr) bool {
 	case *TupleField:
 		return s.mutable(e.Recv)
 	case *Unary:
-		if e.Op != Deref {
-			return false
-		}
-		r, ok := e.X.Ty().(*types.Ref)
-		return ok && r.Mut
+		return e.Op == Deref && isMutRef(e.X.Ty())
 	default:
 		return false
 	}
@@ -108,75 +117,91 @@ func describe(e Expr) string {
 
 // irrefutable is the judgment of CORE_IR.md §3.5: a pattern that cannot fail, hence the
 // only kind admissible in a let. A constructor pattern qualifies only when its type has
-// a single variant, which env decides.
-func irrefutable(p Pattern, env LintEnv) bool {
+// a single variant, which the env decides.
+func (l *linter) irrefutable(p Pattern) bool {
 	switch p := p.(type) {
 	case *WildcardPat, *BindPat:
 		return true
 	case *AsPat:
-		return irrefutable(p.Pat, env)
+		return l.irrefutable(p.Pat)
 	case *TuplePat:
-		return allIrrefutable(p.Elems, env)
+		return l.allIrrefutable(p.Elems)
 	case *RecordPat:
 		for _, f := range p.Fields {
-			if f.Pat != nil && !irrefutable(f.Pat, env) {
+			if f.Pat != nil && !l.irrefutable(f.Pat) {
 				return false
 			}
 		}
 		return true
 	case *ConPat:
-		if env == nil || env.VariantCount(p.Con) != 1 {
-			return false
-		}
-		return allIrrefutable(p.Args, env)
+		return l.env.VariantCount(p.Con) == 1 && l.allIrrefutable(p.Args)
 	default: // LitPat, SlicePat, OrPat
 		return false
 	}
 }
 
-func allIrrefutable(ps []Pattern, env LintEnv) bool {
+func (l *linter) allIrrefutable(ps []Pattern) bool {
 	for _, p := range ps {
-		if !irrefutable(p, env) {
+		if !l.irrefutable(p) {
 			return false
 		}
 	}
 	return true
 }
 
-// patBindings collects the names a pattern binds, with the tier the enclosing statement
-// gives them (μ(Γ_p) in CORE_IR.md §3.4).
-func patBindings(p Pattern, mut bool, out *scope) {
+// Binders yields the names p brings into scope, in binding order. It is the one
+// enumeration of a pattern's binding structure: Γ is built from it (CORE_IR.md §3.4), as is
+// any consumer asking what a pattern binds.
+func Binders(p Pattern) iter.Seq[string] {
+	return func(yield func(string) bool) { binders(p, yield) }
+}
+
+// binders walks p, reporting whether enumeration should continue.
+func binders(p Pattern, yield func(string) bool) bool {
 	switch p := p.(type) {
 	case *BindPat:
-		out.bind(p.Name, binding{ty: p.Ty(), mut: mut})
+		return yield(p.Name)
 	case *AsPat:
-		out.bind(p.Name, binding{ty: p.Ty(), mut: mut})
-		patBindings(p.Pat, mut, out)
+		return yield(p.Name) && binders(p.Pat, yield)
 	case *ConPat:
-		for _, a := range p.Args {
-			patBindings(a, mut, out)
-		}
+		return bindersAll(p.Args, yield)
+	case *TuplePat:
+		return bindersAll(p.Elems, yield)
 	case *RecordPat:
 		for _, f := range p.Fields {
-			if f.Pat != nil {
-				patBindings(f.Pat, mut, out)
+			if f.Pat != nil && !binders(f.Pat, yield) {
+				return false
 			}
 		}
-	case *TuplePat:
-		for _, e := range p.Elems {
-			patBindings(e, mut, out)
-		}
 	case *SlicePat:
-		for _, e := range p.Elems {
-			patBindings(e, mut, out)
+		if !bindersAll(p.Elems, yield) {
+			return false
 		}
 		if p.Rest != nil && *p.Rest != "" {
-			out.bind(*p.Rest, binding{ty: p.Ty(), mut: mut}) // the tail has the slice's own type
+			return yield(*p.Rest)
 		}
 	case *OrPat:
 		// P-Or requires identical binding sets, so the first alternative suffices.
 		if len(p.Alts) > 0 {
-			patBindings(p.Alts[0], mut, out)
+			return binders(p.Alts[0], yield)
 		}
+	}
+	return true
+}
+
+func bindersAll(ps []Pattern, yield func(string) bool) bool {
+	for _, p := range ps {
+		if !binders(p, yield) {
+			return false
+		}
+	}
+	return true
+}
+
+// bindPattern binds the names p introduces at the tier the enclosing statement gives them
+// (μ(Γ_p) in CORE_IR.md §3.4).
+func (s *scope) bindPattern(p Pattern, mut bool) {
+	for name := range Binders(p) {
+		s.bind(name, mut)
 	}
 }

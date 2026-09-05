@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 
 	"rei.dev/types"
 )
@@ -18,16 +19,68 @@ type LintEnv interface {
 	VariantCount(cr ConRef) int
 }
 
+// VariantSet is a LintEnv backed by the constructors of each owning type.
+type VariantSet struct {
+	byType map[string]map[string]struct{}
+}
+
+func NewVariantSet() *VariantSet {
+	return &VariantSet{byType: map[string]map[string]struct{}{}}
+}
+
+// Add records that ty declares variant.
+func (v *VariantSet) Add(ty, variant string) {
+	vs := v.byType[ty]
+	if vs == nil {
+		vs = map[string]struct{}{}
+		v.byType[ty] = vs
+	}
+	vs[variant] = struct{}{}
+}
+
+func (v *VariantSet) VariantExists(cr ConRef) bool {
+	_, ok := v.byType[cr.Ty][cr.Variant]
+	return ok
+}
+
+func (v *VariantSet) VariantCount(cr ConRef) int { return len(v.byType[cr.Ty]) }
+
+// ModuleEnv is the Σ a module carries itself: the variants its own sum types declare, plus
+// those of the imported types whose shape it records (CORE_IR.md §1.6). It is what makes
+// well-formedness answerable from the module alone (§3.7).
+func ModuleEnv(m *Module) *VariantSet {
+	env := NewVariantSet()
+	for _, d := range m.Decls {
+		td, ok := d.(*TypeDecl)
+		if !ok {
+			continue
+		}
+		if sb, ok := td.Body.(*SumBody); ok {
+			for _, v := range sb.Variants {
+				env.Add(td.Name, v.Name)
+			}
+		}
+	}
+	for _, ft := range m.Foreign {
+		for _, v := range ft.Variants {
+			env.Add(ft.Name, v.Name)
+		}
+	}
+	return env
+}
+
 // Lint decides the well-formedness of CORE_IR.md §3 over a module and returns every
 // violation. A clean module is fully typed, resolved, mutability-sound (§3.4), and free
-// of sugar — the last structurally, since the sugar node kinds do not exist here.
+// of sugar — the last structurally, since the sugar node kinds do not exist here. env is
+// required: the constructor judgments have no meaningful answer without one.
 //
 // Invariant (4), "no solver state", is structural rather than checked: core's type
 // language has no unsolved form (§2.2.1) and a TypeArgs vector is complete or Elided
 // (§2.3), so there is nothing left for Lint to decide.
 //
-// Non-conformance (docs/compiler/IR.md §6): §4.3 wants Lint on the production path, but a
-// complete LintEnv is only assembled in tests.
+// Non-conformance (docs/compiler/IR.md §6.2): §4.3 wants Lint on the production path. Σ is
+// reachable from the module through ModuleEnv, but the prelude's constructors are not in
+// the module, so a caller still seeds them, and no production caller runs Lint yet.
 func Lint(m *Module, env LintEnv) []error {
 	l := &linter{env: env}
 	for _, d := range m.Decls {
@@ -53,66 +106,69 @@ func (l *linter) inFrame(ps []Param, body func()) {
 	l.g.push()
 	defer l.g.pop()
 	for _, p := range ps {
-		l.g.bind(p.Name, binding{ty: p.Ty})
+		l.g.bind(p.Name, false)
 	}
 	body()
 }
 
-// recvParamType is the type `self` has inside a method body: the owner, or a reference to
-// it, per the receiver kind (CORE_IR.md §3.6, KD-Method).
-func recvParamType(m *Method) types.Type {
-	switch m.Recv {
-	case RecvRef:
-		return &types.Ref{Elem: m.RecvType}
-	case RecvRefMut:
-		return &types.Ref{Mut: true, Elem: m.RecvType}
-	default:
-		return m.RecvType
+// typed checks a principal type: it must be present. Whether it is *solved* is not
+// a question Lint can ask — core's type language has no unsolved form (§2.2.1). The label
+// is assembled only on failure, so the clean walk allocates nothing for it.
+func (l *linter) typed(t types.Type, what ...string) {
+	if t == nil {
+		l.errf("%s: nil type", strings.Join(what, ""))
 	}
 }
 
-// typed checks a principal type: it must be present. Whether it is *solved* is not
-// a question Lint can ask — ir/core/types has no unsolved form (§2.2.1).
-func (l *linter) typed(t types.Type, what string) {
+// typedNode is typed for a node that names itself in the diagnostic.
+func (l *linter) typedNode(t types.Type, node any) {
 	if t == nil {
-		l.errf("%s: nil type", what)
+		l.errf("%T: nil type", node)
 	}
+}
+
+// signature checks that a callable's parameters and result all carry a type; what names it
+// in a diagnostic ("fn answer", "method push").
+func (l *linter) signature(what string, ps []Param, result types.Type) {
+	for _, p := range ps {
+		l.typed(p.Ty, what, " param ", p.Name)
+	}
+	l.typed(result, what, " result")
 }
 
 func (l *linter) decl(d Decl) {
 	switch d := d.(type) {
 	case *FnDecl:
-		for _, p := range d.Params {
-			l.typed(p.Ty, "fn "+d.Name+" param "+p.Name)
-		}
-		l.typed(d.Result, "fn "+d.Name+" result")
+		l.signature("fn "+d.Name, d.Params, d.Result)
 		if d.Body != nil {
 			l.inFrame(d.Params, func() { l.expr(d.Body) })
 		}
 	case *ImplDecl:
 		for i := range d.Methods {
 			m := &d.Methods[i]
-			l.typed(m.RecvType, "method "+m.Name+" receiver")
-			for _, p := range m.Params {
-				l.typed(p.Ty, "method "+m.Name+" param "+p.Name)
-			}
-			l.typed(m.Result, "method "+m.Name+" result")
+			l.typed(m.RecvType, "method ", m.Name, " receiver")
+			l.signature("method "+m.Name, m.Params, m.Result)
 			if m.Body != nil {
-				// `self` is bound at the receiver kind: a &mut self body mutates through
-				// *self, which mut(lv) admits via the reference (TYPING.md §10).
-				l.inFrame(append([]Param{{Name: "self", Ty: recvParamType(m)}}, m.Params...),
-					func() { l.expr(m.Body) })
+				l.inFrame(m.Params, func() {
+					// A &mut self body mutates through *self, which mut(lv) admits from the
+					// reference type the node carries (TYPING.md §10).
+					l.g.bind("self", false)
+					l.expr(m.Body)
+				})
 			}
 		}
 	case *TypeDecl:
 		l.typeBody(d.Name, d.Body)
 	case *InterfaceDecl:
 		for _, sig := range d.Methods {
-			for _, p := range sig.Params {
-				l.typed(p.Ty, "iface "+d.Name+"."+sig.Name+" param "+p.Name)
-			}
-			l.typed(sig.Result, "iface "+d.Name+"."+sig.Name+" result")
+			l.signature("iface "+d.Name+"."+sig.Name, sig.Params, sig.Result)
 		}
+	case *AliasDecl:
+		l.typed(d.Target, "alias ", d.Name)
+	case *ReexportDecl:
+		l.expr(d.Target)
+	default:
+		l.errf("unknown decl %T", d)
 	}
 }
 
@@ -121,15 +177,17 @@ func (l *linter) typeBody(owner string, b TypeBody) {
 	case *SumBody:
 		for _, v := range b.Variants {
 			for _, f := range v.Fields {
-				l.typed(f.Ty, "variant "+owner+"."+v.Name+" field "+f.Name)
+				l.typed(f.Ty, "variant ", owner, ".", v.Name, " field ", f.Name)
 			}
 		}
 	case *RecordBody:
 		for _, f := range b.Fields {
-			l.typed(f.Ty, "record "+owner+" field "+f.Name)
+			l.typed(f.Ty, "record ", owner, " field ", f.Name)
 		}
-	case *AliasBody:
-		l.typed(b.Type, "alias "+owner)
+	case *NewtypeBody:
+		l.typed(b.Type, "newtype ", owner)
+	default:
+		l.errf("unknown type body %T", b)
 	}
 }
 
@@ -139,15 +197,13 @@ func (l *linter) stmt(s Stmt) {
 	case *Let:
 		l.expr(s.Init) // Init is checked before the binders are in scope
 		l.pat(s.Pat)
-		if !irrefutable(s.Pat, l.env) {
+		if !l.irrefutable(s.Pat) {
 			l.errf("Let: refutable pattern %T in a binding position", s.Pat)
 		}
-		if s.Mut {
-			if _, ok := s.Pat.(*BindPat); !ok {
-				l.errf("Let: mut on a non-binder pattern %T", s.Pat)
-			}
+		if _, ok := s.Pat.(*BindPat); s.Mut && !ok {
+			l.errf("Let: mut on a non-binder pattern %T", s.Pat)
 		}
-		patBindings(s.Pat, s.Mut, &l.g)
+		l.g.bindPattern(s.Pat, s.Mut)
 	case *Assign:
 		if !isLValue(s.LValue) {
 			l.errf("Assign: %T is not an l-value", s.LValue)
@@ -164,7 +220,7 @@ func (l *linter) stmt(s Stmt) {
 }
 
 func (l *linter) expr(e Expr) {
-	l.typed(e.Ty(), fmt.Sprintf("%T", e))
+	l.typedNode(e.Ty(), e)
 	switch e := e.(type) {
 	case *Var:
 		if e.Sym.Kind == SymUnknown {
@@ -210,7 +266,7 @@ func (l *linter) expr(e Expr) {
 		l.expr(e.Recv)
 	case *Lam:
 		for _, p := range e.Params {
-			l.typed(p.Ty, "lam param "+p.Name)
+			l.typed(p.Ty, "lam param ", p.Name)
 		}
 		l.inFrame(e.Params, func() { l.expr(e.Body) })
 	case *Match:
@@ -218,7 +274,7 @@ func (l *linter) expr(e Expr) {
 		for _, arm := range e.Arms {
 			l.pat(arm.Pat)
 			l.g.push()
-			patBindings(arm.Pat, false, &l.g) // arm binders are imm (TYPING.md §9.1)
+			l.g.bindPattern(arm.Pat, false) // arm binders are imm (TYPING.md §9.1)
 			if arm.Guard != nil {
 				l.expr(arm.Guard)
 			}
@@ -230,8 +286,8 @@ func (l *linter) expr(e Expr) {
 		l.expr(e.Then)
 		l.expr(e.Else)
 	case *Con:
-		if l.env != nil && !l.env.VariantExists(e.Con) {
-			l.errf("Con %s.%s: unknown variant", e.Con.Ty, e.Con.Variant)
+		if !l.env.VariantExists(e.Con) {
+			l.errf("Con %s: unknown variant", e.Con)
 		}
 		l.exprs(e.Args)
 	case *Record:
@@ -245,7 +301,7 @@ func (l *linter) expr(e Expr) {
 		}
 		l.expr(e.X)
 	case *Coerce:
-		l.expr(e.X) // the target is the node's own type, already checked by l.typed above
+		l.expr(e.X) // the target is the node's own type, already checked by l.typedNode above
 	case *Block:
 		l.g.push()
 		for _, s := range e.Stmts {
@@ -273,13 +329,13 @@ func (l *linter) fieldInits(fs []FieldInit) {
 }
 
 func (l *linter) pat(p Pattern) {
-	l.typed(p.Ty(), fmt.Sprintf("%T", p))
+	l.typedNode(p.Ty(), p)
 	switch p := p.(type) {
 	case *WildcardPat, *LitPat, *BindPat:
 		// nothing further
 	case *ConPat:
-		if l.env != nil && !l.env.VariantExists(p.Con) {
-			l.errf("ConPat %s.%s: unknown variant", p.Con.Ty, p.Con.Variant)
+		if !l.env.VariantExists(p.Con) {
+			l.errf("ConPat %s: unknown variant", p.Con)
 		}
 		l.pats(p.Args)
 	case *RecordPat:

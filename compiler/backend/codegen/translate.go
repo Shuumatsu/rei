@@ -395,28 +395,8 @@ func (t *transCtx) registerTopName(stem, name string, export core.ExportLevel, c
 	}
 }
 
-// declStem is the defining file stem of a top-level declaration (for resolving the
-// bare type references in its bodies to the right file on a cross-file name clash).
-func declStem(d core.Decl) string {
-	switch d := d.(type) {
-	case *core.FnDecl:
-		return d.Stem
-	case *core.TypeDecl:
-		return d.Stem
-	case *core.InterfaceDecl:
-		return d.Stem
-	case *core.ImplDecl:
-		return d.Stem
-	case *core.AliasDecl:
-		return d.Stem
-	case *core.ReexportDecl:
-		return d.Stem
-	}
-	return ""
-}
-
 func (t *transCtx) decl(d core.Decl) []goast.Decl {
-	t.curStem = declStem(d) // bare type references in this decl belong to its file
+	t.curStem = d.FileStem() // bare type references in this decl belong to its file
 	switch d := d.(type) {
 	case *core.FnDecl:
 		return []goast.Decl{t.fn(d)}
@@ -2301,11 +2281,7 @@ func mapPatternCombos(subs []core.Pattern, mk func([]core.Pattern) core.Pattern)
 
 // matchBinds reports whether any arm binds a name (so the type-switch needs the
 // `tmp := x.(type)` form rather than the blank form Go requires when the scrutinee
-// temp is unused). It is derived from patternBinds — the SAME predicate the binding
-// lowering (bindIrrefutable) uses — so the decision to emit `tmp` can never be
-// shallower than the code that references it (previously matchBinds missed binders
-// nested under a ConPat's tuple/record args, emitting the blank form while the case
-// body referenced an undefined temp).
+// temp is unused).
 func matchBinds(x *core.Match) bool {
 	for _, arm := range x.Arms {
 		for _, p := range distributeOr(arm.Pat) {
@@ -2317,37 +2293,12 @@ func matchBinds(x *core.Match) bool {
 	return false
 }
 
-// patternBinds reports whether lowering p introduces any Go binding that reads from
-// the matched value. It mirrors bindIrrefutable/lowerPattern exactly: a non-blank
-// binder or as-pattern binds, a slice rest binds, and every composite recurses.
+// patternBinds reports whether lowering p introduces any Go binding that reads from the
+// matched value. It reads core.Binders, the same enumeration the binding lowering follows,
+// so the decision can never be shallower than the code that references it.
 func patternBinds(p core.Pattern) bool {
-	switch p := p.(type) {
-	case *core.BindPat:
-		return p.Name != "_"
-	case *core.AsPat:
-		return p.Name != "_" || patternBinds(p.Pat)
-	case *core.ConPat:
-		return anyPatternBinds(p.Args)
-	case *core.TuplePat:
-		return anyPatternBinds(p.Elems)
-	case *core.SlicePat:
-		if p.Rest != nil && *p.Rest != "" {
-			return true
-		}
-		return anyPatternBinds(p.Elems)
-	case *core.RecordPat:
-		for _, f := range p.Fields {
-			if patternBinds(f.Pat) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func anyPatternBinds(ps []core.Pattern) bool {
-	for _, p := range ps {
-		if patternBinds(p) {
+	for name := range core.Binders(p) {
+		if name != "_" {
 			return true
 		}
 	}

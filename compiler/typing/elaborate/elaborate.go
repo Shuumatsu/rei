@@ -104,7 +104,7 @@ func ElaboratePackage(files map[string]*surface.Module, externalDeps map[string]
 		l := &lifter{r: cf.R, info: cf.Info, stem: stem, external: checked.External}
 		fm := l.module(files[stem])
 		for _, d := range fm.Decls {
-			setDeclStem(d, stem)
+			d.SetFileStem(stem)
 		}
 		pkg.Imports = append(pkg.Imports, fm.Imports...)
 		pkg.Foreign = append(pkg.Foreign, fm.Foreign...)
@@ -114,24 +114,6 @@ func ElaboratePackage(files map[string]*surface.Module, externalDeps map[string]
 		}
 	}
 	return pkg, checked.Iface, firstErr, bag
-}
-
-// setDeclStem records the defining file stem on a core declaration.
-func setDeclStem(d core.Decl, stem string) {
-	switch d := d.(type) {
-	case *core.FnDecl:
-		d.Stem = stem
-	case *core.TypeDecl:
-		d.Stem = stem
-	case *core.InterfaceDecl:
-		d.Stem = stem
-	case *core.ImplDecl:
-		d.Stem = stem
-	case *core.AliasDecl:
-		d.Stem = stem
-	case *core.ReexportDecl:
-		d.Stem = stem
-	}
 }
 
 func (l *lifter) module(m *surface.Module) *core.Module {

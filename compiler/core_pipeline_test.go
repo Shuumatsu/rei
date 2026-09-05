@@ -13,37 +13,13 @@ import (
 	"rei.dev/core"
 )
 
-// coreLintEnv is a LintEnv built from a module's declared sum types.
-type coreLintEnv struct{ variants map[string]bool }
-
-func (e coreLintEnv) VariantExists(cr core.ConRef) bool { return e.variants[cr.Ty+"."+cr.Variant] }
-
-// VariantCount counts the variants recorded for cr's owning type (CORE_IR.md §3.5).
-func (e coreLintEnv) VariantCount(cr core.ConRef) int {
-	n := 0
-	for k := range e.variants {
-		if strings.HasPrefix(k, cr.Ty+".") {
-			n++
-		}
-	}
-	return n
-}
-
-func buildLintEnv(m *core.Module) coreLintEnv {
-	env := coreLintEnv{variants: map[string]bool{
-		"Option.Some": true, "Option.None": true, "Result.Ok": true, "Result.Err": true,
-	}}
-	for _, d := range m.Decls {
-		td, ok := d.(*core.TypeDecl)
-		if !ok {
-			continue
-		}
-		if sb, ok := td.Body.(*core.SumBody); ok {
-			for _, v := range sb.Variants {
-				env.variants[td.Name+"."+v.Name] = true
-			}
-		}
-	}
+// buildLintEnv is the module's own Σ plus the prelude, whose types it does not declare.
+func buildLintEnv(m *core.Module) *core.VariantSet {
+	env := core.ModuleEnv(m)
+	env.Add("Option", "Some")
+	env.Add("Option", "None")
+	env.Add("Result", "Ok")
+	env.Add("Result", "Err")
 	return env
 }
 

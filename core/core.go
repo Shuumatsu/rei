@@ -12,7 +12,7 @@
 // keyed by node identity. Diagnostics are emitted against surface spans, so core
 // deliberately holds no positions.
 //
-// Node representation follows the ir/surface convention: each node kind is its
+// Node representation follows the surface IR convention: each node kind is its
 // own struct implementing a sealed interface (Expr/Stmt/Pattern/Decl/TypeBody).
 // Every Expr and Pattern embeds Typed and so answers Ty(); the invariant "every
 // node is fully typed and resolved" is decided by Lint (CORE_IR.md §3, §4.3).
@@ -42,14 +42,14 @@ const (
 	SymTopFn               // a top-level function (Σ)
 	SymCtor                // a nullary constructor used as a value
 	SymBuiltin             // a built-in value
-	SymCrossPkg            // a function imported from another rei package (Module=import path, Stem=Go selector)
+	SymCrossPkg            // a function imported from another rei package
 )
 
-// Symbol is a resolved value name. Module is the import selector ("" for a
-// local or same-package name); Stem is the defining file stem for a same-package
-// top-level decl (CORE_IR.md §1.1) — which file of the package declares it, a
-// fact about the program. The policy that turns a stem into a target identifier
-// is MODULES.md §9, and lives in the consumer.
+// Symbol is a resolved value name. For a local or same-package name Module is "" and Stem
+// is the defining file stem (CORE_IR.md §1.1) — which file of the package declares it. For
+// a SymCrossPkg reference Module is the import path and Stem the selector it is imported
+// under. Either way these are facts about the program; the policy that turns them into a
+// target identifier is MODULES.md §9, and lives in the consumer.
 type Symbol struct {
 	Module string
 	Name   string
@@ -63,6 +63,15 @@ type ConRef struct {
 	Module  string
 	Ty      string
 	Variant string
+}
+
+// String names the constructor as a diagnostic refers to it, qualified by the owning
+// module when it has one.
+func (c ConRef) String() string {
+	if c.Module != "" {
+		return c.Module + "." + c.Ty + "." + c.Variant
+	}
+	return c.Ty + "." + c.Variant
 }
 
 // LitKind is the kind of a literal (mirrors the base types of TYPING.md §2).

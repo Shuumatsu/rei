@@ -39,13 +39,25 @@ type Import struct {
 // reads.
 type Decl interface {
 	isDecl()
-	stem() string
+	FileStem() string
+	SetFileStem(string)
 }
+
+// Stemmed is the defining file stem every Decl carries (CORE_IR.md §1.1). Embedding it
+// both seals Decl and gives the stem one accessor, so producer and consumer read it
+// without re-deriving a per-kind switch.
+type Stemmed struct {
+	Stem string
+}
+
+func (s *Stemmed) isDecl()                 {}
+func (s *Stemmed) FileStem() string        { return s.Stem }
+func (s *Stemmed) SetFileStem(stem string) { s.Stem = stem }
 
 // FnDecl is a top-level function. Its full signature (type params + typed params
 // + result) lives on the node, replacing the typecheck.Info.FnScheme table.
 type FnDecl struct {
-	Stem       string
+	Stemmed
 	Export     ExportLevel
 	Name       string
 	TypeParams []TypeParam
@@ -56,7 +68,7 @@ type FnDecl struct {
 
 // TypeDecl is a `type` declaration.
 type TypeDecl struct {
-	Stem       string
+	Stemmed
 	Export     ExportLevel
 	Name       string
 	TypeParams []TypeParam
@@ -67,7 +79,7 @@ type TypeDecl struct {
 // InterfaceDecl is an `interface` declaration. Embeds are other interfaces whose
 // method sets are included (Go interface embedding).
 type InterfaceDecl struct {
-	Stem       string
+	Stemmed
 	Export     ExportLevel
 	Name       string
 	TypeParams []TypeParam
@@ -78,20 +90,10 @@ type InterfaceDecl struct {
 // ImplDecl is the set of methods defined on a type. Methods carry real typed
 // signatures, so there is no separate method signature table.
 type ImplDecl struct {
-	Stem    string
+	Stemmed
 	Type    string // owning type name
 	Methods []Method
 }
-
-func (d *FnDecl) isDecl()        {}
-func (d *TypeDecl) isDecl()      {}
-func (d *InterfaceDecl) isDecl() {}
-func (d *ImplDecl) isDecl()      {}
-
-func (d *FnDecl) stem() string        { return d.Stem }
-func (d *TypeDecl) stem() string      { return d.Stem }
-func (d *InterfaceDecl) stem() string { return d.Stem }
-func (d *ImplDecl) stem() string      { return d.Stem }
 
 // Method is a method definition inside an ImplDecl. Recv classifies self and
 // RecvType is the receiver type; TypeParams are the method's own type parameters
@@ -119,29 +121,23 @@ type MethodSig struct {
 // to a Go type alias (`type Name[P any] = Target`). Uses resolve to the target
 // during checking; the declaration is emitted so an importing package sees it.
 type AliasDecl struct {
-	Stem       string
+	Stemmed
 	Export     ExportLevel
 	Name       string
 	TypeParams []TypeParam
 	Target     types.Type
 }
 
-func (d *AliasDecl) isDecl()      {}
-func (d *AliasDecl) stem() string { return d.Stem }
-
 // ReexportDecl is a value re-export `pub using name = path::item` (MODULES.md §9):
 // it lowers to a Go `var Name = Target` binding the re-exported function value.
 // Target is the resolved reference (a sibling top-level function or an imported
 // package's function).
 type ReexportDecl struct {
-	Stem   string
+	Stemmed
 	Export ExportLevel
 	Name   string
 	Target Expr
 }
-
-func (d *ReexportDecl) isDecl()      {}
-func (d *ReexportDecl) stem() string { return d.Stem }
 
 // TypeBody is the right-hand side of a TypeDecl.
 type TypeBody interface {
@@ -158,14 +154,15 @@ type RecordBody struct {
 	Fields []Field
 }
 
-// AliasBody is a nominal newtype `type Name = T`.
-type AliasBody struct {
+// NewtypeBody is a nominal newtype `type Name = T`. It is distinct from AliasDecl, which
+// is the transparent `using Name = T`.
+type NewtypeBody struct {
 	Type types.Type
 }
 
-func (*SumBody) isTypeBody()    {}
-func (*RecordBody) isTypeBody() {}
-func (*AliasBody) isTypeBody()  {}
+func (*SumBody) isTypeBody()     {}
+func (*RecordBody) isTypeBody()  {}
+func (*NewtypeBody) isTypeBody() {}
 
 // Variant is one ADT constructor. Fields is empty for a niladic variant; when
 // IsRecord the payload was written in record form (fields are named).
