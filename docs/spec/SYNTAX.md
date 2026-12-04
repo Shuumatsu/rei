@@ -70,7 +70,7 @@ Reserved keywords — recognized by the lexer and rejected as identifiers with a
 union  while  for  in  break  continue  return  loop  trait  mod  test
 ```
 
-> **Note.** Structured control flow in v1 consists of `if`, `match`, value-producing blocks (§7c), recursion, and `use` (§10).
+> **Note.** Structured control flow in v1 consists of `if`, `match`, value-producing blocks (§7c), recursion, and `use` (§10). Iteration is recursion: a self call in tail position executes in constant stack space (`CODEGEN.md` §4.5), and `step::iterate` (`PRELUDE.md` §5.3) runs a step function in constant stack space.
 
 Predeclared types (`Int`, `Int8`..`Uint64`, `Float`, `Float32`, `String`, `Bool`, `Byte`, `Unit`, `Dynamic`, `Slice`, `Map`, `Chan`, `Option`, `Result`, `Error`), bare constructors (`Some`, `None`, `Ok`, `Err`), prelude namespaces (`option`, `result`, `slice`, `map`, `chan`, `debug`), and built-in functions (`print_int`, `print_string`) are ordinary identifiers defined in `PRELUDE.md` and may be shadowed.
 
@@ -375,7 +375,7 @@ UseStmt := "use" Pattern ("," Pattern)* "<-" Expr
 `use p₁, …, pₙ <- call` captures the remaining statements of its enclosing `Block` as a trailing closure passed to `call` (`ELABORATION.md` §4):
 
 1. A `use` statement must be followed by at least one statement or final expression in its enclosing block; a trailing `use` with an empty continuation is a static error.
-2. `call` must accept a trailing function argument `fn(τ₁, …, τₙ) -> β` whose result type `β` unifies with the enclosing block's result type.
+2. `call` must accept a trailing function argument `fn(τ₁, …, τₙ) -> β`. The continuation has result type `β`, and the result type of `call` applied to it unifies with the enclosing block's result type.
 
 ---
 

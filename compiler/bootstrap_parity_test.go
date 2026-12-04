@@ -169,6 +169,25 @@ func TestSelfBootstrapDifferentialParity(t *testing.T) {
 		}
 	})
 
+	t.Run("SelfTailCallExecutionParity", func(t *testing.T) {
+		stdDir := filepath.Join(t.TempDir(), "std")
+		if err := MaterializeStd(stdDir); err != nil {
+			t.Fatal(err)
+		}
+		for _, prog := range []reiProgram{constantStackProgram, freshBindingProgram, stepLibraryProgram} {
+			path := filepath.Join(t.TempDir(), "main.rei")
+			if err := os.WriteFile(path, []byte(prog.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gotGo, err := exec.Command(rei0Bin, "build", path).CombinedOutput()
+			if err != nil {
+				t.Fatalf("rei0 build %s failed: %v\n%s", prog.name, err, gotGo)
+			}
+			stdout, _ := runGoSource(t, string(gotGo), stdDir)
+			expectLines(t, strings.TrimSpace(stdout), prog.want...)
+		}
+	})
+
 	t.Run("FixedPointSelfHosting", func(t *testing.T) {
 		rei1Bin := filepath.Join(t.TempDir(), "rei1")
 		out1, err := exec.Command(rei0Bin, "build", "-o", rei1Bin, "../experimental/bootstrap/tooling/rei0").CombinedOutput()

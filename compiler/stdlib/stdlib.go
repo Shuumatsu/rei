@@ -17,13 +17,10 @@ import (
 //go:embed *.rei
 var srcFS embed.FS
 
-// listLibSrc is the `list` library — a functional cons list authored in rei. Unlike
-// the prelude (option/result), it is NOT auto-imported and has no compiler
-// knowledge: a program reaches it with `import "rei.dev/std/list"`. The toolchain
-// ships and resolves it (interface + materialized Go package) like any rei module.
-//
-//go:embed list/package.rei
-var listLibSrc string
+//go:embed list/package.rei step/package.rei
+var libFS embed.FS
+
+var libraryNames = []string{"list", "step"}
 
 // Module is a parsed standard-library module: its short name (the file stem, used
 // as the prelude module name like "option") and its AST.
@@ -41,16 +38,24 @@ type Library struct {
 	AST        *surface.Module
 }
 
-// Libraries returns the shipped, explicitly-imported standard-library packages
-// (currently just `list`). They are checked WITH the prelude (they use Option,
-// Slice, …) and materialized as subpackages of the shared std module. Panics on a
-// parse error — the embedded source is part of the compiler.
+// Libraries returns the shipped, explicitly-imported standard-library packages.
+// They are checked WITH the prelude (they use Option, Slice, …) and materialized
+// as subpackages of the shared std module. Panics on a parse error — the embedded
+// source is part of the compiler.
 func Libraries() []Library {
-	m, bag := parser.Parse(listLibSrc)
-	if bag.HasErrors() {
-		panic("stdlib: parse error in list library")
+	libs := make([]Library, len(libraryNames))
+	for i, name := range libraryNames {
+		src, err := libFS.ReadFile(name + "/package.rei")
+		if err != nil {
+			panic("stdlib: " + err.Error())
+		}
+		m, bag := parser.Parse(string(src))
+		if bag.HasErrors() {
+			panic("stdlib: parse error in " + name + " library")
+		}
+		libs[i] = Library{Name: name, ImportPath: "rei.dev/std/" + name, AST: m}
 	}
-	return []Library{{Name: "list", ImportPath: "rei.dev/std/list", AST: m}}
+	return libs
 }
 
 // Modules returns the parsed prelude modules in a deterministic order. It panics

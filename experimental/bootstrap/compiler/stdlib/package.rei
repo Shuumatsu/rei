@@ -206,6 +206,32 @@ pub fn to_slice(xs: List<a>) -> Slice<a> {
 "#
 }
 
+pub fn step_source() -> String {
+    r#"pub type Step<s, r> = Continue(s) | Done(r)
+
+pub fn iterate(state: s, f: fn(s) -> Step<s, r>) -> r {
+    match f(state) {
+        .Continue(next) -> iterate(next, f),
+        .Done(result)   -> result
+    }
+}
+
+pub fn try(r: Result<a, e>, f: fn(a) -> Step<s, Result<b, e>>) -> Step<s, Result<b, e>> {
+    match r {
+        .Ok(x)  -> f(x),
+        .Err(z) -> Step::Done(Err(z))
+    }
+}
+
+pub fn then(o: Option<a>, f: fn(a) -> Step<s, Option<b>>) -> Step<s, Option<b>> {
+    match o {
+        .Some(x) -> f(x),
+        .None    -> Step::Done(None)
+    }
+}
+"#
+}
+
 pub fn goffi_go_source() -> String {
     r#"package goffi
 
@@ -264,6 +290,11 @@ pub fn libraries() -> Slice<Library> {
             name: "list",
             import_path: "rei.dev/std/list",
             ast: must_parse("list/package.rei", list_source())
+        },
+        Library {
+            name: "step",
+            import_path: "rei.dev/std/step",
+            ast: must_parse("step/package.rei", step_source())
         }
     ]
 }

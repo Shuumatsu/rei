@@ -162,6 +162,33 @@ pub fn assign(lhs: ast::Expr, value: ast::Expr) -> ast::Stmt {
     &ast::AssignStmt { lhs: [lhs], tokPos: token::noPos, tok: token::aSSIGN, rhs: [value] }
 }
 
+pub fn assign_all(lhs: Slice<ast::Expr>, values: Slice<ast::Expr>) -> ast::Stmt {
+    &ast::AssignStmt { lhs, tokPos: token::noPos, tok: token::aSSIGN, rhs: values }
+}
+
+pub fn continue_stmt() -> ast::Stmt {
+    &ast::BranchStmt { tokPos: token::noPos, tok: token::cONTINUE }
+}
+
+pub fn for_loop(body: Slice<ast::Stmt>) -> ast::Stmt {
+    &ast::ForStmt { for_: token::noPos, body: Some(block(body)) }
+}
+
+pub fn ends_in_jump(stmts: Slice<ast::Stmt>) -> Bool {
+    let n = slice::len(stmts);
+    if n == 0 {
+        false
+    } else {
+        let last: Dynamic = stmts[n - 1];
+        match (as<&ast::BranchStmt>(last), as<&ast::ReturnStmt>(last), as<&ast::BlockStmt>(last)) {
+            (.Some(_), _, _) -> true,
+            (_, .Some(_), _) -> true,
+            (_, _, .Some(nested)) -> ends_in_jump(nested.list),
+            _ -> false
+        }
+    }
+}
+
 pub fn blank(rhs: ast::Expr) -> ast::Stmt {
     assign(name_expr("_"), rhs)
 }

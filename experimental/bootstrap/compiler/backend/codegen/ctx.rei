@@ -8,7 +8,45 @@ import "strings"
 pub type Placement =
     | PReturn
     | PAssign(String)
-    | PBare derive(Eq)
+    | PBare
+    | PBodyReturn
+    | PBodyBare derive(Eq)
+
+pub fn is_return_place(place: Placement) -> Bool {
+    place == Placement::PReturn || place == Placement::PBodyReturn
+}
+
+pub fn is_bare_place(place: Placement) -> Bool {
+    place == Placement::PBare || place == Placement::PBodyBare
+}
+
+pub fn is_body_place(place: Placement) -> Bool {
+    place == Placement::PBodyReturn || place == Placement::PBodyBare
+}
+
+pub fn exits(place: Placement) -> Bool {
+    is_return_place(place) || is_body_place(place)
+}
+
+pub type LoopVar = {
+    name: String,
+    bound: String,
+    carried: String
+}
+
+pub type SelfLoop = {
+    fn_go_name: String,
+    is_method: Bool,
+    method_name: String,
+    recv_type: types::Type,
+    recv_pointer: Bool,
+    recv_erased: Bool,
+    params: Slice<core::Param>,
+    result: types::Type,
+    recv: Option<LoopVar>,
+    vars: Slice<LoopVar>,
+    used: Bool
+}
 
 pub type Ctx = {
     pkg_name: String,
@@ -42,7 +80,8 @@ pub type Ctx = {
     methods_of: Slice<(String, Slice<core::Method>)>,
     adt_tparams: Slice<(String, Slice<core::TypeParam>)>,
     reexported_adts: Slice<(String, String)>,
-    reexported_ords: Slice<(String, (String, Slice<core::TypeParam>))>
+    reexported_ords: Slice<(String, (String, Slice<core::TypeParam>))>,
+    self_loop: Option<SelfLoop>
 }
 
 fn has_str(xs: Slice<String>, s: String) -> Bool {
@@ -119,6 +158,15 @@ pub fn pop_scope(ctx: &mut Ctx) -> Unit {
     };
 }
 
+pub fn set_self_loop(ctx: &mut Ctx, target: Option<SelfLoop>) -> Unit {
+    ctx.self_loop = target;
+}
+
+pub fn fresh_name(ctx: &mut Ctx, name: String) -> String {
+    ctx.shadow_n = ctx.shadow_n + 1;
+    string::join([go_safe(name), "__", strconv::itoa(ctx.shadow_n)], "")
+}
+
 pub fn declare_local(ctx: &mut Ctx, name: String) -> String {
     if name == "_" {
         "_"
@@ -132,8 +180,7 @@ pub fn declare_local(ctx: &mut Ctx, name: String) -> String {
         let imp_clash = slice::len(slice::filter(ctx.import_sel, |p| p.0 == name)) > 0;
         let top_clash = slice::len(slice::filter(ctx.top_names, |p| p.0 == name || p.1 == go_safe(name))) > 0;
         let go_name = if clash || imp_clash || top_clash || name == "option" || name == "result" || name == "tuple" {
-            ctx.shadow_n = ctx.shadow_n + 1;
-            string::join([go_safe(name), "__", strconv::itoa(ctx.shadow_n)], "")
+            fresh_name(ctx, name)
         } else {
             go_safe(name)
         };
@@ -291,7 +338,8 @@ pub fn init_ctx(m: core::Module, pkg_name: String) -> Ctx {
         methods_of: slice::empty(),
         adt_tparams: slice::empty(),
         reexported_adts: slice::empty(),
-        reexported_ords: slice::empty()
+        reexported_ords: slice::empty(),
+        self_loop: None
     };
 
     let _ = slice::fold(m.imports, (), |_, im| {

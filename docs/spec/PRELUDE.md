@@ -4,7 +4,7 @@
 >
 > Passages marked **Note** are non-normative. Everything outside `docs/spec/` is non-normative; where such a document disagrees with this specification, this specification governs.
 
-Every identifier defined in §1–§4 is predeclared in the ambient scope of every `.rei` file without an `import`. Prelude identifiers are ordinary names (`SYNTAX.md` §4) and may be shadowed by local bindings or top-level declarations. Packages in §5.2–§5.3 are reached by explicit `import`.
+Every identifier defined in §1–§4 is predeclared in the ambient scope of every `.rei` file without an `import`. Prelude identifiers are ordinary names (`SYNTAX.md` §4) and may be shadowed by local bindings or top-level declarations. Packages in §5.2–§5.4 are reached by explicit `import`.
 
 ---
 
@@ -193,6 +193,45 @@ list::from_slice : fn(Slice<a>) -> List<a>
 list::to_slice   : fn(List<a>) -> Slice<a>
 ```
 
-### 5.3 `rei.dev/std/goffi`
+### 5.3 `rei.dev/std/step`
+
+Imported explicitly via `import "rei.dev/std/step"`, binding `step`:
+
+```rei
+pub type Step<s, r> = Continue(s) | Done(r)
+```
+
+Exported functions:
+
+```
+step::iterate : fn(s, fn(s) -> Step<s, r>) -> r
+step::try     : fn(Result<a, e>, fn(a) -> Step<s, Result<b, e>>) -> Step<s, Result<b, e>>
+step::then    : fn(Option<a>, fn(a) -> Step<s, Option<b>>) -> Step<s, Option<b>>
+```
+
+`step::iterate(init, f)` applies `f` to the current state, starting from `init`: `Continue(next)` makes `next` the current state and `Done(result)` ends the iteration with `result`. It runs in constant stack space for any number of steps (`CODEGEN.md` §4.5).
+
+`step::try` and `step::then` chain a `Result`- or `Option`-producing computation into a step function: `Ok(x)` and `Some(x)` continue with `f(x)`, while `Err(z)` and `None` end the iteration with `Done(Err(z))` and `Done(None)`.
+
+Each function takes its continuation last, so all three compose with `use` (`SYNTAX.md` §10):
+
+```rei
+fn half(n: Int) -> Result<Int, String> {
+    if n % 2 == 0 { Ok(n / 2) } else { Err("odd") }
+}
+
+fn halvings(n: Int) -> Result<Int, String> {
+    use state <- step::iterate((n, 0));
+    let (k, count) = state;
+    if k == 1 {
+        step::Step::Done(Ok(count))
+    } else {
+        use h <- step::try(half(k));
+        step::Step::Continue((h, count + 1))
+    }
+}
+```
+
+### 5.4 `rei.dev/std/goffi`
 
 `rei.dev/std/goffi` is a Go package providing conversion helpers (`goffi.ToGo`, `goffi.Ok`, `goffi.Err`) for Go callers interoperating with exported rei functions that use `Result<T, Error>` (`FFI.md` §8).

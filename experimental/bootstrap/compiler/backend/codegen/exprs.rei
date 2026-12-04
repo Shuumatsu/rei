@@ -8,13 +8,9 @@ import "strings"
 fn place_value(place: ctx::Placement, v: ast::Expr) -> ast::Stmt {
     match place {
         .PAssign(name) -> goast::assign(goast::name_expr(name), v),
-        .PBare -> goast::expr_stmt(v),
-        .PReturn -> goast::ret([v])
+        .PBare | .PBodyBare -> goast::expr_stmt(v),
+        .PReturn | .PBodyReturn -> goast::ret([v])
     }
-}
-
-fn is_return_place(place: ctx::Placement) -> Bool {
-    place == ctx::Placement::PReturn
 }
 
 fn is_non_default_numeric(ty: types::Type) -> Bool {
@@ -35,11 +31,7 @@ fn expr_mentions_any(name: String, es: Slice<core::Expr>) -> Bool {
 }
 
 fn stmt_mentions(name: String, s: core::Stmt) -> Bool {
-    match s {
-        .Let { mut_, pat, init } -> expr_mentions(name, init),
-        .Assign { lvalue, value } -> expr_mentions(name, lvalue) || expr_mentions(name, value),
-        .ExprStmt(x) -> expr_mentions(name, x)
-    }
+    expr_mentions_any(name, occurs::stmt_exprs(s))
 }
 
 fn mentions_local(name: String, stmts: Slice<core::Stmt>, result: Option<core::Expr>) -> Bool {
@@ -53,35 +45,7 @@ fn mentions_local(name: String, stmts: Slice<core::Stmt>, result: Option<core::E
 fn expr_mentions(name: String, e: core::Expr) -> Bool {
     match e.kind {
         .Var { sym, ty_args } -> sym.kind == core::SymbolKind::SymLocal && sym.name == name,
-        .Lit(_) -> false,
-        .Tuple(es) -> expr_mentions_any(name, es),
-        .SliceLit { elems, tail } -> expr_mentions_any(name, elems) || match tail { .Some(t) -> expr_mentions(name, t), .None -> false },
-        .SliceRange { recv, lo, hi, inclusive } -> expr_mentions(name, recv)
-            || match lo { .Some(l) -> expr_mentions(name, l), .None -> false }
-            || match hi { .Some(h) -> expr_mentions(name, h), .None -> false },
-        .Unary { op, x } -> expr_mentions(name, x),
-        .Binary { op, left, right } -> expr_mentions(name, left) || expr_mentions(name, right),
-        .App { callee, args, ty_args } -> expr_mentions(name, callee) || expr_mentions_any(name, args),
-        .Dispatch { recv, method, args, ty_args } -> expr_mentions(name, recv) || expr_mentions_any(name, args),
-        .Index { recv, index } -> expr_mentions(name, recv) || expr_mentions(name, index),
-        .Select { recv, name: fn_, go_name } -> expr_mentions(name, recv),
-        .TupleField { recv, index } -> expr_mentions(name, recv),
-        .Lam { params, body } -> expr_mentions(name, body),
-        .Match { scrutinee, arms } -> expr_mentions(name, scrutinee) || slice::len(slice::filter(arms, |a| {
-            let g = match a.guard { .Some(ge) -> expr_mentions(name, ge), .None -> false };
-            g || expr_mentions(name, a.body)
-        })) > 0,
-        .If { cond, then_, else_ } -> expr_mentions(name, cond) || expr_mentions(name, then_) || expr_mentions(name, else_),
-        .Con { con, args } -> expr_mentions_any(name, args),
-        .Record(fs) -> slice::len(slice::filter(fs, |f| expr_mentions(name, f.value))) > 0,
-        .RecordUpd { base, fields } -> expr_mentions(name, base) || slice::len(slice::filter(fields, |f| expr_mentions(name, f.value))) > 0,
-        .Downcast { target, x } -> expr_mentions(name, x),
-        .Coerce(x) -> expr_mentions(name, x),
-        .ForeignCall { path, sel, recv, go_name, args, variadic } -> {
-            let r = match recv { .Some(re) -> expr_mentions(name, re), .None -> false };
-            r || expr_mentions_any(name, args)
-        },
-        .BlockExpr(b) -> mentions_local(name, b.stmts, b.result)
+        _ -> expr_mentions_any(name, occurs::sub_exprs(e))
     }
 }
 
@@ -907,7 +871,7 @@ fn branch_stmts(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Sli
 
 fn match_arm_exit(ctx: &mut ctx::Ctx, body: core::Expr, place: ctx::Placement) -> Slice<ast::Stmt> {
     let stmts = tail_stmt(ctx, body, place);
-    if is_return_place(place) {
+    if ctx::is_return_place(place) || goast::ends_in_jump(stmts) {
         stmts
     } else {
         slice::append(stmts, goast::ret(slice::empty()))
@@ -1062,6 +1026,56 @@ fn discard(ctx: &mut ctx::Ctx, e: core::Expr) -> Slice<ast::Stmt> {
     }
 }
 
+fn carried_recv(ctx: &mut ctx::Ctx, target: ctx::SelfLoop, recv: core::Expr) -> ast::Expr {
+    let value = lower_expr(ctx, recv);
+    let is_ref = selfloop::is_ref_type(recv.ty);
+    if target.recv_pointer && !is_ref {
+        goast::unary(token::aND, value)
+    } else if !target.recv_pointer && is_ref {
+        goast::star(value)
+    } else {
+        value
+    }
+}
+
+fn emit_self_tail_call(ctx: &mut ctx::Ctx, target: ctx::SelfLoop, call: selfloop::SelfCall) -> Slice<ast::Stmt> {
+    let no_exprs: Slice<ast::Expr> = slice::empty();
+    let (recv_var, recv_lhs, recv_rhs) = match (call.recv, target.recv) {
+        (.Some(r), .Some(rv)) -> if selfloop::is_self_var(r) {
+            (target.recv, no_exprs, no_exprs)
+        } else {
+            let carried = selfloop::carry(ctx, rv);
+            (Some(carried), [goast::name_expr(carried.carried)], [carried_recv(ctx, target, r)])
+        },
+        _ -> (target.recv, no_exprs, no_exprs)
+    };
+    let no_vars: Slice<ctx::LoopVar> = slice::empty();
+    let (vars, lhs, rhs) = slice::fold(call.args, (no_vars, recv_lhs, recv_rhs), |(vs, l, r), a| {
+        let v = selfloop::carry(ctx, target.vars[slice::len(vs)]);
+        (slice::append(vs, v), slice::append(l, goast::name_expr(v.carried)), slice::append(r, lower_expr(ctx, a)))
+    });
+    ctx::set_self_loop(ctx, Some({ ..target, recv: recv_var, vars: vars, used: true }));
+    if slice::len(lhs) == 0 {
+        [goast::continue_stmt()]
+    } else {
+        [goast::assign_all(lhs, rhs), goast::continue_stmt()]
+    }
+}
+
+fn self_tail_call(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Option<Slice<ast::Stmt>> {
+    if !ctx::is_body_place(place) {
+        None
+    } else {
+        match ctx.self_loop {
+            .Some(target) -> match selfloop::self_call(ctx, target, e) {
+                .Some(call) -> Some(emit_self_tail_call(ctx, target, call)),
+                .None -> None
+            },
+            .None -> None
+        }
+    }
+}
+
 pub fn tail_stmt(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Slice<ast::Stmt> {
     match e.kind {
         .If { cond, then_, else_ } -> {
@@ -1070,7 +1084,7 @@ pub fn tail_stmt(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Sl
             let eb = goast::block(branch_stmts(ctx, else_, place));
             [goast::if_else(c, tb, eb)]
         },
-        .Match { scrutinee, arms } -> if !is_return_place(place) && matches::needs_chain(arms) {
+        .Match { scrutinee, arms } -> if !ctx::exits(place) && matches::needs_chain(arms) {
             [place_value(place, lower_expr(ctx, e))]
         } else {
             switch_stmts(ctx, scrutinee, arms, place)
@@ -1081,16 +1095,19 @@ pub fn tail_stmt(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Sl
             ctx::pop_scope(ctx);
             if slice::len(inner) == 0 { slice::empty() } else { [goast::block(inner)] }
         },
-        _ -> match procedure_call(ctx, e) {
-            .Some(go_call) -> if place == ctx::Placement::PBare {
-                [goast::expr_stmt(go_call)]
-            } else {
-                [goast::expr_stmt(go_call), place_value(place, goast::unit_lit())]
-            },
-            .None -> if place == ctx::Placement::PBare {
-                discard(ctx, e)
-            } else {
-                [place_value(place, lower_expr(ctx, e))]
+        _ -> match self_tail_call(ctx, e, place) {
+            .Some(next) -> next,
+            .None -> match procedure_call(ctx, e) {
+                .Some(go_call) -> if ctx::is_bare_place(place) {
+                    [goast::expr_stmt(go_call)]
+                } else {
+                    [goast::expr_stmt(go_call), place_value(place, goast::unit_lit())]
+                },
+                .None -> if ctx::is_bare_place(place) {
+                    discard(ctx, e)
+                } else {
+                    [place_value(place, lower_expr(ctx, e))]
+                }
             }
         }
     }
@@ -1164,7 +1181,7 @@ pub fn block_stmts(ctx: &mut ctx::Ctx, b: core::Block, place: ctx::Placement) ->
     let prefix = block_stmts_from(ctx, b.stmts, 0, b.result, slice::empty());
     match b.result {
         .Some(res) -> slice::concat(prefix, tail_stmt(ctx, res, place)),
-        .None -> if place == ctx::Placement::PBare {
+        .None -> if ctx::is_bare_place(place) {
             prefix
         } else {
             slice::append(prefix, place_value(place, goast::unit_lit()))

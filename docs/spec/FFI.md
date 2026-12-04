@@ -146,7 +146,7 @@ An `external` rei declaration (`MODULES.md` §6) compiles to an exported Go decl
 
 - Exported functions `pub fn parse_id(s: String) -> Result<Int, Error>` compile to `func ParseId(s string) Result[int, error]`, where `Option` and `Result` alias `rei.dev/std/option.Option` and `rei.dev/std/result.Result`.
 - An exported function or method of result type `Unit` has Go result type `struct{}` (`CODEGEN.md` §2.1): `pub fn close(&self) -> Unit` compiles to `func (self T) Close() struct{}`.
-- Go callers bridge `result.Result[T, error]` and idiomatic `(T, error)` through `rei.dev/std/goffi` (`PRELUDE.md` §5.3):
+- Go callers bridge `result.Result[T, error]` and idiomatic `(T, error)` through `rei.dev/std/goffi` (`PRELUDE.md` §5.4):
   - `goffi.ToGo[T](r result.Result[T, error]) (T, error)` — returns `(v, nil)` on `ResultOk` and `(zero, err)` on `ResultErr`.
   - `goffi.Ok[T](v T) result.Result[T, error]` and `goffi.Err[T](e error) result.Result[T, error]` — construct `Result` values from Go.
 - Any rei record or ADT whose exported Go methods match a Go interface (including `Error() string` from `fn error(&self) -> String`) satisfies that Go interface directly with zero wrapper overhead.

@@ -108,6 +108,7 @@ Identifier casing and cross-file collision qualification follow `MODULES.md` §9
   func (self DV[Ā]) M[B̄ any](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { return reiM_D_m[Ā, B̄](self, x̂) }
   ```
   Non-generic methods on `D` (`B̄ = ∅`) appear in `D`'s Go interface and dispatch via `⟦e⟧.M(⟦ē⟧)`; generic methods on `D` (`|B̄| > 0`, which Go forbids inside `interface` definitions) dispatch directly to `reiM_D_m[⟦Ā⟧, ⟦B̄⟧](⟦e⟧, ⟦ē⟧)`.
+- **Self loops:** A function, record method, or ADT shared function whose body contains a self tail call emits that body as a loop (§4.5).
 - **Interfaces (`InterfaceDecl`):** Emit as `type I[Ā] interface { Embeds…; MethodSigs… }`.
 - **Aliases and value re-exports:** `AliasDecl` emits `type Name[Ā] = ⟦Target⟧`; `ReexportDecl` emits `var GoName = ⟦Target⟧`.
 
@@ -120,6 +121,8 @@ Identifier casing and cross-file collision qualification follow `MODULES.md` §9
 Go `if`, `switch`, and `{ … }` blocks are statement forms. Code generation threads a **placement** (`return`, `assignTo(varName)`, or `bare` statement-for-effect) into tail positions of function bodies, `let` initializers (`let x = if …` when the RHS does not mention `x`), and outer control-flow branches, avoiding unnecessary closure allocations. When `If`, `Match`, or a multi-statement `Block` appears inside an arbitrary expression sub-term, it wraps in an immediately invoked function literal `func() ⟦τ⟧ { … }()`.
 
 Function, method, and closure bodies lower with `return` placement; a block without a result expression places `struct{}{}`.
+
+The placement a `FnDecl` or `Method` body lowers with — `return`, or `bare` for the entry point (§3.3) — is that declaration's **body placement**. It reaches the body's result expression, and from an expression it reaches each branch of an `If`, each arm body of a `Match`, and the result expression of a `Block`. The expressions it reaches are the declaration's **tail positions**. Closure bodies and IIFEs lower with a `return` placement of their own, so their contents are outside the tail positions of the enclosing declaration.
 
 A **Go procedure call** is a call whose Go form yields no `struct{}` value: a `ForeignCall` of result type `Unit` (a Go function or method with zero results) or a diagnostic intrinsic (§5). It is a statement form:
 
@@ -166,6 +169,32 @@ Before lowering a `Match`, `distributeOr` expands `OrPat` nodes at arbitrary nes
 3. **Direct irrefutable destructuring (`irrefutableMatch`):** Selected for single-arm unguarded matches over `TuplePat`, `RecordPat`, `BindPat`, or `WildcardPat`.
 4. **Go value-switch (`valueSwitch`):** Selected for unguarded scalar literal matches (`switch ⟦scrut⟧ { case lit1, lit2: … }`), appending the unreachable `default` clause when needed.
 
+### 4.5 Self tail calls
+
+A **self call** of a declaration is a call whose argument types and result type equal the declaration's parameter types and result type, in one of two forms:
+
+- For a `FnDecl` `f` (a top-level function or an associated function): an `App` whose callee is `Var(f)`.
+- For a `Method` `m` of owner `D`: a `Dispatch` of `m` whose receiver has type `D<ā>`, `&D<ā>`, or `&mut D<ā>` at the owner's own type parameters. In a `&self` record method the receiver is `self` or an expression of type `D<ā>`.
+
+A self call in a tail position (§4.1) is a **self tail call**. A declaration containing one emits its Go parameters under fresh names (§5) and its body as a loop that binds the parameters anew on every iteration:
+
+```go
+func f(x̂₀ ⟦τ̄⟧) ⟦τ_r⟧ {
+	for {
+		x̂ := x̂₀
+		…
+	}
+}
+```
+
+Each self tail call `f(ē)` emits `x̂₀ = ⟦ē⟧; continue`: one tuple assignment evaluating every argument in source order before any parameter changes, then the jump. The per-iteration bindings `x̂` are the variables the body and its closures refer to, so a closure created in one iteration keeps that iteration's parameter values. The loop binds exactly the parameters that occur free in the body.
+
+For a method, the receiver joins the loop parameters when a self tail call names a receiver other than `self`. The emitted receiver value matches the Go receiver type: `*⟦e⟧` for a reference-typed receiver expression under a value receiver, `&⟦e⟧` for a non-reference receiver expression under a pointer receiver, and `⟦e⟧` otherwise.
+
+In the entry point, the loop body ends with `return` on every path that completes without a self tail call.
+
+Every self call outside the tail positions, and every call to another declaration, emits as an ordinary Go call.
+
 ---
 
 ## 5. Prelude intrinsics, `use`, and lexical shadowing
@@ -173,7 +202,7 @@ Before lowering a `Match`, `distributeOr` expands `OrPat` nodes at arbitrary nes
 - **Shared `Option` / `Result` and `use` combinators:** Modules referencing `Option` or `Result` import `rei.dev/std/option` or `rei.dev/std/result` and emit local Go type aliases (`type Option[A any] = option.Option[A]`, etc.). Calls to `option::map`, `option::then`, `option::or`, `result::map`, `result::try`, and `result::map_err` — including `use` blocks elaborated into trailing-closure calls (`ELABORATION.md` §4) — emit `option.Then[…](⟦e⟧, func(x̂ ⟦τ⟧) … { … })` and `result.Try[…](⟦e⟧, func(x̂ ⟦τ⟧) … { … })` with explicit type arguments where needed.
 - **Inlined runtime helpers (`reilib_*`):** `slice::*`, `map::*`, `chan::*`, and FFI folding functions (`result::from_go`, `result::from_err`, `option::from_ok`) emit dedicated generic `reilib_<mod>_<fn>` helpers on demand.
 - **Diagnostic intrinsics:** `print_int` and `print_string` lower to `fmt.Println(…)`. `debug::print` and `debug::printf` write to `os.Stderr.WriteString(…)` using reflection-backed `reiShow` formatting values in rei syntax. Each application is a Go procedure call (§4.1); an intrinsic referenced as a value η-expands to `func(x̂ ⟦τ̄⟧) struct{} { call; return struct{}{} }`.
-- **Lexical shadowing:** Re-declaring a variable name already bound in the current Go lexical scope allocates a fresh Go identifier `name__1`, `name__2`, … while updating the scope map so subsequent references resolve to the innermost binding.
+- **Lexical shadowing:** Re-declaring a variable name already bound in the current Go lexical scope allocates a fresh Go identifier `name__1`, `name__2`, … while updating the scope map so subsequent references resolve to the innermost binding. The Go parameters of a self loop (§4.5) draw their names from the same sequence.
 
 ---
 
@@ -185,3 +214,4 @@ Over every core module satisfying `CORE_IR.md` §3:
 2. **Unreachability of synthesized panics:** Exhaustiveness checking (`TYPING.md` §9.2) guarantees that synthesized `default: panic("unreachable: non-exhaustive match")` branches never execute.
 3. **Nil-freedom:** Non-Slice references are backed by live variables, and inbound Go pointers/errors pass through `reiOption` / `reiOptErr` shims (`FFI.md` §4).
 4. **Cross-package type identity:** Aliasing `Option` and `Result` to `rei.dev/std` ensures values of `Option` and `Result` interoperate seamlessly across compiled package boundaries.
+5. **Constant-stack self tail calls:** A self tail call (§4.5) transfers control without growing the Go stack, so a chain of self tail calls of any length runs in constant stack space.

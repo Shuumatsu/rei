@@ -44,6 +44,27 @@ pub fn is_floating(t: Type) -> Bool {
     }
 }
 
+fn all_equal(xs: Slice<Type>, ys: Slice<Type>, idx: Int) -> Bool {
+    if idx >= slice::len(xs) {
+        true
+    } else if !equal(xs[idx], ys[idx]) {
+        false
+    } else {
+        all_equal(xs, ys, idx + 1)
+    }
+}
+
+pub fn equal(a: Type, b: Type) -> Bool {
+    match (a, b) {
+        (.Con { name: an, args: aa }, .Con { name: bn, args: ba }) -> an == bn && slice::len(aa) == slice::len(ba) && all_equal(aa, ba, 0),
+        (.Var(an), .Var(bn)) -> an == bn,
+        (.Fn { params: ap, result: ar }, .Fn { params: bp, result: br }) -> slice::len(ap) == slice::len(bp) && all_equal(ap, bp, 0) && equal(ar, br),
+        (.Ref { mut_: am, elem: ae }, .Ref { mut_: bm, elem: be }) -> am == bm && equal(ae, be),
+        (.Tuple(as_), .Tuple(bs)) -> slice::len(as_) == slice::len(bs) && all_equal(as_, bs, 0),
+        _ -> false
+    }
+}
+
 pub fn show(t: Type) -> String {
     match t {
         .Con { name, args } -> if slice::len(args) == 0 {

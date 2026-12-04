@@ -117,7 +117,7 @@ import "strconv"                     // binds Go package `strconv`
 - **File scope:** Each `import` binds its local qualifier exclusively within the `.rei` file that declares it. Default qualifier is the substring after the final `/`.
 - **Resolution order:**
   1. In-module or workspace (`go.work`) rei package built from source.
-  2. Toolchain-shipped standard library package (`rei.dev/std/list`; `PRELUDE.md` §5.2).
+  2. Toolchain-shipped standard library package (`rei.dev/std/list`, `rei.dev/std/step`; `PRELUDE.md` §5.2–§5.3).
   3. External rei dependency resolved via `go.mod` `replace` or module cache (`$GOMODCACHE` / `$GOPATH/pkg/mod`), loaded from `<pkgDir>/<base>.d.rei` (§8).
   4. Go package loaded via `go/packages` (`FFI.md` §2).
 - **Transitive rei types:** Direct rei dependencies list their own rei module dependencies in `(dep ...)` entries (§8). Transitively reached `.d.rei` interfaces are loaded **types-only**: values of those types returned by a direct import support field access, method dispatch, capability entailment, and pattern matching without binding an unimported module qualifier in scope.

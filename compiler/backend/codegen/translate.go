@@ -5,6 +5,7 @@ import (
 	goast "go/ast"
 	"go/format"
 	gotoken "go/token"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,11 +213,15 @@ func (t *transCtx) declare(name string) string {
 		}
 	}
 	if clash || importClash || topFnClash || name == "option" || name == "result" || name == "tuple" {
-		t.shadowN++
-		goName = fmt.Sprintf("%s__%d", goSafe(name), t.shadowN)
+		goName = t.freshName(name)
 	}
 	top[name] = goName
 	return goName
+}
+
+func (t *transCtx) freshName(name string) string {
+	t.shadowN++
+	return fmt.Sprintf("%s__%d", goSafe(name), t.shadowN)
 }
 
 func (t *transCtx) resolve(name string) string {
@@ -601,13 +606,10 @@ func (t *transCtx) implDeclADT(id *core.ImplDecl) []goast.Decl {
 
 		// Shared function: func reiM_D_m[owner…, method…](self D[owner], params) result { body }
 		t.pushScope()
-		selfName := t.declare("self")
-		sparams := &goast.FieldList{List: []*goast.Field{field(selfName, instantiate(ident(owner), identExprs(ownerParams)))}}
-		for _, p := range m.Params {
-			sparams.List = append(sparams.List, field(t.declare(p.Name), t.goType(p.Ty)))
-		}
+		loop := t.methodLoop(m, instantiate(ident(owner), identExprs(ownerParams)))
+		sparams := &goast.FieldList{List: append([]*goast.Field{loop.recv.field}, loop.paramFields()...)}
 		sft := &goast.FuncType{TypeParams: t.boundedParams(ownerTps, m.TypeParams), Params: sparams, Results: results(t.goType(m.Result))}
-		decls = append(decls, &goast.FuncDecl{Name: ident(shared), Type: sft, Body: &goast.BlockStmt{List: t.blockStmts(m.Body, placement{})}})
+		decls = append(decls, &goast.FuncDecl{Name: ident(shared), Type: sft, Body: &goast.BlockStmt{List: t.loopBody(loop, m.Body, placement{self: loop})}})
 		t.popScope()
 
 		// Delegating method per variant: func (self V[owner]) M[method](params) result { return reiM_D_m[owner,method](self, params) }
@@ -679,23 +681,21 @@ func identExprs(names []string) []goast.Expr {
 func (t *transCtx) method(m *core.Method) *goast.FuncDecl {
 	t.pushScope()
 	defer t.popScope()
-	recvName := t.declare("self")
 	recvT := t.goType(m.RecvType) // owner[params] — the receiver clause declares the owner's type params
 	// Only `&mut self` needs a Go pointer receiver (to mutate). `&self` (shared) and
 	// `self` (owned) are value receivers, so the value type still satisfies an
 	// interface / where-bound whose method takes `&self` (CODEGEN.md §3).
-	if m.Recv == core.RecvRefMut {
+	recvPointer := m.Recv == core.RecvRefMut
+	if recvPointer {
 		recvT = &goast.StarExpr{X: recvT}
 	}
-	params := &goast.FieldList{}
-	for _, p := range m.Params {
-		params.List = append(params.List, field(t.declare(p.Name), t.goType(p.Ty)))
-	}
+	loop := t.methodLoop(m, recvT)
+	loop.recvPointer, loop.recvErased = recvPointer, m.Recv == core.RecvRef
 	return &goast.FuncDecl{
-		Recv: &goast.FieldList{List: []*goast.Field{field(recvName, recvT)}},
+		Recv: &goast.FieldList{List: []*goast.Field{loop.recv.field}},
 		Name: ident(exported(m.Name)),
-		Type: &goast.FuncType{TypeParams: t.typeParams(m.TypeParams), Params: params, Results: results(t.goType(m.Result))},
-		Body: &goast.BlockStmt{List: t.blockStmts(m.Body, placement{})},
+		Type: &goast.FuncType{TypeParams: t.typeParams(m.TypeParams), Params: &goast.FieldList{List: loop.paramFields()}, Results: results(t.goType(m.Result))},
+		Body: &goast.BlockStmt{List: t.loopBody(loop, m.Body, placement{self: loop})},
 	}
 }
 
@@ -958,21 +958,18 @@ func typeParamIdents(tps []core.TypeParam) []goast.Expr {
 func (t *transCtx) fn(fn *core.FnDecl) *goast.FuncDecl {
 	t.pushScope()
 	defer t.popScope()
-	params := &goast.FieldList{}
-	for _, p := range fn.Params {
-		params.List = append(params.List, field(t.declare(p.Name), t.goType(p.Ty)))
-	}
 	name := t.declGoName(fn.Stem, fn.Name)
-	ft := &goast.FuncType{TypeParams: t.typeParams(fn.TypeParams), Params: params}
-	place := placement{bare: true}
+	loop := t.fnLoop(name, fn)
+	ft := &goast.FuncType{TypeParams: t.typeParams(fn.TypeParams), Params: &goast.FieldList{List: loop.paramFields()}}
+	place := placement{bare: true, self: loop}
 	if !t.isEntryPoint(name) {
 		ft.Results = results(t.goType(fn.Result))
-		place = placement{}
+		place = placement{self: loop}
 	}
 	return &goast.FuncDecl{
 		Name: ident(name),
 		Type: ft,
-		Body: &goast.BlockStmt{List: t.blockStmts(fn.Body, place)},
+		Body: &goast.BlockStmt{List: t.loopBody(loop, fn.Body, place)},
 	}
 }
 
@@ -1099,96 +1096,15 @@ func mentionsLocal(name string, stmts []core.Stmt, result core.Expr) bool {
 }
 
 func stmtMentions(name string, s core.Stmt) bool {
-	switch s := s.(type) {
-	case *core.Let:
-		return exprMentions(name, s.Init)
-	case *core.Assign:
-		return exprMentions(name, s.LValue) || exprMentions(name, s.Value)
-	case *core.ExprStmt:
-		return exprMentions(name, s.X)
-	}
-	return false
+	return slices.ContainsFunc(stmtExprs(s), func(e core.Expr) bool { return exprMentions(name, e) })
 }
 
 // exprMentions reports whether a local named `name` occurs anywhere in e.
 func exprMentions(name string, e core.Expr) bool {
-	any := func(es []core.Expr) bool {
-		for _, x := range es {
-			if exprMentions(name, x) {
-				return true
-			}
-		}
-		return false
+	if v, ok := e.(*core.Var); ok {
+		return v.Sym.Kind == core.SymLocal && v.Sym.Name == name
 	}
-	switch e := e.(type) {
-	case *core.Var:
-		return e.Sym.Kind == core.SymLocal && e.Sym.Name == name
-	case *core.Tuple:
-		return any(e.Elems)
-	case *core.SliceLit:
-		return any(e.Elems) || (e.Tail != nil && exprMentions(name, e.Tail))
-	case *core.Slice:
-		return exprMentions(name, e.Recv) || (e.Lo != nil && exprMentions(name, e.Lo)) || (e.Hi != nil && exprMentions(name, e.Hi))
-	case *core.Unary:
-		return exprMentions(name, e.X)
-	case *core.Binary:
-		return exprMentions(name, e.L) || exprMentions(name, e.R)
-	case *core.App:
-		return exprMentions(name, e.Fn) || any(e.Args)
-	case *core.Dispatch:
-		return exprMentions(name, e.Recv) || any(e.Args)
-	case *core.Index:
-		return exprMentions(name, e.Recv) || exprMentions(name, e.Index)
-	case *core.Select:
-		return exprMentions(name, e.Recv)
-	case *core.TupleField:
-		return exprMentions(name, e.Recv)
-	case *core.Lam:
-		return e.Body != nil && exprMentions(name, e.Body)
-	case *core.Match:
-		if exprMentions(name, e.Scrutinee) {
-			return true
-		}
-		for _, arm := range e.Arms {
-			if (arm.Guard != nil && exprMentions(name, arm.Guard)) || (arm.Body != nil && exprMentions(name, arm.Body)) {
-				return true
-			}
-		}
-		return false
-	case *core.If:
-		return exprMentions(name, e.Cond) || exprMentions(name, e.Then) || (e.Else != nil && exprMentions(name, e.Else))
-	case *core.Con:
-		return any(e.Args)
-	case *core.Record:
-		for _, f := range e.Fields {
-			if exprMentions(name, f.Value) {
-				return true
-			}
-		}
-		return false
-	case *core.RecordUpd:
-		if exprMentions(name, e.Base) {
-			return true
-		}
-		for _, f := range e.Fields {
-			if exprMentions(name, f.Value) {
-				return true
-			}
-		}
-		return false
-	case *core.Downcast:
-		return exprMentions(name, e.X)
-	case *core.Coerce:
-		return exprMentions(name, e.X)
-	case *core.ForeignCall:
-		if e.Recv != nil && exprMentions(name, e.Recv) {
-			return true
-		}
-		return any(e.Args)
-	case *core.Block:
-		return mentionsLocal(name, e.Stmts, e.Result)
-	}
-	return false
+	return slices.ContainsFunc(subExprs(e), func(x core.Expr) bool { return exprMentions(name, x) })
 }
 
 // tailStmt emits a trailing value into a placement. Control-flow (if/match/block)
@@ -1200,11 +1116,12 @@ func (t *transCtx) tailStmt(e core.Expr, place placement) []goast.Stmt {
 		return t.ifStmts(e, place)
 	case *core.Match:
 		// A chain-lowered match escapes each matched arm with `return`, which is
-		// valid only in return position or inside an IIFE. Inlined into an assign or
-		// bare placement, that `return` would exit the *enclosing* function, so emit
-		// the match as a value IIFE (matchExpr) and place its result instead. Switch-
-		// and irrefutable-lowered matches carry no such escape and inline directly.
-		if !place.isReturn() && needsChain(e) {
+		// valid only where the placement exits its function: return position, an IIFE,
+		// or the entry point's body. Inlined into an assign or statement placement,
+		// that `return` would exit the *enclosing* function, so emit the match as a
+		// value IIFE (matchExpr) and place its result instead. Switch- and
+		// irrefutable-lowered matches carry no such escape and inline directly.
+		if !place.exits() && needsChain(e) {
 			return []goast.Stmt{placeValue(place, t.matchExpr(e))}
 		}
 		return t.switchStmts(e, place)
@@ -1216,6 +1133,9 @@ func (t *transCtx) tailStmt(e core.Expr, place placement) []goast.Stmt {
 			return nil
 		}
 		return []goast.Stmt{blockIfBinds(inner)}
+	}
+	if next, ok := t.selfTailCall(e, place); ok {
+		return next
 	}
 	if goCall, ok := t.procedureCall(e); ok {
 		run := &goast.ExprStmt{X: goCall}
@@ -2595,10 +2515,11 @@ func (t *transCtx) chainMatch(x *core.Match, place placement) []goast.Stmt {
 }
 
 // matchArmExit emits an arm body into the placement, then a `return` so a matched
-// arm breaks out of the chain (the return placement already returns).
+// arm breaks out of the chain (the return placement already returns, and an arm
+// ending in a self tail call already jumps).
 func (t *transCtx) matchArmExit(body core.Expr, place placement) []goast.Stmt {
 	stmts := t.tailStmt(body, place)
-	if !place.isReturn() {
+	if !place.isReturn() && !endsInJump(stmts) {
 		stmts = append(stmts, &goast.ReturnStmt{})
 	}
 	return stmts

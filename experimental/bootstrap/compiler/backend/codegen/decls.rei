@@ -148,26 +148,84 @@ fn lower_adt_decl(ctx: &mut ctx::Ctx, tn: String, tps: Slice<core::TypeParam>, v
     slice::concat([iface_d], v_decls)
 }
 
+fn declare_params(ctx: &mut ctx::Ctx, params: Slice<core::Param>) -> Slice<(ctx::LoopVar, ast::Expr)> {
+    slice::map(params, |p| (selfloop::new_var(ctx, p.name), ctx::lower_type(ctx, p.ty)))
+}
+
+fn loop_body(ctx: &mut ctx::Ctx, body: core::Block, place: ctx::Placement) -> Slice<ast::Stmt> {
+    let stmts = exprs::block_stmts(ctx, body, place);
+    match ctx.self_loop {
+        .Some(target) -> if target.used {
+            let all = match target.recv {
+                .Some(r) -> slice::concat([r], target.vars),
+                .None -> target.vars
+            };
+            let bound = slice::filter(all, |v| selfloop::is_carried(v) && occurs::occurs_free_in_block(v.name, body));
+            let binding = if slice::len(bound) == 0 {
+                slice::empty()
+            } else {
+                [goast::define(slice::map(bound, |v| goast::name_expr(v.bound)), slice::map(bound, |v| goast::name_expr(v.carried)))]
+            };
+            let iteration = slice::concat(binding, stmts);
+            if place == ctx::Placement::PBodyBare && !goast::ends_in_jump(iteration) {
+                [goast::for_loop(slice::append(iteration, goast::ret(slice::empty())))]
+            } else {
+                [goast::for_loop(iteration)]
+            }
+        } else {
+            stmts
+        },
+        .None -> stmts
+    }
+}
+
+fn loop_param_fields(ctx: &ctx::Ctx, declared: Slice<(ctx::LoopVar, ast::Expr)>) -> Slice<Option<&ast::Field>> {
+    let vars = match ctx.self_loop {
+        .Some(target) -> target.vars,
+        .None -> slice::map(declared, |d| d.0)
+    };
+    let no_fields: Slice<Option<&ast::Field>> = slice::empty();
+    slice::fold(vars, no_fields, |acc, v| slice::append(acc, goast::named_field(selfloop::go_name(v), declared[slice::len(acc)].1)))
+}
+
+fn loop_recv_name(ctx: &ctx::Ctx, declared: ctx::LoopVar) -> String {
+    match ctx.self_loop {
+        .Some(target) -> match target.recv {
+            .Some(r) -> selfloop::go_name(r),
+            .None -> declared.bound
+        },
+        .None -> declared.bound
+    }
+}
+
 fn lower_fn_decl(ctx: &mut ctx::Ctx, stem: String, name: String, tps: Slice<core::TypeParam>, params: Slice<core::Param>, result: types::Type, body: core::Block) -> ast::Decl {
     ctx::push_scope(ctx);
-    let go_params = goast::field_list(slice::map(params, |p| goast::named_field(ctx::declare_local(ctx, p.name), ctx::lower_type(ctx, p.ty))));
+    let declared = declare_params(ctx, params);
     let go_name = ctx::decl_go_name(ctx, stem, name);
     let entry = ctx::is_entry_point(ctx, go_name);
     let go_res = if entry { None } else { ctx::lower_results(ctx, result) };
-    let place = if entry { ctx::Placement::PBare } else { ctx::Placement::PReturn };
-    let stmts = exprs::block_stmts(ctx, body, place);
+    let place = if entry { ctx::Placement::PBodyBare } else { ctx::Placement::PBodyReturn };
+    ctx::set_self_loop(ctx, Some(selfloop::fn_loop(go_name, params, result, slice::map(declared, |d| d.0))));
+    let stmts = loop_body(ctx, body, place);
+    let go_params = goast::field_list(loop_param_fields(ctx, declared));
+    ctx::set_self_loop(ctx, None);
     ctx::pop_scope(ctx);
     goast::func_decl(None, go_name, ctx::lower_type_params(ctx, tps), go_params, go_res, goast::block(stmts))
 }
 
 fn lower_record_method(ctx: &mut ctx::Ctx, m: core::Method) -> ast::Decl {
     ctx::push_scope(ctx);
-    let recv_name = ctx::declare_local(ctx, "self");
+    let recv_var = selfloop::new_var(ctx, "self");
     let base_recv_t = ctx::lower_type(ctx, m.recv_type);
-    let recv_t = if m.recv == core::Receiver::RecvRefMut { goast::star(base_recv_t) } else { base_recv_t };
-    let go_params = goast::field_list(slice::map(m.params, |p| goast::named_field(ctx::declare_local(ctx, p.name), ctx::lower_type(ctx, p.ty))));
+    let recv_pointer = m.recv == core::Receiver::RecvRefMut;
+    let recv_t = if recv_pointer { goast::star(base_recv_t) } else { base_recv_t };
+    let declared = declare_params(ctx, m.params);
     let go_res = ctx::lower_results(ctx, m.result);
-    let stmts = exprs::block_stmts(ctx, m.body, ctx::Placement::PReturn);
+    ctx::set_self_loop(ctx, Some(selfloop::method_loop(m, recv_pointer, m.recv == core::Receiver::RecvRef, recv_var, slice::map(declared, |d| d.0))));
+    let stmts = loop_body(ctx, m.body, ctx::Placement::PBodyReturn);
+    let go_params = goast::field_list(loop_param_fields(ctx, declared));
+    let recv_name = loop_recv_name(ctx, recv_var);
+    ctx::set_self_loop(ctx, None);
     ctx::pop_scope(ctx);
     let recv_fl = Some(goast::field_list([goast::named_field(recv_name, recv_t)]));
     goast::func_decl(recv_fl, ctx::exported(m.name), ctx::lower_type_params(ctx, m.type_params), go_params, go_res, goast::block(stmts))
@@ -180,11 +238,16 @@ fn lower_adt_impl(ctx: &mut ctx::Ctx, owner: String, methods: Slice<core::Method
     slice::fold(methods, slice::empty(), |acc, m| {
         let shared = string::join(["reiM_", owner, "_", m.name], "");
         ctx::push_scope(ctx);
-        let self_p = goast::named_field(ctx::declare_local(ctx, "self"), ctx::lower_type(ctx, m.recv_type));
-        let rest_ps = slice::map(m.params, |p| goast::named_field(ctx::declare_local(ctx, p.name), ctx::lower_type(ctx, p.ty)));
+        let recv_var = selfloop::new_var(ctx, "self");
+        let recv_t = ctx::lower_type(ctx, m.recv_type);
+        let declared = declare_params(ctx, m.params);
         let s_tparams = ctx::lower_type_params(ctx, slice::concat(owner_tps, m.type_params));
         let s_res = ctx::lower_results(ctx, m.result);
-        let s_body = exprs::block_stmts(ctx, m.body, ctx::Placement::PReturn);
+        ctx::set_self_loop(ctx, Some(selfloop::method_loop(m, false, false, recv_var, slice::map(declared, |d| d.0))));
+        let s_body = loop_body(ctx, m.body, ctx::Placement::PBodyReturn);
+        let rest_ps = loop_param_fields(ctx, declared);
+        let self_p = goast::named_field(loop_recv_name(ctx, recv_var), recv_t);
+        ctx::set_self_loop(ctx, None);
         ctx::pop_scope(ctx);
         let shared_decl = goast::func_decl(None, shared, s_tparams, goast::field_list(slice::concat([self_p], rest_ps)), s_res, goast::block(s_body));
 

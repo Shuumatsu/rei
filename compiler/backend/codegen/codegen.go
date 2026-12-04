@@ -50,6 +50,7 @@ type placement struct {
 	assignTo string // non-empty: emit `name = v`
 	bare     bool   // assignTo=="" and bare: emit a bare statement for effect
 	// otherwise (the zero value): emit `return v`
+	self *selfLoop
 }
 
 // placeValue emits a single already-built Go value into the given tail placement.
@@ -66,6 +67,8 @@ func placeValue(place placement, v goast.Expr) goast.Stmt {
 
 // isReturn reports whether the placement is the default `return v` form.
 func (p placement) isReturn() bool { return p.assignTo == "" && !p.bare }
+
+func (p placement) exits() bool { return p.isReturn() || p.self != nil }
 
 // varDecl emits `var name Type = value` (used where a `:=` would infer the wrong
 // Go type — a pinned numeric width, or an ADT interface over a concrete variant).
