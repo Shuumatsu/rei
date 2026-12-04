@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"rei.dev/std/option"
 	"rei.dev/std/result"
+	"rei.dev/std/tuple"
 	"strconv"
 	"strings"
 )
@@ -24,10 +25,7 @@ func reiOptErr(e error) Option[error] {
 	return OptionSome[error]{e}
 }
 
-type Tuple2[T0 any, T1 any] struct {
-	F0 T0
-	F1 T1
-}
+type Tuple2[T0 any, T1 any] = tuple.Tuple2[T0, T1]
 
 // reilib_result_from_go folds a Go (value, error) pair into a Result.
 func reilib_result_from_go[A any](pair Tuple2[A, Option[error]]) Result[A, error] {

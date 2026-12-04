@@ -18,6 +18,7 @@ import (
 	"rei.dev/compiler/syntax/lexer"
 	"rei.dev/compiler/syntax/parser"
 	"rei.dev/compiler/syntax/token"
+	"rei.dev/core"
 	"rei.dev/surface"
 )
 
@@ -50,8 +51,10 @@ func main() {
 			lexCommand(),
 			parseCommand(),
 			checkCommand(),
+			coreCommand(),
 			buildCommand(),
 			runCommand(),
+			testCommand(),
 		},
 	}
 	if err := cmd.Run(ctx, os.Args); err != nil {
@@ -162,17 +165,72 @@ func checkCommand() *cli.Command {
 	}
 }
 
-func buildCommand() *cli.Command {
+func coreCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "build",
-		Usage:     "compile a .rei file and print the generated Go to stdout",
-		ArgsUsage: "<file.rei>",
+		Name:      "core",
+		Usage:     "elaborate a .rei file or package directory and print its typed core IR as S-expressions",
+		ArgsUsage: "<target>",
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			path, err := oneFileArg(cmd, "build")
+			path, err := oneFileArg(cmd, "core")
 			if err != nil {
 				return err
 			}
 			if compiler.IsDir(path) {
+				pr := compiler.BuildProject(path)
+				fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
+				if compiler.ProjectHasErrors(pr) {
+					return cli.Exit("", 1)
+				}
+				for _, m := range pr.Modules {
+					if m.Core != nil {
+						fmt.Print(core.Emit(m.Core))
+					}
+				}
+				return nil
+			}
+			res := compiler.Build(path)
+			fmt.Fprint(os.Stderr, compiler.RenderDiagnostics(res))
+			if res.Bag.HasErrors() {
+				return cli.Exit("", 1)
+			}
+			if res.Core != nil {
+				fmt.Print(core.Emit(res.Core))
+			}
+			return nil
+		},
+	}
+}
+
+func buildCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "build",
+		Usage:     "compile a .rei file and print the generated Go to stdout (or compile an executable with -o)",
+		ArgsUsage: "<file.rei>",
+		Flags: []cli.Flag{
+			&cli.StringFlag{
+				Name:    "output",
+				Aliases: []string{"o"},
+				Usage:   "compile executable binary to `FILE`",
+			},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			path, err := oneFileArg(cmd, "build")
+			if err != nil {
+				return err
+			}
+			outBin := cmd.String("output")
+			if compiler.IsDir(path) {
+				if outBin != "" {
+					code, pr, buildErr := compiler.BuildProjectBinary(ctx, path, outBin)
+					fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
+					if buildErr != nil {
+						return cli.Exit(buildErr.Error(), exitOr(code, 1))
+					}
+					if code != 0 {
+						return cli.Exit("", code)
+					}
+					return nil
+				}
 				pr := compiler.BuildProject(path)
 				fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
 				if compiler.ProjectHasErrors(pr) {
@@ -201,14 +259,15 @@ func runCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "run",
 		Usage:     "compile and run a .rei file",
-		ArgsUsage: "<file.rei>",
+		ArgsUsage: "<file.rei> [args...]",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			path, err := oneFileArg(cmd, "run")
-			if err != nil {
-				return err
+			args := cmd.Args().Slice()
+			if len(args) < 1 {
+				return cli.Exit("usage: rei run <file.rei>", 2)
 			}
+			path, progArgs := args[0], args[1:]
 			if compiler.IsDir(path) {
-				code, pr, runErr := compiler.RunProject(ctx, path)
+				code, pr, runErr := compiler.RunProject(ctx, path, progArgs...)
 				fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
 				if runErr != nil {
 					return cli.Exit(runErr.Error(), exitOr(code, 1))
@@ -218,8 +277,34 @@ func runCommand() *cli.Command {
 				}
 				return nil
 			}
-			code, res, runErr := compiler.Run(ctx, path)
+			code, res, runErr := compiler.Run(ctx, path, progArgs...)
 			fmt.Fprint(os.Stderr, compiler.RenderDiagnostics(res))
+			if runErr != nil {
+				return cli.Exit(runErr.Error(), exitOr(code, 1))
+			}
+			if code != 0 {
+				return cli.Exit("", code)
+			}
+			return nil
+		},
+	}
+}
+
+func testCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "test",
+		Usage:     "compile and run a package directory with its *_test.rei files",
+		ArgsUsage: "<dir>",
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			path, err := oneFileArg(cmd, "test")
+			if err != nil {
+				return err
+			}
+			if !compiler.IsDir(path) {
+				return cli.Exit("rei test: "+path+" is not a directory; test operates on a package directory", 2)
+			}
+			code, pr, runErr := compiler.RunProjectTests(ctx, path)
+			fmt.Fprint(os.Stderr, compiler.RenderProjectDiagnostics(pr))
 			if runErr != nil {
 				return cli.Exit(runErr.Error(), exitOr(code, 1))
 			}

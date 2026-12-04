@@ -232,27 +232,18 @@ func (ctx *projectBuildContext) leave(dir string, pr *ProjectResult) {
 // workspace dependency into a scratch Go workspace. The generated packages keep
 // their original module/import paths, so the ordinary Go workspace resolver
 // links them exactly as it would checked-in Go source.
-func runWorkspaceBuild(ctx context.Context, tmp string, pr *ProjectResult) (int, *ProjectResult, error) {
-	// tmp arrives already symlink-resolved (newScratch resolves it for every
-	// runner — REVIEW.md L11), so no per-runner EvalSymlinks is needed here.
+func prepareWorkspaceScratch(tmp string, pr *ProjectResult) (currentDir string, extraEnv []string, err error) {
 	projects := make([]*ProjectResult, 0, len(pr.depProjects)+1)
 	projects = append(projects, pr.depProjects...)
 	projects = append(projects, pr)
 
-	// Materialize packages grouped by their Go module: every package of one module
-	// shares a single scratch module directory and one go.mod, each written at its
-	// path relative to the module root. A module is one entry in the workspace, so
-	// emitting a separate go.mod per package would list it more than once ("module X
-	// appears multiple times in workspace") whenever a module contributes more than
-	// one package — e.g. a `main` package plus an in-module subdirectory package.
 	type moduleScratch struct {
-		dir  string // scratch directory for this module
-		root string // the module's source root (where its go.mod lives)
+		dir  string
+		root string
 	}
 	mods := map[string]*moduleScratch{}
 	var uses []string
 	var allGo []string
-	currentDir := ""
 	for _, proj := range projects {
 		root, modPath, ok := moduleRoot(proj.Dir)
 		if !ok {
@@ -263,31 +254,33 @@ func runWorkspaceBuild(ctx context.Context, tmp string, pr *ProjectResult) (int,
 			ms = &moduleScratch{dir: filepath.Join(tmp, fmt.Sprintf("mod%d", len(mods))), root: root}
 			mods[modPath] = ms
 			if err := os.MkdirAll(ms.dir, 0o755); err != nil {
-				return 1, pr, err
+				return "", nil, err
+			}
+			if ok {
+				if err := copyModuleGoPackages(root, ms.dir); err != nil {
+					return "", nil, err
+				}
 			}
 			gomod, err := scratchGoMod(proj.Dir)
 			if err != nil {
-				return 1, pr, err
+				return "", nil, err
 			}
 			if err := os.WriteFile(filepath.Join(ms.dir, "go.mod"), gomod, 0o644); err != nil {
-				return 1, pr, err
+				return "", nil, err
 			}
 			uses = append(uses, ms.dir)
 		}
 		rel, err := filepath.Rel(ms.root, proj.Dir)
 		if err != nil {
-			return 1, pr, err
+			return "", nil, err
 		}
 		pkgDir := filepath.Join(ms.dir, rel)
 		if err := os.MkdirAll(pkgDir, 0o755); err != nil {
-			return 1, pr, err
+			return "", nil, err
 		}
 		for _, m := range proj.Modules {
-			// m.GoPath is module-root-relative (e.g. "pkg/pkg.go"); pkgDir already is
-			// that relative directory, so place the file by its base name to avoid
-			// nesting the package subdirectory twice.
 			if err := os.WriteFile(filepath.Join(pkgDir, filepath.Base(m.GoPath)), []byte(m.Go), 0o644); err != nil {
-				return 1, pr, err
+				return "", nil, err
 			}
 			allGo = append(allGo, m.Go)
 		}
@@ -298,35 +291,99 @@ func runWorkspaceBuild(ctx context.Context, tmp string, pr *ProjectResult) (int,
 
 	if usesStd(allGo...) {
 		if err := materializeStd(filepath.Join(tmp, ".reistd")); err != nil {
-			return 1, pr, err
+			return "", nil, err
 		}
 		uses = append(uses, filepath.Join(tmp, ".reistd"))
 	}
 	sort.Strings(uses)
-	// ParseWork on empty input yields a WorkFile with an initialized Syntax, so the
-	// Add* mutators (which assume a non-nil Syntax) work; building it via modfile
-	// keeps the go.work toolchain-valid by construction rather than string concat.
 	wf, err := modfile.ParseWork("go.work", nil, nil)
 	if err != nil {
-		return 1, pr, err
+		return "", nil, err
 	}
 	if err := wf.AddGoStmt(goVersion); err != nil {
-		return 1, pr, err
+		return "", nil, err
 	}
 	for _, use := range uses {
 		if err := wf.AddUse(use, ""); err != nil {
-			return 1, pr, err
+			return "", nil, err
 		}
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "go.work"), modfile.Format(wf.Syntax), 0o644); err != nil {
+		return "", nil, err
+	}
+	return currentDir, []string{"GOWORK=" + filepath.Join(tmp, "go.work")}, nil
+}
+
+func copyModuleGoPackages(modRoot, dstRoot string) error {
+	return filepath.WalkDir(modRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if p != modRoot {
+			name := d.Name()
+			if name == "vendor" || name == "testdata" || strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			if _, statErr := os.Stat(filepath.Join(p, "go.mod")); statErr == nil {
+				return filepath.SkipDir
+			}
+		}
+		if dirHasRei(p) {
+			return nil
+		}
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(modRoot, p)
+		if err != nil {
+			return err
+		}
+		targetDir := filepath.Join(dstRoot, rel)
+		created := false
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			nm := e.Name()
+			if !strings.HasSuffix(nm, ".go") || strings.HasSuffix(nm, "_test.go") {
+				continue
+			}
+			if !created {
+				if err := os.MkdirAll(targetDir, 0o755); err != nil {
+					return err
+				}
+				created = true
+			}
+			data, err := os.ReadFile(filepath.Join(p, nm))
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(targetDir, nm), data, 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func runWorkspaceBuild(ctx context.Context, tmp string, pr *ProjectResult, execCwd string, progArgs []string) (int, *ProjectResult, error) {
+	currentDir, extraEnv, err := prepareWorkspaceScratch(tmp, pr)
+	if err != nil {
 		return 1, pr, err
 	}
+	code, err := buildThenRunArgs(ctx, currentDir, currentDir, execCwd, extraEnv, progArgs)
+	return code, pr, err
+}
 
-	// Run from the current project's package directory under the scratch
-	// go.work. buildThenRun handles its own environment composition, so pass the
-	// GOWORK override (and only that) as extraEnv; it appends to os.Environ. Any
-	// inherited GOWORK is overridden by the later entry, matching exec semantics.
-	extraEnv := []string{"GOWORK=" + filepath.Join(tmp, "go.work")}
-	code, err := buildThenRun(ctx, currentDir, currentDir, extraEnv)
+func buildWorkspaceBinary(ctx context.Context, tmp string, pr *ProjectResult, outPath string) (int, *ProjectResult, error) {
+	currentDir, extraEnv, err := prepareWorkspaceScratch(tmp, pr)
+	if err != nil {
+		return 1, pr, err
+	}
+	code, err := buildBinaryOnly(ctx, currentDir, outPath, extraEnv)
 	return code, pr, err
 }

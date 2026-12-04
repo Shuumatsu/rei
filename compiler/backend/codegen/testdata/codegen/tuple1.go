@@ -2,9 +2,10 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/tuple"
 )
 
-type Tuple1[T0 any] struct{ F0 T0 }
+type Tuple1[T0 any] = tuple.Tuple1[T0]
 
 func first(t Tuple1[int]) int {
 	__m1 := t

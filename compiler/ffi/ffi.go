@@ -82,14 +82,19 @@ type ForeignType struct {
 	// Methods are the interface's method set; a concrete foreign type structurally
 	// satisfies it where its own method set covers them (E-Iface across the FFI).
 	IsInterface bool
+	Derives     []string
+	IsIntegral  bool
+	IsFloating  bool
 }
 
-// ForeignField is one exported field of a foreign struct, with the rei name a
-// consumer writes, the Go name codegen emits, and the field's rei type.
 type ForeignField struct {
-	ReiName string
-	GoName  string
-	Type    types.Type
+	ReiName    string
+	GoName     string
+	Type       types.Type
+	UnoptPtr   bool
+	UnoptSlice bool
+	UnoptErr   bool
+	UnoptIface bool
 }
 
 // Package is a loaded Go package's surfaced API. Types holds every named type
@@ -192,11 +197,18 @@ func load(path, dir string) (*Package, error) {
 			}
 			// Always surface the function: a partially-unmappable one becomes
 			// opaque-with-reason (FFI.md), never dropped.
-			out.Funcs[lowerFirst(name)] = out.mapSignature(name, sig)
+			out.Funcs[reiFieldName(name)] = out.mapSignature(name, sig)
 		case *gotypes.Const, *gotypes.Var:
 			// A surfaced constant or package var, referenced as `pkg.name`.
 			if t := out.mapType(obj.Type()); t != nil {
-				out.Values[lowerFirst(name)] = &ValueSig{GoName: name, Type: t}
+				if _, isVar := obj.(*gotypes.Var); isVar {
+					if named, ok := gotypes.Unalias(obj.Type()).(*gotypes.Named); ok && !isError(named) {
+						if it, ok := named.Underlying().(*gotypes.Interface); ok && !it.Empty() {
+							t = &types.Con{Name: "Option", Args: []types.Type{t}}
+						}
+					}
+				}
+				out.Values[reiFieldName(name)] = &ValueSig{GoName: name, Type: t}
 			}
 		case *gotypes.TypeName:
 			// Surface EVERY exported named type — its fields (if a struct) and its
@@ -339,9 +351,15 @@ func mapConstraint(c gotypes.Type) ([]*types.Con, bool) {
 func (p *Package) mapResults(res *gotypes.Tuple) types.Type {
 	vals := make([]types.Type, 0, res.Len())
 	for v := range res.Variables() {
-		t := p.mapType(v.Type())
+		vt := v.Type()
+		t := p.mapType(vt)
 		if t == nil {
 			return nil
+		}
+		if named, ok := gotypes.Unalias(vt).(*gotypes.Named); ok && !isError(named) {
+			if it, ok := named.Underlying().(*gotypes.Interface); ok && !it.Empty() {
+				t = &types.Con{Name: "Option", Args: []types.Type{t}}
+			}
 		}
 		vals = append(vals, t)
 	}
@@ -444,9 +462,13 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 	}
 	ft := &ForeignType{Name: qual, PkgName: obj.Pkg().Name(), ImportPath: obj.Pkg().Path(), Methods: map[string]*FnSig{}}
 	p.Types[qual] = ft // register first: terminates recursion on self-referential methods
-	// The pointer method set includes both value- and pointer-receiver methods.
-	ms := gotypes.NewMethodSet(gotypes.NewPointer(n))
-	for method := range ms.Methods() {
+	var ms *gotypes.MethodSet
+	if _, isIface := n.Underlying().(*gotypes.Interface); isIface {
+		ms = gotypes.NewMethodSet(n)
+	} else {
+		ms = gotypes.NewMethodSet(gotypes.NewPointer(n))
+	}
+	for _, method := range sortedMethodSelection(ms) {
 		m, ok := method.Obj().(*gotypes.Func)
 		if !ok || !m.Exported() {
 			continue
@@ -458,7 +480,7 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 		// Always surface the method: a variadic one accepts 0+ trailing args at the
 		// call site, a partially-unmappable one is opaque-with-reason (FFI.md)
 		// — never dropped.
-		ft.Methods[lowerFirst(m.Name())] = p.mapSignature(m.Name(), msig)
+		ft.Methods[reiMethodName(m.Name())] = p.mapSignature(m.Name(), msig)
 	}
 	// Surface the type's *shape* (FFI.md). A struct becomes a literal-
 	// constructible record: its exported fields are surfaced (recursively surfacing
@@ -466,6 +488,17 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 	// omitted — it stays Go-zero on construction and is unreadable from rei. An
 	// interface becomes structurally satisfiable (its Methods are its method set).
 	switch u := n.Underlying().(type) {
+	case *gotypes.Basic:
+		if bt := mapBasic(u); bt != nil {
+			ft.IsIntegral = types.IsIntegral(bt)
+			ft.IsFloating = types.IsFloating(bt)
+			switch bt {
+			case types.Bool:
+				ft.Derives = []string{"Comparable", "Eq", "Hash", "Show", "Clone"}
+			default:
+				ft.Derives = []string{"Comparable", "Ord", "Eq", "Hash", "Show", "Clone"}
+			}
+		}
 	case *gotypes.Struct:
 		ft.IsStruct = true
 		for i := 0; i < u.NumFields(); i++ {
@@ -474,7 +507,31 @@ func (p *Package) surfaceNamed(n *gotypes.Named) types.Type {
 				continue
 			}
 			if fieldT := p.mapType(f.Type()); fieldT != nil {
-				ft.Fields = append(ft.Fields, ForeignField{ReiName: reiFieldName(f.Name()), GoName: f.Name(), Type: fieldT})
+				unaliased := gotypes.Unalias(f.Type())
+				_, isPtr := unaliased.(*gotypes.Pointer)
+				isPtrSlice := false
+				if sl, ok := unaliased.(*gotypes.Slice); ok {
+					_, isPtrSlice = gotypes.Unalias(sl.Elem()).(*gotypes.Pointer)
+				}
+				isErr := false
+				isIface := false
+				if named, ok := unaliased.(*gotypes.Named); ok {
+					if isError(named) {
+						isErr = true
+					} else if it, ok := named.Underlying().(*gotypes.Interface); ok && !it.Empty() {
+						isIface = true
+						fieldT = &types.Con{Name: "Option", Args: []types.Type{fieldT}}
+					}
+				}
+				ft.Fields = append(ft.Fields, ForeignField{
+					ReiName:    reiFieldName(f.Name()),
+					GoName:     f.Name(),
+					Type:       fieldT,
+					UnoptPtr:   isPtr,
+					UnoptSlice: isPtrSlice,
+					UnoptErr:   isErr,
+					UnoptIface: isIface,
+				})
 			}
 		}
 	case *gotypes.Interface:
@@ -497,16 +554,28 @@ func (p *Package) mapFuncType(sig *gotypes.Signature) types.Type {
 	}
 	params := make([]types.Type, 0, sig.Params().Len())
 	for v := range sig.Params().Variables() {
-		t := p.mapType(v.Type())
+		vt := v.Type()
+		t := p.mapType(vt)
 		if t == nil {
 			return nil
+		}
+		if named, ok := gotypes.Unalias(vt).(*gotypes.Named); ok && !isError(named) {
+			if it, ok := named.Underlying().(*gotypes.Interface); ok && !it.Empty() {
+				t = &types.Con{Name: "Option", Args: []types.Type{t}}
+			}
 		}
 		params = append(params, t)
 	}
 	result := types.Type(types.Unit)
 	if res.Len() == 1 {
-		if result = p.mapType(res.At(0).Type()); result == nil {
+		rt := res.At(0).Type()
+		if result = p.mapType(rt); result == nil {
 			return nil
+		}
+		if named, ok := gotypes.Unalias(rt).(*gotypes.Named); ok && !isError(named) {
+			if it, ok := named.Underlying().(*gotypes.Interface); ok && !it.Empty() {
+				result = &types.Con{Name: "Option", Args: []types.Type{result}}
+			}
 		}
 	}
 	return &types.Fn{Params: params, Result: result}
@@ -587,4 +656,16 @@ func reiFieldName(goName string) string {
 		return name + "_"
 	}
 	return name
+}
+
+func reiMethodName(goName string) string {
+	return reiFieldName(goName)
+}
+
+func sortedMethodSelection(ms *gotypes.MethodSet) []*gotypes.Selection {
+	out := make([]*gotypes.Selection, ms.Len())
+	for i := 0; i < ms.Len(); i++ {
+		out[i] = ms.At(i)
+	}
+	return out
 }

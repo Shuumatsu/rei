@@ -126,6 +126,10 @@ func writeScratchMod(tmp string, mf *modfile.File, srcs ...string) error {
 // A missing Go toolchain (exec.ErrNotFound) is distinguished with an actionable
 // message rather than a generic failure.
 func buildThenRun(ctx context.Context, modDir, runDir string, extraEnv []string) (int, error) {
+	return buildThenRunArgs(ctx, modDir, runDir, runDir, extraEnv, nil)
+}
+
+func buildThenRunArgs(ctx context.Context, modDir, buildDir, execCwd string, extraEnv []string, progArgs []string) (int, error) {
 	binName := "reiprog"
 	if runtime.GOOS == "windows" {
 		binName += ".exe"
@@ -133,12 +137,10 @@ func buildThenRun(ctx context.Context, modDir, runDir string, extraEnv []string)
 	binPath := filepath.Join(modDir, binName)
 
 	build := commandContext(ctx, "go", "build", "-o", binPath, ".")
-	build.Dir = runDir
+	build.Dir = buildDir
 	if extraEnv != nil {
 		build.Env = append(os.Environ(), extraEnv...)
 	}
-	// Capture build stderr: it is a compiler diagnostic, not the program's output,
-	// and must not leak onto the user program's stderr stream.
 	var buildErr stderrCapture
 	build.Stderr = &buildErr
 	if err := build.Run(); err != nil {
@@ -146,16 +148,17 @@ func buildThenRun(ctx context.Context, modDir, runDir string, extraEnv []string)
 			return InternalCompileExitCode, fmt.Errorf("the Go toolchain is required to run rei programs but `go` was not found on PATH; install Go and ensure `go` is on your PATH")
 		}
 		if errors.As(err, new(*exec.ExitError)) {
-			// The generated Go failed to compile: an internal invariant violation,
-			// not a fault in the user's program. Surface it as such, with a reserved
-			// exit code and the toolchain's own message.
 			return InternalCompileExitCode, fmt.Errorf("internal: generated Go failed to compile (this is a compiler bug, not your program):\n%s", buildErr.String())
 		}
 		return InternalCompileExitCode, fmt.Errorf("internal: could not compile generated Go: %w", err)
 	}
 
-	run := commandContext(ctx, binPath)
-	run.Dir = runDir
+	run := commandContext(ctx, binPath, progArgs...)
+	if execCwd != "" {
+		run.Dir = execCwd
+	} else {
+		run.Dir = buildDir
+	}
 	if extraEnv != nil {
 		run.Env = append(os.Environ(), extraEnv...)
 	}
@@ -171,6 +174,29 @@ func buildThenRun(ctx context.Context, modDir, runDir string, extraEnv []string)
 			return InternalCompileExitCode, fmt.Errorf("internal: could not exec the compiled program: %w", err)
 		}
 		return 1, fmt.Errorf("running compiled program: %w", err)
+	}
+	return 0, nil
+}
+
+func buildBinaryOnly(ctx context.Context, buildDir, binPath string, extraEnv []string) (int, error) {
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+		return 1, err
+	}
+	build := commandContext(ctx, "go", "build", "-o", binPath, ".")
+	build.Dir = buildDir
+	if extraEnv != nil {
+		build.Env = append(os.Environ(), extraEnv...)
+	}
+	var buildErr stderrCapture
+	build.Stderr = &buildErr
+	if err := build.Run(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return InternalCompileExitCode, fmt.Errorf("the Go toolchain is required to build rei programs but `go` was not found on PATH")
+		}
+		if errors.As(err, new(*exec.ExitError)) {
+			return InternalCompileExitCode, fmt.Errorf("internal: generated Go failed to compile (this is a compiler bug, not your program):\n%s", buildErr.String())
+		}
+		return InternalCompileExitCode, fmt.Errorf("internal: could not compile generated Go: %w", err)
 	}
 	return 0, nil
 }

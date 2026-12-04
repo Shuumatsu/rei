@@ -2,12 +2,10 @@ package main
 
 import (
 	"fmt"
+	"rei.dev/std/tuple"
 )
 
-type Tuple2[T0 any, T1 any] struct {
-	F0 T0
-	F1 T1
-}
+type Tuple2[T0 any, T1 any] = tuple.Tuple2[T0, T1]
 
 func classify(t Tuple2[int, int], a int) int {
 	__m1 := t

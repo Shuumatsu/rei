@@ -82,7 +82,7 @@ func TestDeclarations(t *testing.T) {
 		},
 		{
 			"impl Box<a> { fn get(&self) -> a { self.value } }",
-			"(impl Box (method get &self (params) (result a) (block (field self value))))",
+			"(impl Box (tparams a) (method get &self (params) (result a) (block (field self value))))",
 		},
 	}
 	for _, c := range cases {

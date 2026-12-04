@@ -105,6 +105,7 @@ func computeStd() ([]stdFile, error) {
 		// native multi-value, which rei cannot express — the mirror of the rei-side
 		// result.from_go (FFI.md).
 		files = append(files, stdFile{rel: filepath.Join("goffi", "goffi.go"), data: []byte(goffiSrc)})
+		files = append(files, stdFile{rel: filepath.Join("tuple", "tuple.go"), data: []byte(stdTupleSrc())})
 		stdArtifact.files = files
 	})
 	return stdArtifact.files, stdArtifact.err
@@ -115,6 +116,10 @@ func computeStd() ([]stdFile, error) {
 // is computed once per process and cached (REVIEW.md L15); this call only writes
 // the cached bytes into the per-run scratch dir.
 func materializeStd(dir string) error {
+	return MaterializeStd(dir)
+}
+
+func MaterializeStd(dir string) error {
 	files, err := computeStd()
 	if err != nil {
 		return err
@@ -150,6 +155,21 @@ func ToGo[T any](r result.Result[T, error]) (T, error) {
 func Ok[T any](v T) result.Result[T, error]     { return result.ResultOk[T, error]{F0: v} }
 func Err[T any](e error) result.Result[T, error] { return result.ResultErr[T, error]{F0: e} }
 `
+
+func stdTupleSrc() string {
+	var b strings.Builder
+	b.WriteString("package tuple\n\n")
+	for n := 1; n <= 16; n++ {
+		tps := make([]string, n)
+		fields := make([]string, n)
+		for i := range n {
+			tps[i] = fmt.Sprintf("T%d any", i)
+			fields[i] = fmt.Sprintf("F%d T%d", i, i)
+		}
+		fmt.Fprintf(&b, "type Tuple%d[%s] struct { %s }\n", n, strings.Join(tps, ", "), strings.Join(fields, "; "))
+	}
+	return b.String()
+}
 
 // usesStd reports whether any generated Go imports the shared std module (i.e.
 // the program uses the prelude), so the runner only wires it in when needed.

@@ -81,6 +81,8 @@ func (s *scope) mutable(e Expr) bool {
 		return s.mutable(e.Recv)
 	case *TupleField:
 		return s.mutable(e.Recv)
+	case *Slice:
+		return s.mutable(e.Recv)
 	case *Unary:
 		return e.Op == Deref && isMutRef(e.X.Ty())
 	default:

@@ -102,6 +102,9 @@ func declStr(d Decl) string {
 	case *ImplDecl:
 		var b strings.Builder
 		fmt.Fprintf(&b, "(impl %s", typeNameStr(*d.Type))
+		if len(d.Params) > 0 {
+			fmt.Fprintf(&b, " (tparams %s)", strings.Join(d.Params, " "))
+		}
 		for _, m := range d.Methods {
 			fmt.Fprintf(&b, " (method%s %s %s %s %s %s)",
 				pubStr(m.Pub), m.Name, recvStr(m.Recv), paramsStr(m.Params),
@@ -278,6 +281,8 @@ func stmtStr(s Stmt) string {
 		return fmt.Sprintf("(use (%s) %s)", strings.Join(ps, " "), exprStr(s.Call))
 	case *AssignStmt:
 		return fmt.Sprintf("(assign %s %s %s)", s.Op, exprStr(s.LValue), exprStr(s.Value))
+	case *Block:
+		return blockStr(s)
 	case *ExprStmt:
 		return exprStr(s.X)
 	default:
@@ -330,6 +335,20 @@ func exprStr(e Expr) string {
 		return form("call", exprStr(e.Fn), exprsStr(e.Args))
 	case *Index:
 		return "(index " + exprStr(e.Recv) + " " + exprStr(e.Index) + ")"
+	case *SliceExpr:
+		op := ".."
+		if e.Inclusive {
+			op = "..="
+		}
+		lo := "_"
+		if e.Low != nil {
+			lo = exprStr(e.Low)
+		}
+		hi := "_"
+		if e.High != nil {
+			hi = exprStr(e.High)
+		}
+		return fmt.Sprintf("(reslice %s %s %s %s)", op, exprStr(e.Recv), lo, hi)
 	case *FieldAccess:
 		if e.Path {
 			return "(path " + exprStr(e.Recv) + " " + e.Name + ")"

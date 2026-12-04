@@ -607,10 +607,9 @@ func (c *checker) synthMethodCall(e *surface.MethodCall) types.Type {
 		(c.records[con.Con.Name] != nil || c.adts[con.Con.Name] != nil) {
 		return c.synthStaticCall(con.Con.Name, e)
 	}
-	// `mod.fn(ā)` on a prelude module or imported package is a foreign/module
-	// call, not a method.
 	if id, ok := e.Recv.(*surface.Ident); ok {
-		if _, bound := c.lookup(id.Name); !bound {
+		_, bound := c.lookup(id.Name)
+		if e.Path || !bound {
 			if isModule(id.Name) {
 				return c.synthModuleCall(id.Name, e)
 			}
@@ -648,12 +647,13 @@ func (c *checker) synthMethodCall(e *surface.MethodCall) types.Type {
 		return c.fresh()
 	}
 
-	// A &mut self method requires the receiver to be a mutable place (auto-&mut).
 	if mi.recv == surface.RecvRefMut {
-		if _, isRef := recvT.(*types.Ref); !isRef {
-			if mutable, isPlace := c.placeMut(e.Recv); !isPlace || !mutable {
-				c.bag.Errorf(posOf(e), "method %q needs `&mut self`, but the receiver is not a mutable place", e.Name)
+		if ref, isRef := recvT.(*types.Ref); isRef {
+			if !ref.Mut {
+				c.bag.Errorf(posOf(e), "method %q needs `&mut self`, but the receiver is an immutable reference `%s`", e.Name, recvT)
 			}
+		} else if mutable, isPlace := c.placeMut(e.Recv); !isPlace || !mutable {
+			c.bag.Errorf(posOf(e), "method %q needs `&mut self`, but the receiver is not a mutable place", e.Name)
 		}
 	}
 
@@ -779,6 +779,7 @@ func (c *checker) synthVarMethodCall(v *types.Var, e *surface.MethodCall) types.
 		if mi == nil {
 			continue
 		}
+		c.checkRecvMut(e, mi)
 		if len(e.Args) != len(mi.params) {
 			c.bag.Errorf(posOf(e), "method %q expects %d argument(s), found %d", e.Name, len(mi.params), len(e.Args))
 		}
@@ -787,6 +788,22 @@ func (c *checker) synthVarMethodCall(v *types.Var, e *surface.MethodCall) types.
 	}
 	c.bag.Errorf(posOf(e), "type variable %s has no method %q (add a `where %s: Interface` bound that provides it)", v.Name, e.Name, v.Name)
 	return c.fresh()
+}
+
+func (c *checker) checkRecvMut(e *surface.MethodCall, mi *methodInfo) {
+	if mi.recv != surface.RecvRefMut {
+		return
+	}
+	recvT := types.Force(c.info.Types[e.Recv])
+	if ref, isRef := recvT.(*types.Ref); isRef {
+		if !ref.Mut {
+			c.bag.Errorf(posOf(e), "method %q needs `&mut self`, but the receiver is an immutable reference `%s`", e.Name, recvT)
+		}
+		return
+	}
+	if mutable, isPlace := c.placeMut(e.Recv); !isPlace || !mutable {
+		c.bag.Errorf(posOf(e), "method %q needs `&mut self`, but the receiver is not a mutable place", e.Name)
+	}
 }
 
 // synthIfaceMethodCall types a method call on a value of interface type, using the
@@ -798,6 +815,7 @@ func (c *checker) synthIfaceMethodCall(con *types.Con, e *surface.MethodCall) ty
 		if mi.name != e.Name {
 			continue
 		}
+		c.checkRecvMut(e, mi)
 		if len(e.Args) != len(mi.params) {
 			c.bag.Errorf(posOf(e), "method %q expects %d argument(s), found %d", e.Name, len(mi.params), len(e.Args))
 		}

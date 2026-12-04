@@ -19,11 +19,11 @@ import (
 	"rei.dev/surface"
 )
 
-// Result holds everything a CLI command needs after a compile stage.
 type Result struct {
 	File *source.File
 	Bag  *diag.Bag
-	Go   string // generated Go source (empty if a stage before codegen failed)
+	Core *core.Module
+	Go   string
 }
 
 // load reads and parses a file. mod is nil only when the file cannot be read.
@@ -78,11 +78,26 @@ func Build(path string) *Result {
 		bag.Errorf(0, "%v", lerr)
 		return &Result{File: file, Bag: bag}
 	}
+	if lintErrs := core.Lint(cm, buildCoreLintEnv(cm)); len(lintErrs) > 0 {
+		for _, e := range lintErrs {
+			bag.Errorf(0, "internal core lint: %v", e)
+		}
+		return &Result{File: file, Bag: bag, Core: cm}
+	}
 	goSrc, err := codegen.Translate(cm, corePkgName(cm))
 	if err != nil {
 		bag.Errorf(0, "%v", err)
 	}
-	return &Result{File: file, Bag: bag, Go: goSrc}
+	return &Result{File: file, Bag: bag, Core: cm, Go: goSrc}
+}
+
+func buildCoreLintEnv(m *core.Module) *core.VariantSet {
+	env := core.ModuleEnv(m)
+	env.Add("Option", "Some")
+	env.Add("Option", "None")
+	env.Add("Result", "Ok")
+	env.Add("Result", "Err")
+	return env
 }
 
 // corePkgName is the Go package for a translated core module: `main` iff it defines
@@ -102,7 +117,7 @@ func corePkgName(cm *core.Module) string {
 // and exec phases are split (REVIEW.md M4): a generated-Go compile failure is an
 // internal compiler bug reported with InternalCompileExitCode, never conflated
 // with the user program's own exit code.
-func Run(ctx context.Context, path string) (int, *Result, error) {
+func Run(ctx context.Context, path string, progArgs ...string) (int, *Result, error) {
 	res := Build(path)
 	if res.Bag.HasErrors() {
 		return 1, res, nil
@@ -114,6 +129,7 @@ func Run(ctx context.Context, path string) (int, *Result, error) {
 	}
 	defer sc.Cleanup()
 	dir := sc.Dir
+	execCwd, _ := os.Getwd()
 
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(res.Go), 0o644); err != nil {
 		return 1, res, err
@@ -126,7 +142,7 @@ func Run(ctx context.Context, path string) (int, *Result, error) {
 		return 1, res, err
 	}
 
-	code, err := buildThenRun(ctx, dir, dir, nil)
+	code, err := buildThenRunArgs(ctx, dir, dir, execCwd, nil, progArgs)
 	return code, res, err
 }
 

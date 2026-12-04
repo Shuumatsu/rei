@@ -22,7 +22,32 @@ type Resolver interface {
 	Alias(name string) (AliasShape, bool)
 	ReiModule(name string) (*iface.Module, bool)
 	FFIPackage(name string) (*ffi.Package, bool)
+	ForeignType(name string) (ForeignTypeShape, bool)
 	ResolveType(t surface.Type) types.Type
+}
+
+type ForeignFieldShape struct {
+	ReiName    string
+	GoName     string
+	Type       types.Type
+	UnoptPtr   bool
+	UnoptSlice bool
+	UnoptErr   bool
+	UnoptIface bool
+}
+
+type ForeignMethodShape struct {
+	GoName   string
+	Variadic bool
+}
+
+type ForeignTypeShape struct {
+	Name       string
+	PkgName    string
+	ImportPath string
+	IsStruct   bool
+	Fields     []ForeignFieldShape
+	Methods    map[string]ForeignMethodShape
 }
 
 // FieldShape is one record field: its name and resolved type.
@@ -164,6 +189,37 @@ func (c *checker) ReiModule(name string) (*iface.Module, bool) {
 func (c *checker) FFIPackage(name string) (*ffi.Package, bool) {
 	p, ok := c.imports[name]
 	return p, ok
+}
+
+func (c *checker) ForeignType(name string) (ForeignTypeShape, bool) {
+	ft, ok := c.foreignTypes[name]
+	if !ok || ft == nil {
+		return ForeignTypeShape{}, false
+	}
+	shape := ForeignTypeShape{
+		Name:       ft.Name,
+		PkgName:    ft.PkgName,
+		ImportPath: ft.ImportPath,
+		IsStruct:   ft.IsStruct,
+		Methods:    make(map[string]ForeignMethodShape, len(ft.Methods)),
+	}
+	for _, f := range ft.Fields {
+		shape.Fields = append(shape.Fields, ForeignFieldShape{
+			ReiName:    f.ReiName,
+			GoName:     f.GoName,
+			Type:       f.Type,
+			UnoptPtr:   f.UnoptPtr,
+			UnoptSlice: f.UnoptSlice,
+			UnoptErr:   f.UnoptErr,
+			UnoptIface: f.UnoptIface,
+		})
+	}
+	for name, sig := range ft.Methods {
+		if sig != nil && sig.Opaque == "" {
+			shape.Methods[name] = ForeignMethodShape{GoName: sig.GoName, Variadic: sig.Variadic}
+		}
+	}
+	return shape, true
 }
 
 func (c *checker) ResolveType(t surface.Type) types.Type { return c.resolveType(t) }

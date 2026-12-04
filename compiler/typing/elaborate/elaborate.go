@@ -7,7 +7,9 @@ package elaborate
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 
 	"rei.dev/compiler/base/diag"
 	"rei.dev/compiler/syntax/strlit"
@@ -94,8 +96,8 @@ func singleFileExternal(m *surface.Module) map[string]bool {
 // lifting each file with its checker in hand. Every declaration carries its file
 // stem (for the Go-name policy). It composes the existing stateless layers rather
 // than duplicating multi-file logic.
-func ElaboratePackage(files map[string]*surface.Module, externalDeps map[string]*iface.Module, cfg typecheck.LoadConfig) (*core.Module, *iface.Module, error, *diag.Bag) {
-	checked, bag := typecheck.CheckPackage(files, externalDeps, cfg)
+func ElaboratePackageFiles(files map[string]*surface.Module, externalDeps map[string]*iface.Module, cfg typecheck.LoadConfig) (*core.Module, *iface.Module, error, map[string]*diag.Bag) {
+	checked, _ := typecheck.CheckPackage(files, externalDeps, cfg)
 
 	pkg := &core.Module{}
 	var firstErr error
@@ -113,13 +115,71 @@ func ElaboratePackage(files map[string]*surface.Module, externalDeps map[string]
 			firstErr = l.err
 		}
 	}
-	return pkg, checked.Iface, firstErr, bag
+	return pkg, checked.Iface, firstErr, checked.Bags
+}
+
+func ElaboratePackage(files map[string]*surface.Module, externalDeps map[string]*iface.Module, cfg typecheck.LoadConfig) (*core.Module, *iface.Module, error, *diag.Bag) {
+	pkg, pkgIface, firstErr, bags := ElaboratePackageFiles(files, externalDeps, cfg)
+	merged := &diag.Bag{}
+	for _, stem := range sortedStems(bags) {
+		merged.Merge(bags[stem])
+	}
+	return pkg, pkgIface, firstErr, merged
+}
+
+func sortedStems(bags map[string]*diag.Bag) []string {
+	stems := make([]string, 0, len(bags))
+	for s := range bags {
+		stems = append(stems, s)
+	}
+	sort.Strings(stems)
+	return stems
+}
+
+func lastSeg(path string) string {
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		return path[i+1:]
+	}
+	return path
 }
 
 func (l *lifter) module(m *surface.Module) *core.Module {
 	cm := &core.Module{}
 	for _, im := range m.Imports {
-		cm.Imports = append(cm.Imports, core.Import{Path: im.Path, Alias: im.Alias})
+		alias := im.Alias
+		if alias == "" {
+			if unq, err := strconv.Unquote(im.Path); err == nil {
+				if pkg, ok := l.info.FFI[lastSeg(unq)]; ok && pkg.Name != "" {
+					alias = pkg.Name
+				}
+			}
+		}
+		cm.Imports = append(cm.Imports, core.Import{Path: im.Path, Alias: alias})
+	}
+	ffiNames := make([]string, 0, len(l.info.FFI))
+	for name := range l.info.FFI {
+		ffiNames = append(ffiNames, name)
+	}
+	sort.Strings(ffiNames)
+	for _, name := range ffiNames {
+		pkg := l.info.FFI[name]
+		if pkg == nil {
+			continue
+		}
+		typeKeys := make([]string, 0, len(pkg.Types))
+		for k := range pkg.Types {
+			typeKeys = append(typeKeys, k)
+		}
+		sort.Strings(typeKeys)
+		for _, k := range typeKeys {
+			ft := pkg.Types[k]
+			if ft != nil && ft.ImportPath != "" && ft.PkgName != "" {
+				cm.Imports = append(cm.Imports, core.Import{Path: ft.ImportPath, Alias: ft.PkgName})
+			}
+			if ft != nil && ft.IsInterface {
+				cm.Foreign = append(cm.Foreign, core.ForeignType{Name: ft.Name, IsInterface: true})
+			}
+		}
 	}
 	// Every surfaced cross-package rei module — including ones reached only
 	// transitively through a dependency's public signature (e.g. an imported
@@ -127,7 +187,13 @@ func (l *lifter) module(m *surface.Module) *core.Module {
 	// keyed by its Go selector, so translate can qualify `sel.Type` references it
 	// never saw a surface `import` for. Keyed by GoImportPath so it dedups against
 	// the surface imports; siblings (SamePackage) are not Go imports.
-	for _, iface := range l.info.ReiTypeModules {
+	reiModKeys := make([]string, 0, len(l.info.ReiTypeModules))
+	for k := range l.info.ReiTypeModules {
+		reiModKeys = append(reiModKeys, k)
+	}
+	sort.Strings(reiModKeys)
+	for _, k := range reiModKeys {
+		iface := l.info.ReiTypeModules[k]
 		if iface == nil || iface.SamePackage || iface.GoImportPath == "" {
 			continue
 		}
@@ -142,7 +208,8 @@ func (l *lifter) module(m *surface.Module) *core.Module {
 					derives = append(derives, cap)
 				}
 			}
-			ft := core.ForeignType{Name: iface.GoPkgName + "." + ct.Name, IsSum: ct.IsSum, Derives: derives}
+			sort.Strings(derives)
+			ft := core.ForeignType{Name: iface.GoPkgName + "." + ct.Name, IsSum: ct.IsSum, IsInterface: ct.IsInterface, Derives: derives}
 			for _, v := range ct.Variants {
 				cv := core.Variant{Name: v.Name, IsRecord: v.IsRecord}
 				for _, fn := range v.FieldNames {
@@ -166,16 +233,18 @@ func (l *lifter) module(m *surface.Module) *core.Module {
 		cm.Decls = append(cm.Decls, l.extra...)
 		l.extra = nil
 	}
+	cm.Imports = append(cm.Imports, l.foreignImports...)
 	return cm
 }
 
 type lifter struct {
-	r        typecheck.Resolver
-	info     *typecheck.Info
-	err      error
-	stem     string          // current file stem (for file-qualified top-level names)
-	extra    []core.Decl     // associated functions emitted from impl blocks
-	external map[string]bool // external `(stem\x00name)` decls — the facade set (MODULES.md §6)
+	r              typecheck.Resolver
+	info           *typecheck.Info
+	err            error
+	stem           string      // current file stem (for file-qualified top-level names)
+	extra          []core.Decl // associated functions emitted from impl blocks
+	foreignImports []core.Import
+	external       map[string]bool // external `(stem\x00name)` decls — the facade set (MODULES.md §6)
 }
 
 // exportOf is a declaration's Go export level, read from the package's external
@@ -229,8 +298,34 @@ func (l *lifter) decl(d surface.Decl) (core.Decl, error) {
 		return l.interfaceDecl(d), l.err
 	case *surface.UsingDecl:
 		if d.Value != nil {
+			target := l.reexportTarget(d.Value)
+			if sch := l.info.FnScheme[d.Name]; sch != nil && len(sch.Vars) > 0 {
+				if ft, ok := l.zonk(sch.Type).(*types.Fn); ok {
+					tps := l.liftTypeParams(sch)
+					params := make([]core.Param, len(ft.Params))
+					args := make([]core.Expr, len(ft.Params))
+					tyArgs := make([]types.Type, len(tps))
+					for i, tp := range tps {
+						tyArgs[i] = &types.Var{Name: tp.Name}
+					}
+					for i, pt := range ft.Params {
+						pname := fmt.Sprintf("__a%d", i)
+						params[i] = core.Param{Name: pname, Ty: pt}
+						args[i] = &core.Var{Typed: core.Typed{T: pt}, Sym: core.Symbol{Name: pname, Kind: core.SymParam}}
+					}
+					app := &core.App{Typed: core.Typed{T: ft.Result}, Fn: target, Args: args, TyArgs: core.TypeArgs{Args: tyArgs}}
+					return &core.FnDecl{
+						Export:     l.exportOf(d.Name, d.Pub),
+						Name:       d.Name,
+						TypeParams: tps,
+						Params:     params,
+						Result:     ft.Result,
+						Body:       &core.Block{Typed: core.Typed{T: ft.Result}, Result: app},
+					}, l.err
+				}
+			}
 			// `pub using f = sib::item` — a value re-export: `var F = <target>`.
-			return &core.ReexportDecl{Export: l.exportOf(d.Name, d.Pub), Name: d.Name, Target: l.reexportTarget(d.Value)}, l.err
+			return &core.ReexportDecl{Export: l.exportOf(d.Name, d.Pub), Name: d.Name, Target: target}, l.err
 		}
 		a, ok := l.r.Alias(d.Name)
 		if !ok {
@@ -550,13 +645,12 @@ func (l *lifter) stmt(s surface.Stmt) core.Stmt {
 	case *surface.LetStmt:
 		init := l.expr(s.Init)
 		bindT := l.typeOf(s.Init)
-		// A `let x: Dynamic = concrete` boxes the value (FFI.md): make the
-		// coercion explicit so translate emits `any(v)`.
 		if s.Type != nil {
-			if declT := l.zonk(l.r.ResolveType(s.Type)); isDynamic(declT) && !isDynamic(bindT) {
+			declT := l.zonk(l.r.ResolveType(s.Type))
+			if isDynamic(declT) && !isDynamic(bindT) {
 				init = &core.Coerce{Typed: core.Typed{T: declT}, X: init}
-				bindT = declT
 			}
+			bindT = declT
 		}
 		return &core.Let{Mut: s.Mut, Pat: l.pattern(s.Pat, bindT), Init: init}
 	case *surface.AssignStmt:
@@ -585,7 +679,12 @@ func (l *lifter) expr(e surface.Expr) core.Expr {
 	case *surface.Paren:
 		return l.expr(e.X)
 	case *surface.Ascription:
-		return l.expr(e.X) // the annotation is consumed into the value's type
+		inner := l.expr(e.X)
+		ascT := l.typeOf(e)
+		if !types.Equal(ascT, inner.Ty()) {
+			return &core.Coerce{Typed: core.Typed{T: ascT}, X: inner}
+		}
+		return inner
 	case *surface.UnsafeExpr:
 		return l.expr(e.Body)
 	case *surface.Downcast:
@@ -594,7 +693,11 @@ func (l *lifter) expr(e surface.Expr) core.Expr {
 		if c, ok := dt.(*types.Con); ok && c.Name == "Option" && len(c.Args) == 1 {
 			target = c.Args[0]
 		}
-		return &core.Downcast{Typed: core.Typed{T: dt}, Target: target, X: l.expr(e.X)}
+		x := l.expr(e.X)
+		if !isDynamic(x.Ty()) {
+			x = &core.Coerce{Typed: core.Typed{T: types.Dynamic}, X: x}
+		}
+		return &core.Downcast{Typed: core.Typed{T: dt}, Target: target, X: x}
 	case *surface.Pipe:
 		if d, ok := l.info.Pipes[e]; ok {
 			return l.expr(d) // the checker desugared `x |> f(ā)` to the call f(x, ā)
@@ -639,7 +742,19 @@ func (l *lifter) expr(e surface.Expr) core.Expr {
 		if v := l.methodValue(e); v != nil {
 			return v // `Type.method` as a first-class value
 		}
-		return &core.Select{Typed: core.Typed{T: l.typeOf(e)}, Recv: l.base(e.Recv), Name: e.Name}
+		recv := l.base(e.Recv)
+		goName := ""
+		if c, ok := recv.Ty().(*types.Con); ok {
+			if ft, ok := l.r.ForeignType(c.Name); ok && ft.IsStruct {
+				for _, ff := range ft.Fields {
+					if ff.ReiName == e.Name {
+						goName = ff.GoName
+						break
+					}
+				}
+			}
+		}
+		return &core.Select{Typed: core.Typed{T: l.typeOf(e)}, Recv: recv, Name: e.Name, GoName: goName}
 	case *surface.Constructor:
 		return l.constructor(e)
 	case *surface.MatchExpr:
@@ -831,8 +946,8 @@ func (l *lifter) methodCall(e *surface.MethodCall) core.Expr {
 			return l.debugCall(e)
 		}
 		switch id.Name {
-		case "slice", "map", "chan", "option", "result":
-			return l.moduleCall(id.Name, e) // inlined reilib_ primitives / combinators
+		case "slice", "string", "map", "chan", "option", "result":
+			return l.moduleCall(id.Name, e)
 		}
 		// A rei-module call: a same-package sibling (`stem::fn`) is a plain top-level
 		// call; a cross-package one (`pkg::fn`, including the shipped `list` library) is
@@ -906,9 +1021,32 @@ func (l *lifter) methodCall(e *surface.MethodCall) core.Expr {
 		l.fail("static/associated call %s::%s not resolved", owner, e.Name)
 		return l.unit()
 	}
+	return l.dispatchOrForeignMethod(e)
+}
+
+func (l *lifter) dispatchOrForeignMethod(e *surface.MethodCall) core.Expr {
+	recv := l.expr(e.Recv)
+	baseTy := recv.Ty()
+	if ref, ok := baseTy.(*types.Ref); ok {
+		baseTy = ref.Elem
+	}
+	if c, ok := baseTy.(*types.Con); ok {
+		if ft, ok := l.r.ForeignType(c.Name); ok {
+			if sig, ok := ft.Methods[e.Name]; ok {
+				return &core.ForeignCall{
+					Typed:    core.Typed{T: l.typeOf(e)},
+					Path:     ft.ImportPath,
+					Recv:     recv,
+					GoName:   sig.GoName,
+					Args:     l.exprs(e.Args),
+					Variadic: sig.Variadic,
+				}
+			}
+		}
+	}
 	return &core.Dispatch{
 		Typed:  core.Typed{T: l.typeOf(e)},
-		Recv:   l.expr(e.Recv),
+		Recv:   recv,
 		Method: e.Name,
 		Args:   l.exprs(e.Args),
 		TyArgs: l.tyArgs(l.info.CallTypeArgs[e]),
@@ -929,6 +1067,14 @@ func (l *lifter) debugCall(e *surface.MethodCall) core.Expr {
 	params := make([]types.Type, len(args))
 	for i, a := range args {
 		params[i] = a.Ty()
+	}
+	if e.Name == "abort" {
+		retT := l.typeOf(e)
+		fn := &core.Var{
+			Typed: core.Typed{T: &types.Fn{Params: params, Result: retT}},
+			Sym:   core.Symbol{Name: "debug.abort", Kind: core.SymBuiltin},
+		}
+		return &core.App{Typed: core.Typed{T: retT}, Fn: fn, Args: args}
 	}
 	fn := &core.Var{
 		Typed: core.Typed{T: &types.Fn{Params: params, Result: types.Unit}},
@@ -1068,18 +1214,23 @@ func (l *lifter) variantDef(ref *typecheck.ConRef) (typecheck.VariantShape, bool
 // its shared free function (self-first), an associated function its free
 // function; both carry instantiation type args when generic.
 func (l *lifter) pathMember(e *surface.FieldAccess) core.Expr {
-	// `pkg::name` referencing a surfaced foreign constant or package var: the
-	// qualified Go identifier `pkg.GoName` (FFI.md).
 	if id, ok := e.Recv.(*surface.Ident); ok {
 		if pkg, ok := l.r.FFIPackage(id.Name); ok {
 			if v := pkg.Values[e.Name]; v != nil {
-				return &core.Var{Typed: core.Typed{T: l.typeOf(e)}, Sym: core.Symbol{Module: pkg.Path, Stem: pkg.Name, Name: v.GoName, Kind: core.SymCrossPkg}}
+				return &core.Var{Typed: core.Typed{T: l.typeOf(e)}, Sym: core.Symbol{Module: pkg.Path, Stem: pkg.Name, Name: v.GoName, Kind: core.SymForeign}}
 			}
 		}
+		if mod, ok := l.r.ReiModule(id.Name); ok {
+			sym := core.Symbol{Name: e.Name, Stem: id.Name, Kind: core.SymTopFn}
+			if !mod.SamePackage {
+				sym = core.Symbol{Module: mod.GoImportPath, Stem: mod.GoPkgName, Name: e.Name, Kind: core.SymCrossPkg}
+			}
+			return &core.Var{Typed: core.Typed{T: l.typeOf(e)}, TyArgs: l.tyArgs(l.info.CallTypeArgs[e]), Sym: sym}
+		}
+		if typecheck.IsPreludeModule(id.Name) {
+			return &core.Var{Typed: core.Typed{T: l.typeOf(e)}, TyArgs: l.tyArgs(l.info.CallTypeArgs[e]), Sym: core.Symbol{Name: id.Name + "." + e.Name, Kind: core.SymBuiltin}}
+		}
 	}
-	// `Type::method` as a value uses the SAME lowering as the `.` form (methodValue):
-	// an associated function is its free function, an instance method η-expands to a
-	// receiver-first closure — uniform for records and ADTs (no ADT-only reiM_ name).
 	if v := l.methodValue(e); v != nil {
 		return v
 	}
@@ -1090,27 +1241,60 @@ func (l *lifter) pathMember(e *surface.FieldAccess) core.Expr {
 func (l *lifter) recordLit(e *surface.RecordLit) core.Expr {
 	recTy := l.typeOf(e)
 	rec := &core.Record{Typed: core.Typed{T: recTy}}
+	var fStruct *typecheck.ForeignTypeShape
+	if c, ok := recTy.(*types.Con); ok {
+		if ft, ok := l.r.ForeignType(c.Name); ok && ft.IsStruct {
+			fStruct = &ft
+			if ft.ImportPath != "" {
+				l.foreignImports = append(l.foreignImports, core.Import{Path: ft.ImportPath, Alias: ft.PkgName})
+			}
+		}
+	}
 	for _, fi := range e.Fields {
+		var goName string
+		var unopt core.FieldUnopt
+		if fStruct != nil {
+			for _, ff := range fStruct.Fields {
+				if ff.ReiName == fi.Name {
+					goName = ff.GoName
+					if ff.UnoptPtr {
+						unopt = core.UnoptPtr
+					} else if ff.UnoptSlice {
+						unopt = core.UnoptPtrSlice
+					} else if ff.UnoptErr || ff.UnoptIface {
+						unopt = core.UnoptVal
+					}
+					break
+				}
+			}
+		}
 		if fi.Value == nil {
-			// punned `{ x }`: the value is the in-scope variable x, typed as the field.
 			rec.Fields = append(rec.Fields, core.FieldInit{
-				Name:  fi.Name,
-				Value: &core.Var{Typed: core.Typed{T: l.recordFieldType(recTy, fi.Name)}, Sym: core.Symbol{Name: fi.Name, Kind: core.SymLocal}},
+				Name:   fi.Name,
+				GoName: goName,
+				Unopt:  unopt,
+				Value:  &core.Var{Typed: core.Typed{T: l.recordFieldType(recTy, fi.Name)}, Sym: core.Symbol{Name: fi.Name, Kind: core.SymLocal}},
 			})
 			continue
 		}
-		rec.Fields = append(rec.Fields, core.FieldInit{Name: fi.Name, Value: l.expr(fi.Value)})
+		rec.Fields = append(rec.Fields, core.FieldInit{Name: fi.Name, GoName: goName, Unopt: unopt, Value: l.expr(fi.Value)})
 	}
 	return rec
 }
 
-// recordFieldType resolves a record type's field type (for punned fields).
 func (l *lifter) recordFieldType(recTy types.Type, field string) types.Type {
 	if c, ok := recTy.(*types.Con); ok {
 		if def, ok := l.r.Record(c.Name); ok {
 			for _, f := range def.Fields {
 				if f.Name == field {
 					return l.zonk(f.Type)
+				}
+			}
+		}
+		if ft, ok := l.r.ForeignType(c.Name); ok && ft.IsStruct {
+			for _, ff := range ft.Fields {
+				if ff.ReiName == field {
+					return l.zonk(ff.Type)
 				}
 			}
 		}

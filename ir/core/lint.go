@@ -58,6 +58,9 @@ func ModuleEnv(m *Module) *VariantSet {
 		if sb, ok := td.Body.(*SumBody); ok {
 			for _, v := range sb.Variants {
 				env.Add(td.Name, v.Name)
+				if td.Stem != "" {
+					env.Add(td.Stem+"."+td.Name, v.Name)
+				}
 			}
 		}
 	}
@@ -301,7 +304,12 @@ func (l *linter) expr(e Expr) {
 		}
 		l.expr(e.X)
 	case *Coerce:
-		l.expr(e.X) // the target is the node's own type, already checked by l.typedNode above
+		l.expr(e.X)
+	case *ForeignCall:
+		if e.Recv != nil {
+			l.expr(e.Recv)
+		}
+		l.exprs(e.Args)
 	case *Block:
 		l.g.push()
 		for _, s := range e.Stmts {

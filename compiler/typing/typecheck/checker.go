@@ -815,7 +815,7 @@ func (c *checker) checkExpr(e surface.Expr, expected types.Type) {
 		// A numeric literal adapts to any expected numeric width: Go emits int/float
 		// literals as untyped constants, so `f(3)` targets an Int64 parameter
 		// directly. Genuine (non-literal) width mismatches still fail to unify below.
-		if numericLitFits(e, expected) {
+		if c.numericLitFits(e, expected) {
 			c.record(e, types.Force(expected))
 			return
 		}
@@ -824,15 +824,48 @@ func (c *checker) checkExpr(e surface.Expr, expected types.Type) {
 			c.checkConstructorDot(e, expected)
 			return
 		}
+		if e.Con.Type == nil {
+			if bc, ok := bareConstructors[e.Con.Name]; ok {
+				if con, ok := types.Force(expected).(*types.Con); ok && con.Name == bc.adt {
+					adt := c.adts[bc.adt]
+					vd, _ := adt.variant(bc.variant)
+					if e.HasParens || len(e.Args) > 0 || e.Fields != nil || len(vd.fields) == 0 {
+						c.applyConstructor(e, adt, vd, con.Args)
+						return
+					}
+				}
+			}
+		} else {
+			key := c.adtKey(e.Con.Type)
+			if adt, ok := c.adts[key]; ok {
+				if vd, ok := adt.variant(e.Con.Name); ok {
+					if con, ok := types.Force(expected).(*types.Con); ok && con.Name == adt.name {
+						if e.HasParens || len(e.Args) > 0 || e.Fields != nil || len(vd.fields) == 0 {
+							c.applyConstructor(e, adt, vd, con.Args)
+							return
+						}
+					}
+				}
+			}
+		}
 	}
 	got := c.synthExpr(e)
-	if c.coercesToInterface(got, expected) {
-		return // a concrete value used where an interface it implements is expected
+	if c.coercesToSharedRef(got, expected) || c.coercesToInterface(got, expected) {
+		return
 	}
 	if err := types.Unify(expected, got); err != nil {
 		start, _ := e.Span()
 		c.bag.Errorf(start, "%s", err)
 	}
+}
+
+func (c *checker) coercesToSharedRef(got, expected types.Type) bool {
+	gRef, ok1 := types.Force(got).(*types.Ref)
+	eRef, ok2 := types.Force(expected).(*types.Ref)
+	if !ok1 || !ok2 || !gRef.Mut || eRef.Mut {
+		return false
+	}
+	return types.Unify(eRef.Elem, gRef.Elem) == nil
 }
 
 // coercesToInterface reports whether a value of type `got` may be used where an
@@ -949,6 +982,38 @@ func (c *checker) synthField(e *surface.FieldAccess) types.Type {
 		len(con.Args) == 0 && len(con.Fields) == 0 &&
 		(c.records[con.Con.Name] != nil || c.adts[con.Con.Name] != nil) {
 		return c.synthStaticMemberValue(con.Con.Name, e)
+	}
+	if e.Path {
+		if id, ok := e.Recv.(*surface.Ident); ok {
+			if dep := c.reiModules[id.Name]; dep != nil {
+				if sch, ok := dep.Funcs[e.Name]; ok {
+					qsch := newImporter(dep.LocalTypeNames(), dep.GoPkgName).scheme(sch)
+					inst, targs := c.instantiateArgs(qsch, posOf(e))
+					if len(targs) > 0 {
+						c.info.CallTypeArgs[e] = targs
+					}
+					return inst
+				}
+				c.bag.Errorf(posOf(e), "module %q has no exported function %q", dep.GoPkgName, e.Name)
+				return c.fresh()
+			}
+			if isModule(id.Name) {
+				if sch, ok := c.moduleFn(id.Name, e.Name); ok {
+					inst, targs := c.instantiateArgs(sch, posOf(e))
+					if len(targs) > 0 {
+						c.info.CallTypeArgs[e] = targs
+					}
+					return inst
+				}
+			}
+			if pkg := c.imports[id.Name]; pkg != nil {
+				if v, ok := pkg.Values[e.Name]; ok {
+					return v.Type
+				}
+				c.bag.Errorf(posOf(e), "package %q has no exported value %q (or its type is unsupported)", pkg.Path, e.Name)
+				return c.fresh()
+			}
+		}
 	}
 	// `pkg.name` where pkg is an imported Go package and name is a surfaced
 	// constant or var is a foreign value reference, not a record field.
@@ -1080,9 +1145,11 @@ func (c *checker) checkOneFieldInit(fi *surface.FieldInit, def *recordDef, sub m
 	}
 	// Field-punning shorthand `{ x }` ≡ `{ x: x }`.
 	if b, found := c.lookup(fi.Name); found {
-		if err := types.Unify(want, b.typ); err != nil {
-			start, _ := fi.Span()
-			c.bag.Errorf(start, "%s", err)
+		if !c.coercesToSharedRef(b.typ, want) && !c.coercesToInterface(b.typ, want) {
+			if err := types.Unify(want, b.typ); err != nil {
+				start, _ := fi.Span()
+				c.bag.Errorf(start, "%s", err)
+			}
 		}
 	} else {
 		start, _ := fi.Span()
@@ -1201,12 +1268,12 @@ func pipeDesugar(p *surface.Pipe) surface.Expr {
 		n.NewSpanInto(start, end)
 		return n
 	case *surface.MethodCall:
-		n := &surface.MethodCall{Recv: r.Recv, Name: r.Name, Args: prepend(r.Args)}
+		n := &surface.MethodCall{Recv: r.Recv, Name: r.Name, Args: prepend(r.Args), Path: r.Path}
 		n.NewSpanInto(start, end)
 		return n
 	case *surface.FieldAccess:
 		// `x |> recv.name` (point-free) ⇝ `recv.name(x)`.
-		n := &surface.MethodCall{Recv: r.Recv, Name: r.Name, Args: []surface.Expr{p.Left}}
+		n := &surface.MethodCall{Recv: r.Recv, Name: r.Name, Args: []surface.Expr{p.Left}, Path: r.Path}
 		n.NewSpanInto(start, end)
 		return n
 	default:

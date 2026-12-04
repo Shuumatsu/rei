@@ -42,15 +42,11 @@ func CheckFile(m *surface.Module, reiDeps map[string]*iface.Module, cfg LoadConf
 type CheckedPackage struct {
 	Stems    []string
 	Files    map[string]*CheckedFile
+	Bags     map[string]*diag.Bag
 	Iface    *iface.Module
 	External map[string]bool
 }
 
-// CheckPackage runs the two-pass, sibling-aware check across all `.rei` files of
-// a directory and returns each file's resolved model plus the package interface
-// and facade set. Pass 1 computes each file's exported interface (siblings not
-// yet surfaced) and resolves re-exports; pass 2 checks each file's bodies with
-// its siblings surfaced. The elaborator lifts each file from the result.
 func CheckPackage(files map[string]*surface.Module, externalDeps map[string]*iface.Module, cfg LoadConfig) (*CheckedPackage, *diag.Bag) {
 	bag := &diag.Bag{}
 	stems := sortedMapKeys(files)
@@ -59,7 +55,6 @@ func CheckPackage(files map[string]*surface.Module, externalDeps map[string]*ifa
 		siblingSet[s] = true
 	}
 
-	// Pass 1 — each file's interface (siblings not yet surfaced).
 	ifaces := make(map[string]*iface.Module, len(files))
 	for _, stem := range stems {
 		c := newChecker(&diag.Bag{}, externalDeps)
@@ -71,14 +66,14 @@ func CheckPackage(files map[string]*surface.Module, externalDeps map[string]*ifa
 		iface.GoPkgName, iface.SamePackage = stem, true
 		ifaces[stem] = iface
 	}
-	resolveValueReexports(stems, files, ifaces)
-	resolveTypeReexports(files, ifaces)
-	pkgIface, external := packageInterface(ifaces)
-
-	// Pass 2 — check each file's bodies with siblings surfaced.
-	checked := &CheckedPackage{Stems: stems, Files: make(map[string]*CheckedFile, len(files)), Iface: pkgIface, External: external}
+	checked := &CheckedPackage{
+		Stems: stems,
+		Files: make(map[string]*CheckedFile, len(files)),
+		Bags:  make(map[string]*diag.Bag, len(files)),
+	}
 	for _, stem := range stems {
-		c := newChecker(bag, externalDeps)
+		fbag := &diag.Bag{}
+		c := newChecker(fbag, externalDeps)
 		c.dir, c.loader = cfg.Dir, cfg.Loader
 		c.registerPrelude()
 		for _, sib := range stems {
@@ -91,7 +86,17 @@ func CheckPackage(files map[string]*surface.Module, externalDeps map[string]*ifa
 		c.validateConstraints()
 		c.validateDerives(files[stem])
 		c.check(files[stem])
+		iface := c.exportedIface(files[stem])
+		iface.GoPkgName, iface.SamePackage = stem, true
+		ifaces[stem] = iface
 		checked.Files[stem] = &CheckedFile{R: c, Info: c.info}
+		checked.Bags[stem] = fbag
+		bag.Merge(fbag)
 	}
+	resolveValueReexports(stems, files, ifaces)
+	resolveTypeReexports(files, ifaces)
+	pkgIface, external := packageInterface(ifaces)
+	checked.Iface = pkgIface
+	checked.External = external
 	return checked, bag
 }

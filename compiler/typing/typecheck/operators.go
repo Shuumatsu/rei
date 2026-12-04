@@ -90,9 +90,35 @@ func isNumericLit(l *surface.Literal) bool {
 // built-in numeric constraint, so a type variable cannot be accepted: that would
 // emit `x + y` on a Go type parameter, which the Go compiler rejects. Any integer
 // width (Int8…Uint64, Byte) or float width (Float32/Float) is accepted.
+func (c *checker) isIntegralType(t types.Type) bool {
+	t = types.Force(t)
+	if types.IsIntegral(t) {
+		return true
+	}
+	if con, ok := t.(*types.Con); ok && len(con.Args) == 0 {
+		if ft := c.foreignTypes[con.Name]; ft != nil && ft.IsIntegral {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *checker) isFloatingType(t types.Type) bool {
+	t = types.Force(t)
+	if types.IsFloating(t) {
+		return true
+	}
+	if con, ok := t.(*types.Con); ok && len(con.Args) == 0 {
+		if ft := c.foreignTypes[con.Name]; ft != nil && ft.IsFloating {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *checker) requireNumeric(e surface.Expr, t types.Type) {
 	t = types.Force(t)
-	if types.IsIntegral(t) || types.IsFloating(t) {
+	if c.isIntegralType(t) || c.isFloatingType(t) {
 		return
 	}
 	start, _ := e.Span()
@@ -109,7 +135,7 @@ func (c *checker) requireNumeric(e surface.Expr, t types.Type) {
 // variable is rejected rather than silently accepted.
 func (c *checker) requireIntegral(e surface.Expr, t types.Type) {
 	t = types.Force(t)
-	if types.IsIntegral(t) {
+	if c.isIntegralType(t) {
 		return
 	}
 	start, _ := e.Span()
@@ -158,12 +184,12 @@ func (c *checker) synthUnary(e *surface.Unary) types.Type {
 // numericLitFits reports whether a numeric literal can directly take the expected
 // base numeric type. Go renders int/float literals as untyped constants, so a
 // literal is valid at any same-class width without an explicit conversion.
-func numericLitFits(l *surface.Literal, expected types.Type) bool {
+func (c *checker) numericLitFits(l *surface.Literal, expected types.Type) bool {
 	switch l.Kind {
 	case surface.LitInt:
-		return types.IsIntegral(expected)
+		return c.isIntegralType(expected)
 	case surface.LitFloat:
-		return types.IsFloating(expected)
+		return c.isFloatingType(expected)
 	}
 	return false
 }

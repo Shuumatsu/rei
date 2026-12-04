@@ -69,3 +69,74 @@ func TestWorkspaceSourceDependencyCycle(t *testing.T) {
 		t.Fatalf("expected workspace cycle diagnostic, got:\n%s", got)
 	}
 }
+
+func TestCrossPackageInterfaceAndDeriveOrd(t *testing.T) {
+	root := t.TempDir()
+	libDir := filepath.Join(root, "lib")
+	appDir := filepath.Join(root, "app")
+	mustMkdir(t, libDir)
+	mustMkdir(t, appDir)
+
+	mustWrite(t, filepath.Join(root, "go.mod"), "module example.com/cross\n\ngo 1.27\n")
+	mustWrite(t, filepath.Join(libDir, "item.rei"), `pub type Key = | Alpha(Int) | Beta(Int) derive(Eq, Ord)
+
+pub interface Scorer<k> {
+	fn score(&self, key: k) -> Int
+}
+`)
+	mustWrite(t, filepath.Join(libDir, "package.rei"), `pub using Key = item::Key
+pub using Scorer = item::Scorer
+`)
+
+	mustWrite(t, filepath.Join(appDir, "main.rei"), `import "example.com/cross/lib"
+
+type FixedScorer = { bonus: Int }
+type MultScorer = { factor: Int }
+
+impl FixedScorer {
+	fn score(&self, key: lib::Key) -> Int {
+		match key {
+			.Alpha(n) -> n + self.bonus,
+			.Beta(n) -> n + self.bonus * 2
+		}
+	}
+}
+
+impl MultScorer {
+	fn score(&self, key: lib::Key) -> Int {
+		match key {
+			.Alpha(n) -> n * self.factor,
+			.Beta(n) -> n * self.factor * 2
+		}
+	}
+}
+
+fn eval_with(s: sc, k1: lib::Key, k2: lib::Key) -> Int where sc: lib::Scorer<lib::Key> {
+	let chosen = if k1 < k2 { k1 } else { k2 };
+	s.score(chosen)
+}
+
+fn main() -> Unit {
+	let a = lib::Key::Alpha(10);
+	let b = lib::Key::Beta(5);
+	let mut boxed: lib::Scorer<lib::Key> = FixedScorer { bonus: 3 };
+	let r1 = boxed.score(a);
+	boxed = MultScorer { factor: 4 };
+	let r2 = boxed.score(b);
+	let r3 = eval_with(FixedScorer { bonus: 7 }, b, a);
+	if r1 != 13 || r2 != 40 || r3 != 17 {
+		debug::abort("unexpected cross-package interface / Ord result")
+	} else {
+		()
+	}
+}
+`)
+
+	code, pr, err := RunProject(context.Background(), appDir)
+	if err != nil {
+		t.Fatalf("RunProject error: %v", err)
+	}
+	if code != 0 || ProjectHasErrors(pr) {
+		t.Fatalf("RunProject failed (code=%d):\n%s", code, RenderProjectDiagnostics(pr))
+	}
+}

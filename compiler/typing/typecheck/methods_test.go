@@ -199,4 +199,21 @@ func TestMutSelfNeedsMutableReceiver(t *testing.T) {
 	if got := checkSrc(t, src); !strings.Contains(got, "mutable place") {
 		t.Errorf("expected a &mut-self receiver error on an immutable binding, got: %q", got)
 	}
+
+	sharedRefSrc := "type C = { n: Int }\nimpl C { fn bump(&mut self) -> Unit { self.n = self.n + 1; } }\n" +
+		"fn f(r: &C) -> Unit { r.bump() }"
+	if got := checkSrc(t, sharedRefSrc); !strings.Contains(got, "immutable reference") {
+		t.Errorf("expected a &mut-self receiver error on a shared &C reference, got: %q", got)
+	}
+
+	mutRefSrc := "type C = { n: Int }\nimpl C { fn bump(&mut self) -> Unit { self.n = self.n + 1; } }\n" +
+		"fn f(r: &mut C) -> Unit { r.bump() }"
+	if got := checkSrc(t, mutRefSrc); got != "" {
+		t.Errorf("expected &mut C receiver to satisfy &mut self, got: %q", got)
+	}
+
+	varBoundSharedRef := "interface Bump { fn bump(&mut self) -> Unit }\nfn f(r: &b) -> Unit where b: Bump { r.bump() }"
+	if got := checkSrc(t, varBoundSharedRef); !strings.Contains(got, "immutable reference") {
+		t.Errorf("expected type-variable &mut-self check to reject shared &b, got: %q", got)
+	}
 }

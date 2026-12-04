@@ -169,10 +169,11 @@ func ParamNames(ps []Param) []string {
 // declared type: the variant structure needed to construct and match it, and the
 // derived capabilities that affect expression lowering.
 type CodegenType struct {
-	Name     string
-	IsSum    bool
-	Derives  map[string]bool
-	Variants []CodegenVariant
+	Name        string
+	IsSum       bool
+	IsInterface bool
+	Derives     map[string]bool
+	Variants    []CodegenVariant
 }
 
 // CodegenVariant is one variant's codegen view.
@@ -186,7 +187,7 @@ type CodegenVariant struct {
 // name order per kind. Records carry no variant structure, but their derived
 // capabilities still affect lowering.
 func (m *Module) CodegenTypes() []CodegenType {
-	out := make([]CodegenType, 0, len(m.ADTs)+len(m.Records))
+	out := make([]CodegenType, 0, len(m.ADTs)+len(m.Records)+len(m.Interfaces))
 	for _, name := range sortedMapKeys(m.ADTs) {
 		a := m.ADTs[name]
 		ct := CodegenType{Name: name, IsSum: true, Derives: a.Derives}
@@ -197,6 +198,9 @@ func (m *Module) CodegenTypes() []CodegenType {
 	}
 	for _, name := range sortedMapKeys(m.Records) {
 		out = append(out, CodegenType{Name: name, Derives: m.Records[name].Derives})
+	}
+	for _, name := range sortedMapKeys(m.Interfaces) {
+		out = append(out, CodegenType{Name: name, IsInterface: true})
 	}
 	return out
 }

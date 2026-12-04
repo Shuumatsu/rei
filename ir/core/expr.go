@@ -113,12 +113,11 @@ type Index struct {
 	Index Expr
 }
 
-// Select is value projection `recv.name` (records and foreign structs). The
-// surface `::` path flag is resolved away — a path member is a Var/Dispatch.
 type Select struct {
 	Typed
-	Recv Expr
-	Name string
+	Recv   Expr
+	Name   string
+	GoName string
 }
 
 // TupleField is positional tuple projection `recv.0`.
@@ -196,14 +195,11 @@ type Coerce struct {
 	X Expr
 }
 
-// ForeignCall is a call into an imported Go package (FFI.md): the raw Go
-// call `Sel.GoName(Args)` marshaled into the node's rei result type (nil-safety
-// wrapping of pointers/errors, tuple packing of multi-returns). Path is the Go
-// import path to add; Variadic passes trailing args straight into a Go variadic.
 type ForeignCall struct {
 	Typed
 	Path     string
 	Sel      string
+	Recv     Expr
 	GoName   string
 	Args     []Expr
 	Variadic bool

@@ -43,6 +43,7 @@ const (
 	SymCtor                // a nullary constructor used as a value
 	SymBuiltin             // a built-in value
 	SymCrossPkg            // a function imported from another rei package
+	SymForeign
 )
 
 // Symbol is a resolved value name. For a local or same-package name Module is "" and Stem
@@ -192,10 +193,20 @@ type Field struct {
 	Ty   types.Type
 }
 
-// FieldInit is one field of a record literal or update.
+type FieldUnopt uint8
+
+const (
+	UnoptNone FieldUnopt = iota
+	UnoptPtr
+	UnoptPtrSlice
+	UnoptVal
+)
+
 type FieldInit struct {
-	Name  string
-	Value Expr
+	Name   string
+	GoName string
+	Value  Expr
+	Unopt  FieldUnopt
 }
 
 // FieldPat is one field of a record/record-variant pattern; Pat is nil for the

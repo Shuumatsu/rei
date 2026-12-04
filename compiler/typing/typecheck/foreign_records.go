@@ -62,9 +62,11 @@ func (c *checker) synthForeignRecordLit(e *surface.RecordLit, ft *ffi.ForeignTyp
 			c.checkExpr(fi.Value, ff.Type)
 		default: // field-punning `{ f }` ≡ `{ f: f }`
 			if b, found := c.lookup(fi.Name); found {
-				if err := types.Unify(ff.Type, b.typ); err != nil {
-					start, _ := fi.Span()
-					c.bag.Errorf(start, "%s", err)
+				if !c.coercesToSharedRef(b.typ, ff.Type) && !c.coercesToInterface(b.typ, ff.Type) {
+					if err := types.Unify(ff.Type, b.typ); err != nil {
+						start, _ := fi.Span()
+						c.bag.Errorf(start, "%s", err)
+					}
 				}
 			} else {
 				start, _ := fi.Span()

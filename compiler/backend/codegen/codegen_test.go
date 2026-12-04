@@ -249,9 +249,9 @@ fn less(a: Shape, b: Shape) -> Bool { a < b }
 fn main() -> Unit { print_int(0) }`)
 	for _, want := range []string{
 		"func reiRank_Shape(s Shape) int",         // variant rank
-		"func reiCmp_Shape(a Shape, b Shape) int", // comparator
+		"func ReiCmp_Shape(a Shape, b Shape) int", // comparator
 		"cmp.Compare(",           // field/rank comparison
-		"reiCmp_Shape(a, b) < 0", // `<` lowered through the comparator
+		"ReiCmp_Shape(a, b) < 0", // `<` lowered through the comparator
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("want emitted Go to contain %q, got:\n%s", want, out)

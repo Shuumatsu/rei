@@ -5,6 +5,7 @@ import (
 
 	"rei.dev/iface"
 	"rei.dev/surface"
+	"rei.dev/types"
 )
 
 // packageInterface assembles a package's external interface — what another package
@@ -75,30 +76,24 @@ func resolveValueReexports(stems []string, files map[string]*surface.Module, ifa
 	}
 }
 
-// resolveTypeReexports promotes each `package.rei` type re-export `pub using T =
-// sib::T` from the opaque alias `exportedIface` recorded in pass 1 to the
-// sibling's full record/ADT/interface definition (and its methods), keyed by the
-// external name T. This is what makes a re-exported type structurally usable by
-// an importer (construct/destructure), per MODULES.md §6.2 — the type analogue of
-// resolveValueReexports. A parameterized or structural `using` (e.g.
-// `using Parser<a> = fn(…)`) is a genuine transparent alias and is left untouched.
 func resolveTypeReexports(files map[string]*surface.Module, ifaces map[string]*iface.Module) {
 	pkg, root := files["package"], ifaces["package"]
 	if pkg == nil || root == nil {
 		return
 	}
+	sibToRoot := map[string]string{}
 	for _, d := range pkg.Decls {
 		u, ok := d.(*surface.UsingDecl)
-		if !ok || u.Value != nil { // value re-export: resolveValueReexports
+		if !ok || u.Value != nil {
 			continue
 		}
 		nt, ok := u.Type.(*surface.NamedType)
 		if !ok || nt.Module == "" || len(nt.Args) > 0 {
-			continue // not a bare `sib::T` — a real transparent alias
+			continue
 		}
 		src := ifaces[nt.Module]
 		if src == nil {
-			continue // not a sibling file (a re-export of an imported package's type)
+			continue
 		}
 		switch {
 		case src.ADTs[nt.Name] != nil:
@@ -110,10 +105,108 @@ func resolveTypeReexports(files map[string]*surface.Module, ifaces map[string]*i
 		default:
 			continue
 		}
-		if m := src.Methods[nt.Name]; m != nil { // a re-exported type carries its methods
+		sibToRoot[nt.Module+"."+nt.Name] = u.Name
+		if m := src.Methods[nt.Name]; m != nil {
 			root.Methods[u.Name] = m
 		}
-		delete(root.Aliases, u.Name) // it was mis-filed as an alias in pass 1
+		delete(root.Aliases, u.Name)
+	}
+	if len(sibToRoot) > 0 {
+		rewriteIfaceSiblingTypes(root, sibToRoot)
+	}
+}
+
+func rewriteIfaceSiblingTypes(m *iface.Module, sibToRoot map[string]string) {
+	rw := func(t types.Type) types.Type { return rewriteTypeCon(t, sibToRoot) }
+	rwCons := func(cs []*types.Con) []*types.Con {
+		for i, c := range cs {
+			if rc, ok := rw(c).(*types.Con); ok {
+				cs[i] = rc
+			}
+		}
+		return cs
+	}
+	rwParams := func(ps []iface.Param) {
+		for i := range ps {
+			ps[i].Bounds = rwCons(ps[i].Bounds)
+		}
+	}
+	for _, a := range m.ADTs {
+		rwParams(a.Params)
+		for i := range a.Variants {
+			for j, f := range a.Variants[i].Fields {
+				a.Variants[i].Fields[j] = rw(f)
+			}
+		}
+	}
+	for _, r := range m.Records {
+		rwParams(r.Params)
+		for i := range r.Fields {
+			r.Fields[i].Type = rw(r.Fields[i].Type)
+		}
+	}
+	for _, d := range m.Interfaces {
+		rwParams(d.Params)
+		d.Embeds = rwCons(d.Embeds)
+		for _, meth := range d.Methods {
+			for i, p := range meth.Params {
+				meth.Params[i] = rw(p)
+			}
+			meth.Result = rw(meth.Result)
+		}
+	}
+	for _, al := range m.Aliases {
+		rwParams(al.Params)
+		al.Target = rw(al.Target)
+	}
+	for _, sch := range m.Funcs {
+		rwParams(sch.Params)
+		sch.Type = rw(sch.Type)
+	}
+	for _, ms := range m.Methods {
+		for _, meth := range ms {
+			for i, p := range meth.Params {
+				meth.Params[i] = rw(p)
+			}
+			meth.Result = rw(meth.Result)
+		}
+	}
+}
+
+func rewriteTypeCon(t types.Type, sibToRoot map[string]string) types.Type {
+	switch t := t.(type) {
+	case *types.Con:
+		name := t.Name
+		if r, ok := sibToRoot[name]; ok {
+			name = r
+		}
+		if len(t.Args) == 0 {
+			if name == t.Name {
+				return t
+			}
+			return &types.Con{Name: name}
+		}
+		args := make([]types.Type, len(t.Args))
+		for i, a := range t.Args {
+			args[i] = rewriteTypeCon(a, sibToRoot)
+		}
+		return &types.Con{Name: name, Args: args}
+	case *types.Fn:
+		ps := make([]types.Type, len(t.Params))
+		for i, p := range t.Params {
+			ps[i] = rewriteTypeCon(p, sibToRoot)
+		}
+		return &types.Fn{Params: ps, Result: rewriteTypeCon(t.Result, sibToRoot)}
+	case *types.Ref:
+		return &types.Ref{Mut: t.Mut, Elem: rewriteTypeCon(t.Elem, sibToRoot)}
+	case *types.Tuple:
+		es := make([]types.Type, len(t.Elems))
+		for i, e := range t.Elems {
+			es[i] = rewriteTypeCon(e, sibToRoot)
+		}
+		return &types.Tuple{Elems: es}
+	default:
+		return t
 	}
 }
 

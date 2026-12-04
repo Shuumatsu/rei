@@ -139,6 +139,32 @@ func (c *checker) moduleFn(module, name string) (*types.Scheme, bool) {
 	case "slice.len":
 		a := &types.Var{Name: "a"}
 		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{slice(a)}, types.Int)}, true
+	case "slice.empty":
+		a := &types.Var{Name: "a"}
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn(nil, slice(a))}, true
+	case "slice.append":
+		a := &types.Var{Name: "a"}
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{slice(a), a}, slice(a))}, true
+	case "slice.concat":
+		a := &types.Var{Name: "a"}
+		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{slice(a), slice(a)}, slice(a))}, true
+	case "slice.fold":
+		a, b := &types.Var{Name: "a"}, &types.Var{Name: "b"}
+		return &types.Scheme{Vars: []*types.Var{a, b}, Type: fn([]types.Type{slice(a), b, fn([]types.Type{b, a}, b)}, b)}, true
+	case "string.len":
+		return &types.Scheme{Type: fn([]types.Type{types.String}, types.Int)}, true
+	case "string.as_bytes":
+		return &types.Scheme{Type: fn([]types.Type{types.String}, slice(types.Byte))}, true
+	case "string.from_bytes":
+		return &types.Scheme{Type: fn([]types.Type{slice(types.Byte)}, types.String)}, true
+	case "string.concat":
+		return &types.Scheme{Type: fn([]types.Type{types.String, types.String}, types.String)}, true
+	case "string.join":
+		return &types.Scheme{Type: fn([]types.Type{slice(types.String), types.String}, types.String)}, true
+	case "string.byte_to_int":
+		return &types.Scheme{Type: fn([]types.Type{types.Byte}, types.Int)}, true
+	case "string.int_to_byte":
+		return &types.Scheme{Type: fn([]types.Type{types.Int}, types.Byte)}, true
 	case "chan.recv": // recv blocks for a value: Chan<a> -> a
 		a := &types.Var{Name: "a"}
 		return &types.Scheme{Vars: []*types.Var{a}, Type: fn([]types.Type{chanT(a)}, a)}, true
@@ -176,7 +202,7 @@ func bridgeScheme(module, name string) (*types.Scheme, bool) {
 	return nil, false
 }
 
-var preludeModules = map[string]bool{"option": true, "result": true, "slice": true, "map": true, "debug": true, "chan": true}
+var preludeModules = map[string]bool{"option": true, "result": true, "slice": true, "string": true, "map": true, "debug": true, "chan": true}
 
 // isModule reports whether name is a prelude module (so `name.fn(...)` is a
 // module-function call rather than a method call).
@@ -236,6 +262,13 @@ func (c *checker) synthDebugCall(e *surface.MethodCall) types.Type {
 		} else if holes := formatHoles(lit.Lit); holes != len(e.Args)-1 {
 			c.bag.Errorf(posOf(e), "debug.printf format has %d `{}` placeholder(s) but %d argument(s) were given", holes, len(e.Args)-1)
 		}
+	case "abort":
+		if len(e.Args) != 1 {
+			c.bag.Errorf(posOf(e), "debug.abort expects 1 argument, found %d", len(e.Args))
+		} else {
+			c.checkExpr(e.Args[0], types.String)
+		}
+		return c.record(e, c.fresh())
 	default:
 		c.bag.Errorf(posOf(e), "module debug has no function %q", e.Name)
 	}

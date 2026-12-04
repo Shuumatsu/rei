@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"rei.dev/core"
 	"rei.dev/iface"
 
 	"golang.org/x/mod/modfile"
@@ -89,6 +90,7 @@ type ModuleBuild struct {
 	GoPath string // output path relative to the project root, e.g. "main.go" or "mathx/mathx.go"
 	File   *source.File
 	Bag    *diag.Bag
+	Core   *core.Module
 	Go     string // generated Go (empty if a stage before codegen failed)
 	DRei   string // serialized .d.rei interface (M-C), for publishing the module
 	IsMain bool
@@ -235,20 +237,30 @@ func buildProjectMode(ctx *projectBuildContext, dir string, includeTests bool) *
 	}
 
 	cfg := typecheck.LoadConfig{Dir: dir, Loader: ctx.loader}
-	// Elaborate the whole package to the typed core IR (which also checks it) and get
-	// its importer-facing interface for the .d.rei. The core pipeline is the sole
-	// backend (docs/spec/ELABORATION.md).
-	cm, pkgIface, lerr, sbag := elaborate.ElaboratePackage(ps.files, reiExtern, cfg)
-	if sbag.HasErrors() {
-		hasErr = true
+	cm, pkgIface, lerr, sbags := elaborate.ElaboratePackageFiles(ps.files, reiExtern, cfg)
+	for _, stem := range ps.order {
+		fb := sbags[stem]
+		if fb == nil {
+			continue
+		}
+		if fb.HasErrors() {
+			hasErr = true
+		}
+		if fb.Count() > 0 {
+			pr.anchoredErrs = append(pr.anchoredErrs, anchoredDiag{file: ps.srcs[stem], bag: fb})
+		}
 	}
 	pkgIface.GoImportPath, pkgIface.GoPkgName, pkgIface.SamePackage = goImport, pkgName, false
 	pr.ifaces[goImport] = pkgIface
 
-	mb := &ModuleBuild{Name: pkgName, GoPath: outPath, File: repFile, Bag: sbag, IsMain: isMain}
+	mb := &ModuleBuild{Name: pkgName, GoPath: outPath, File: repFile, Bag: &diag.Bag{}, Core: cm, IsMain: isMain}
 	if !hasErr {
 		if lerr != nil {
 			mb.Bag.Errorf(0, "%v", lerr)
+		} else if lintErrs := core.Lint(cm, buildCoreLintEnv(cm)); len(lintErrs) > 0 {
+			for _, e := range lintErrs {
+				mb.Bag.Errorf(0, "internal core lint: %v", e)
+			}
 		} else if goSrc, cerr := codegen.Translate(cm, pkgName); cerr != nil {
 			mb.Bag.Errorf(0, "%v", cerr)
 		} else {
@@ -351,14 +363,54 @@ func hasMain(m *surface.Module) bool {
 // M3); the build and exec phases are split via buildThenRun so a generated-Go
 // compile failure is reported with InternalCompileExitCode, distinct from the
 // program's own exit code (REVIEW.md M4).
-func RunProject(ctx context.Context, dir string) (int, *ProjectResult, error) {
+func RunProject(ctx context.Context, dir string, progArgs ...string) (int, *ProjectResult, error) {
+	return runProjectMode(ctx, dir, false, progArgs)
+}
+
+func RunProjectTests(ctx context.Context, dir string, progArgs ...string) (int, *ProjectResult, error) {
+	return runProjectMode(ctx, dir, true, progArgs)
+}
+
+func BuildProjectBinary(ctx context.Context, dir, outPath string) (int, *ProjectResult, error) {
 	pr := BuildProject(dir)
 	if ProjectHasErrors(pr) {
 		return 1, pr, nil
 	}
-	// The entry module was resolved at build time (REVIEW.md L12); no run-time
-	// re-scan. Absence is a project-wide condition, reported as a plain `rei:` line
-	// rather than a fake file:0:0: anchor (REVIEW.md L10).
+	if pr.entryModule == "" {
+		pr.globalErrf("no `main` function found in project %s", dir)
+		return 1, pr, nil
+	}
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		return 1, pr, err
+	}
+	sc, err := newScratch("rei-build-*")
+	if err != nil {
+		return 1, pr, err
+	}
+	defer sc.Cleanup()
+	tmp := sc.Dir
+	if len(pr.depProjects) > 0 {
+		return buildWorkspaceBinary(ctx, tmp, pr, absOut)
+	}
+	buildDir, err := materializeSingleProjectScratch(tmp, pr)
+	if err != nil {
+		return 1, pr, err
+	}
+	code, err := buildBinaryOnly(ctx, buildDir, absOut, nil)
+	return code, pr, err
+}
+
+func runProjectMode(ctx context.Context, dir string, includeTests bool, progArgs []string) (int, *ProjectResult, error) {
+	var pr *ProjectResult
+	if includeTests {
+		pr = BuildProjectTests(dir)
+	} else {
+		pr = BuildProject(dir)
+	}
+	if ProjectHasErrors(pr) {
+		return 1, pr, nil
+	}
 	if pr.entryModule == "" {
 		pr.globalErrf("no `main` function found in project %s", dir)
 		return 1, pr, nil
@@ -370,34 +422,56 @@ func RunProject(ctx context.Context, dir string) (int, *ProjectResult, error) {
 	}
 	defer sc.Cleanup()
 	tmp := sc.Dir
+	execCwd, _ := os.Getwd()
 
 	if len(pr.depProjects) > 0 {
-		return runWorkspaceBuild(ctx, tmp, pr)
+		return runWorkspaceBuild(ctx, tmp, pr, execCwd, progArgs)
 	}
 
-	for _, m := range pr.Modules {
-		dst := filepath.Join(tmp, m.GoPath)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return 1, pr, err
-		}
-		if err := os.WriteFile(dst, []byte(m.Go), 0o644); err != nil {
-			return 1, pr, err
-		}
-	}
-	mf, err := scratchModFile(dir)
+	buildDir, err := materializeSingleProjectScratch(tmp, pr)
 	if err != nil {
 		return 1, pr, err
 	}
+
+	code, err := buildThenRunArgs(ctx, tmp, buildDir, execCwd, nil, progArgs)
+	return code, pr, err
+}
+
+func materializeSingleProjectScratch(tmp string, pr *ProjectResult) (string, error) {
+	buildDir := tmp
+	if modRoot, _, ok := moduleRoot(pr.Dir); ok {
+		if err := copyModuleGoPackages(modRoot, tmp); err != nil {
+			return "", err
+		}
+		if rel, err := filepath.Rel(modRoot, pr.Dir); err == nil && rel != "." {
+			buildDir = filepath.Join(tmp, rel)
+		}
+	}
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		return "", err
+	}
 	srcs := make([]string, 0, len(pr.Modules))
 	for _, m := range pr.Modules {
+		dst := filepath.Join(buildDir, filepath.Base(m.GoPath))
+		if buildDir == tmp {
+			dst = filepath.Join(tmp, m.GoPath)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(dst, []byte(m.Go), 0o644); err != nil {
+			return "", err
+		}
 		srcs = append(srcs, m.Go)
 	}
-	if err := writeScratchMod(tmp, mf, srcs...); err != nil {
-		return 1, pr, err
+	mf, err := scratchModFile(pr.Dir)
+	if err != nil {
+		return "", err
 	}
-
-	code, err := buildThenRun(ctx, tmp, tmp, nil)
-	return code, pr, err
+	if err := writeScratchMod(tmp, mf, srcs...); err != nil {
+		return "", err
+	}
+	return buildDir, nil
 }
 
 // scratchModFile builds the *modfile.File for the run scratch module: the

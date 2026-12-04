@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"rei.dev/std/option"
+	"rei.dev/std/tuple"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,10 +16,7 @@ type Option[A any] = option.Option[A]
 type OptionSome[A any] = option.OptionSome[A]
 type OptionNone[A any] = option.OptionNone[A]
 
-type Tuple2[T0 any, T1 any] struct {
-	F0 T0
-	F1 T1
-}
+type Tuple2[T0 any, T1 any] = tuple.Tuple2[T0, T1]
 
 func reiShow(v any) string {
 	switch x := v.(type) {

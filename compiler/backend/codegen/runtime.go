@@ -48,11 +48,19 @@ const (
 	wrapNone optionWrapKind = iota
 	wrapPtr
 	wrapErr
+	wrapIface
+	wrapPtrSlice
 )
 
 func optionWrap(t types.Type) optionWrapKind {
 	con, ok := t.(*types.Con)
-	if !ok || con.Name != "Option" || len(con.Args) != 1 {
+	if !ok {
+		return wrapNone
+	}
+	if con.Name == "Slice" && len(con.Args) == 1 && optionPtrElem(con.Args[0]) != nil {
+		return wrapPtrSlice
+	}
+	if con.Name != "Option" || len(con.Args) != 1 {
 		return wrapNone
 	}
 	switch a := con.Args[0].(type) {
@@ -61,6 +69,9 @@ func optionWrap(t types.Type) optionWrapKind {
 	case *types.Con:
 		if a.Name == "Error" {
 			return wrapErr
+		}
+		if strings.IndexByte(a.Name, '.') >= 0 {
+			return wrapIface
 		}
 	}
 	return wrapNone
@@ -80,12 +91,31 @@ func reiOption[T any](p *T) Option[*T] {
 
 `
 
+const reiOptionSliceRuntime = `func reiOptionSlice[T any](ps []*T) []Option[*T] {
+	out := make([]Option[*T], len(ps))
+	for i, p := range ps {
+		out[i] = reiOption[T](p)
+	}
+	return out
+}
+
+`
+
 const reiOptErrRuntime = `// reiOptErr marshals a Go error into a rei Option<Error> (nil → None).
 func reiOptErr(e error) Option[error] {
 	if e == nil {
 		return OptionNone[error]{}
 	}
 	return OptionSome[error]{e}
+}
+
+`
+
+const reiOptIfaceRuntime = `func reiOptIface[T any](v T) Option[T] {
+	if any(v) == nil {
+		return OptionNone[T]{}
+	}
+	return OptionSome[T]{v}
 }
 
 `
@@ -115,6 +145,16 @@ func reiUnoptSlice[T any](os []Option[*T]) []*T {
 
 `
 
+const reiUnoptValRuntime = `func reiUnoptVal[T any](o Option[T]) T {
+	if s, ok := o.(OptionSome[T]); ok {
+		return s.F0
+	}
+	var zero T
+	return zero
+}
+
+`
+
 // runtime emits the prelude Go the program actually uses and finalizes the merged
 // Usage: it first derives transitive flags (a used option./result. combinator pulls
 // in Option/Result) and, where the prelude itself needs imports (reflect/… for Show,
@@ -132,6 +172,9 @@ func (u *Usage) runtime(p typeDeclarer) string {
 		if strings.HasPrefix(k, "result.") {
 			u.usedResult = true
 		}
+		if k == "string.join" {
+			u.imports["strings"] = true
+		}
 	}
 
 	var b strings.Builder
@@ -147,11 +190,17 @@ func (u *Usage) runtime(p typeDeclarer) string {
 	}
 	// FFI nil-safety helpers — emitted after the Option alias they build on, so a
 	// foreign call's nilable leaf wraps with a one-liner (reiOption / reiOptErr).
-	if u.usedFFIOption {
+	if u.usedFFIOption || u.usedFFIOptS {
 		b.WriteString(reiOptionRuntime)
+	}
+	if u.usedFFIOptS {
+		b.WriteString(reiOptionSliceRuntime)
 	}
 	if u.usedFFIOptErr {
 		b.WriteString(reiOptErrRuntime)
+	}
+	if u.usedFFIOptIfc {
+		b.WriteString(reiOptIfaceRuntime)
 	}
 	if u.usedFFIUnopt || u.usedFFIUnoptS {
 		b.WriteString(reiUnoptRuntime)
@@ -159,12 +208,18 @@ func (u *Usage) runtime(p typeDeclarer) string {
 	if u.usedFFIUnoptS {
 		b.WriteString(reiUnoptSliceRuntime)
 	}
+	if u.usedFFIUnoptV {
+		b.WriteString(reiUnoptValRuntime)
+	}
 	// Emit in a deterministic order so output is reproducible.
 	arities := make([]int, 0, len(u.usedTuples))
 	for n := range u.usedTuples {
 		arities = append(arities, n)
 	}
 	sort.Ints(arities)
+	if len(arities) > 0 {
+		u.imports[stdModulePath+"/tuple"] = true
+	}
 	for _, n := range arities {
 		b.WriteString(tupleRuntime(n))
 	}
@@ -202,6 +257,15 @@ func (u *Usage) runtime(p typeDeclarer) string {
 }
 
 func tupleRuntime(n int) string {
+	if n >= 1 && n <= 16 {
+		tps := make([]string, n)
+		targs := make([]string, n)
+		for i := range n {
+			tps[i] = fmt.Sprintf("T%d any", i)
+			targs[i] = fmt.Sprintf("T%d", i)
+		}
+		return fmt.Sprintf("type Tuple%d[%s] = tuple.Tuple%d[%s]\n\n", n, strings.Join(tps, ", "), n, strings.Join(targs, ", "))
+	}
 	tps := make([]string, n)
 	fields := make([]string, n)
 	for i := range n {
@@ -274,6 +338,45 @@ var combinatorRuntime = map[string]string{
 
 `,
 	"slice.len": `func reilib_slice_len[A any](xs []A) int { return len(xs) }
+
+`,
+	"slice.empty": `func reilib_slice_empty[A any]() []A { return nil }
+
+`,
+	"slice.append": `func reilib_slice_append[A any](xs []A, x A) []A { return append(xs, x) }
+
+`,
+	"slice.concat": `func reilib_slice_concat[A any](xs []A, ys []A) []A { return append(xs[:len(xs):len(xs)], ys...) }
+
+`,
+	"slice.fold": `func reilib_slice_fold[A any, B any](xs []A, acc B, f func(B, A) B) B {
+	for _, x := range xs { acc = f(acc, x) }
+	return acc
+}
+
+`,
+	"string.len": `func reilib_string_len(s string) int { return len(s) }
+
+`,
+	"string.as_bytes": `func reilib_string_as_bytes(s string) []byte { return []byte(s) }
+
+`,
+	"string.from_bytes": `func reilib_string_from_bytes(b []byte) string { return string(b) }
+
+`,
+	"string.concat": `func reilib_string_concat(a string, b string) string { return a + b }
+
+`,
+	"string.join": `func reilib_string_join(xs []string, sep string) string { return strings.Join(xs, sep) }
+
+`,
+	"string.byte_to_int": `func reilib_string_byte_to_int(b byte) int { return int(b) }
+
+`,
+	"string.int_to_byte": `func reilib_string_int_to_byte(n int) byte { return byte(n) }
+
+`,
+	"debug.abort": `func reilib_debug_abort[A any](msg string) A { panic(msg) }
 
 `,
 	// map combinators: a Map<k, v> is a Go map[K]V (K comparable). `empty` needs

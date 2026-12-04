@@ -21,9 +21,12 @@ type Usage struct {
 	usedModuleF   map[string]bool // "option.then", "slice.map", …
 	usedFFIOption bool            // FFI *T → Option<&T> nil-safety helper
 	usedFFIOptErr bool            // FFI error → Option<Error> nil-safety helper
-	usedFFITuple  map[int]bool    // FFI multi-return → tuple shim helper, by arity
-	usedFFIUnopt  bool            // construction: Option<&T> → Go *T (Some→p, None→nil)
-	usedFFIUnoptS bool            // construction: Slice<Option<&T>> → Go []*T
+	usedFFIOptIfc bool
+	usedFFITuple  map[int]bool // FFI multi-return → tuple shim helper, by arity
+	usedFFIUnopt  bool         // construction: Option<&T> → Go *T (Some→p, None→nil)
+	usedFFIUnoptS bool         // construction: Slice<Option<&T>> → Go []*T
+	usedFFIUnoptV bool
+	usedFFIOptS   bool
 }
 
 func newUsage() *Usage {

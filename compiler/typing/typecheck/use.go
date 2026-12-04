@@ -50,7 +50,7 @@ func (c *checker) elaborateUse(u *surface.UseStmt, rest []surface.Stmt, hasValue
 			info.ArgExpr = call.Args[0]
 		}
 	case *surface.MethodCall:
-		n := &surface.MethodCall{Recv: call.Recv, Name: call.Name, Args: append(append([]surface.Expr{}, call.Args...), closure)}
+		n := &surface.MethodCall{Recv: call.Recv, Name: call.Name, Args: append(append([]surface.Expr{}, call.Args...), closure), Path: call.Path}
 		n.NewSpanInto(start, end)
 		info.Call = n
 		if id, ok := call.Recv.(*surface.Ident); ok && isModule(id.Name) {
@@ -58,6 +58,13 @@ func (c *checker) elaborateUse(u *surface.UseStmt, rest []surface.Stmt, hasValue
 		}
 		if len(call.Args) > 0 {
 			info.ArgExpr = call.Args[0]
+		}
+	case *surface.FieldAccess:
+		n := &surface.MethodCall{Recv: call.Recv, Name: call.Name, Args: []surface.Expr{closure}, Path: call.Path}
+		n.NewSpanInto(start, end)
+		info.Call = n
+		if id, ok := call.Recv.(*surface.Ident); ok && isModule(id.Name) {
+			info.Module, info.Fn = id.Name, call.Name
 		}
 	default:
 		n := &surface.Call{Fn: u.Call, Args: []surface.Expr{closure}}

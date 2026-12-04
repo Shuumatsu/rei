@@ -31,7 +31,7 @@ var orderedCaps = set(capComparable, capOrd, capEq, capHash, capShow, capClone)
 var baseCaps = map[string]map[string]bool{
 	"Int": orderedCaps, "Int8": orderedCaps, "Int16": orderedCaps,
 	"Int32": orderedCaps, "Int64": orderedCaps,
-	"Uint": orderedCaps, "Uint16": orderedCaps, "Uint32": orderedCaps, "Uint64": orderedCaps,
+	"Uint": orderedCaps, "Uint8": orderedCaps, "Uint16": orderedCaps, "Uint32": orderedCaps, "Uint64": orderedCaps,
 	"Float": orderedCaps, "Float32": orderedCaps,
 	"Byte": orderedCaps, "String": orderedCaps,
 	"Bool": set(capComparable, capEq, capHash, capShow, capClone),

@@ -17,14 +17,12 @@ type Module struct {
 	Foreign []ForeignType
 }
 
-// ForeignType is an imported rei package type as codegen needs it: its Go
-// selector-qualified name, whether it is a sum type, its variants, and its derived
-// capabilities.
 type ForeignType struct {
-	Name     string // Go selector-qualified, e.g. "syntax.Shape"
-	IsSum    bool
-	Derives  []string
-	Variants []Variant
+	Name        string
+	IsSum       bool
+	IsInterface bool
+	Derives     []string
+	Variants    []Variant
 }
 
 // Import is a resolved import `path (as alias)?`.
