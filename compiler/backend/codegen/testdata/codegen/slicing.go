@@ -6,8 +6,9 @@ import (
 
 func reilib_slice_len[A any](xs []A) int { return len(xs) }
 
-func fill(s []int) {
+func fill(s []int) struct{} {
 	s[0] = 99
+	return struct{}{}
 }
 
 func ranges(xs []int) int {

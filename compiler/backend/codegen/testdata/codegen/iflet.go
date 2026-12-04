@@ -32,8 +32,9 @@ func unwrap_or(o Opt, d int) int {
 	}
 }
 
-func set99(r *int) {
+func set99(r *int) struct{} {
 	*r = 99
+	return struct{}{}
 }
 
 func main() {

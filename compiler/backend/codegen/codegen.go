@@ -41,14 +41,14 @@ func goInterfaceIdent(name string) goast.Expr {
 }
 
 // placement decides how a tail value (the result of a return/binding context) is
-// emitted: returned (the zero value), assigned to a Go name, or — in a Unit
-// context — left as a bare expression statement. Threading it through the
+// emitted: returned (the zero value), assigned to a Go name, or — in statement
+// position — run as a bare statement for effect. Threading it through the
 // statement emitters lets a `match`/`if`/block lower its Go switch/if straight
 // into the surrounding `return`/binding, so the IIFE is reserved for genuinely
 // nested expression positions (REVIEW.md codegen L5).
 type placement struct {
 	assignTo string // non-empty: emit `name = v`
-	bare     bool   // assignTo=="" and bare: emit a bare expression statement (Unit)
+	bare     bool   // assignTo=="" and bare: emit a bare statement for effect
 	// otherwise (the zero value): emit `return v`
 }
 

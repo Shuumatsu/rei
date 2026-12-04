@@ -27,6 +27,7 @@ import (
 func Translate(m *core.Module, pkgName string) (code string, err error) {
 	t := &transCtx{
 		Usage:          newUsage(),
+		pkgName:        pkgName,
 		importSel:      map[string]string{},
 		importAlias:    map[string]string{},
 		topNames:       map[string]string{},
@@ -109,6 +110,7 @@ func Translate(m *core.Module, pkgName string) (code string, err error) {
 // sibling's. This is the whole-package naming decision (decision #5), kept here.
 type transCtx struct {
 	*Usage
+	pkgName        string
 	scopes         []map[string]string
 	shadowN        int
 	tmpN           int
@@ -561,10 +563,7 @@ func (t *transCtx) interfaceDecl(id *core.InterfaceDecl) []goast.Decl {
 		for _, p := range sig.Params {
 			params.List = append(params.List, &goast.Field{Type: t.goType(p.Ty)})
 		}
-		ft := &goast.FuncType{Params: params}
-		if !typesys.IsUnit(sig.Result) {
-			ft.Results = results(t.goType(sig.Result))
-		}
+		ft := &goast.FuncType{Params: params, Results: results(t.goType(sig.Result))}
 		methods.List = append(methods.List, field(exported(sig.Name), ft))
 	}
 	return []goast.Decl{&goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{&goast.TypeSpec{
@@ -607,11 +606,8 @@ func (t *transCtx) implDeclADT(id *core.ImplDecl) []goast.Decl {
 		for _, p := range m.Params {
 			sparams.List = append(sparams.List, field(t.declare(p.Name), t.goType(p.Ty)))
 		}
-		sft := &goast.FuncType{TypeParams: t.boundedParams(ownerTps, m.TypeParams), Params: sparams}
-		if !typesys.IsUnit(m.Result) {
-			sft.Results = results(t.goType(m.Result))
-		}
-		decls = append(decls, &goast.FuncDecl{Name: ident(shared), Type: sft, Body: &goast.BlockStmt{List: t.blockStmts(m.Body, bodyPlace(m.Result))}})
+		sft := &goast.FuncType{TypeParams: t.boundedParams(ownerTps, m.TypeParams), Params: sparams, Results: results(t.goType(m.Result))}
+		decls = append(decls, &goast.FuncDecl{Name: ident(shared), Type: sft, Body: &goast.BlockStmt{List: t.blockStmts(m.Body, placement{})}})
 		t.popScope()
 
 		// Delegating method per variant: func (self V[owner]) M[method](params) result { return reiM_D_m[owner,method](self, params) }
@@ -625,10 +621,7 @@ func (t *transCtx) implDeclADT(id *core.ImplDecl) []goast.Decl {
 				dparams.List = append(dparams.List, field(pn, t.goType(p.Ty)))
 				callArgs = append(callArgs, ident(pn))
 			}
-			dft := &goast.FuncType{TypeParams: t.typeParams(m.TypeParams), Params: dparams}
-			if !typesys.IsUnit(m.Result) {
-				dft.Results = results(t.goType(m.Result))
-			}
+			dft := &goast.FuncType{TypeParams: t.typeParams(m.TypeParams), Params: dparams, Results: results(t.goType(m.Result))}
 			var targs []goast.Expr
 			targs = append(targs, identExprs(ownerParams)...)
 			for _, mp := range m.TypeParams {
@@ -638,16 +631,9 @@ func (t *transCtx) implDeclADT(id *core.ImplDecl) []goast.Decl {
 			if len(targs) > 0 {
 				fn = instantiate(fn, targs)
 			}
-			callE := call(fn, callArgs...)
-			var body []goast.Stmt
-			if typesys.IsUnit(m.Result) {
-				body = []goast.Stmt{&goast.ExprStmt{X: callE}}
-			} else {
-				body = []goast.Stmt{ret(callE)}
-			}
 			decls = append(decls, &goast.FuncDecl{
 				Recv: &goast.FieldList{List: []*goast.Field{field(recvName, instantiate(ident(owner+vn), identExprs(ownerParams)))}},
-				Name: ident(exported(m.Name)), Type: dft, Body: &goast.BlockStmt{List: body},
+				Name: ident(exported(m.Name)), Type: dft, Body: &goast.BlockStmt{List: []goast.Stmt{ret(call(fn, callArgs...))}},
 			})
 			t.popScope()
 		}
@@ -705,15 +691,11 @@ func (t *transCtx) method(m *core.Method) *goast.FuncDecl {
 	for _, p := range m.Params {
 		params.List = append(params.List, field(t.declare(p.Name), t.goType(p.Ty)))
 	}
-	goft := &goast.FuncType{TypeParams: t.typeParams(m.TypeParams), Params: params}
-	if !typesys.IsUnit(m.Result) {
-		goft.Results = results(t.goType(m.Result))
-	}
 	return &goast.FuncDecl{
 		Recv: &goast.FieldList{List: []*goast.Field{field(recvName, recvT)}},
 		Name: ident(exported(m.Name)),
-		Type: goft,
-		Body: &goast.BlockStmt{List: t.blockStmts(m.Body, bodyPlace(m.Result))},
+		Type: &goast.FuncType{TypeParams: t.typeParams(m.TypeParams), Params: params, Results: results(t.goType(m.Result))},
+		Body: &goast.BlockStmt{List: t.blockStmts(m.Body, placement{})},
 	}
 }
 
@@ -906,10 +888,7 @@ func (t *transCtx) adtDecl(td *core.TypeDecl, sum *core.SumBody) []goast.Decl {
 		for _, p := range m.Params {
 			params.List = append(params.List, &goast.Field{Type: t.goType(p.Ty)})
 		}
-		mft := &goast.FuncType{Params: params}
-		if !typesys.IsUnit(m.Result) {
-			mft.Results = results(t.goType(m.Result))
-		}
+		mft := &goast.FuncType{Params: params, Results: results(t.goType(m.Result))}
 		iface.Methods.List = append(iface.Methods.List, field(exported(m.Name), mft))
 	}
 	decls := []goast.Decl{&goast.GenDecl{Tok: gotoken.TYPE, Specs: []goast.Spec{
@@ -983,24 +962,22 @@ func (t *transCtx) fn(fn *core.FnDecl) *goast.FuncDecl {
 	for _, p := range fn.Params {
 		params.List = append(params.List, field(t.declare(p.Name), t.goType(p.Ty)))
 	}
+	name := t.declGoName(fn.Stem, fn.Name)
 	ft := &goast.FuncType{TypeParams: t.typeParams(fn.TypeParams), Params: params}
-	if !typesys.IsUnit(fn.Result) {
+	place := placement{bare: true}
+	if !t.isEntryPoint(name) {
 		ft.Results = results(t.goType(fn.Result))
+		place = placement{}
 	}
 	return &goast.FuncDecl{
-		Name: ident(t.declGoName(fn.Stem, fn.Name)),
+		Name: ident(name),
 		Type: ft,
-		Body: &goast.BlockStmt{List: t.blockStmts(fn.Body, bodyPlace(fn.Result))},
+		Body: &goast.BlockStmt{List: t.blockStmts(fn.Body, place)},
 	}
 }
 
-// bodyPlace is the tail placement for a function/method body: a bare expression
-// statement for a Unit result (Go has no return type), else a `return`.
-func bodyPlace(result typesys.Type) placement {
-	if typesys.IsUnit(result) {
-		return placement{bare: true}
-	}
-	return placement{}
+func (t *transCtx) isEntryPoint(goName string) bool {
+	return t.pkgName == "main" && goName == "main"
 }
 
 // goConstraint lowers a type parameter's rei capability bounds to a Go
@@ -1240,23 +1217,41 @@ func (t *transCtx) tailStmt(e core.Expr, place placement) []goast.Stmt {
 		}
 		return []goast.Stmt{blockIfBinds(inner)}
 	}
-	if place.bare {
-		if lit, ok := e.(*core.Lit); ok && lit.Kind == core.LitUnit {
-			return nil
+	if goCall, ok := t.procedureCall(e); ok {
+		run := &goast.ExprStmt{X: goCall}
+		if place.bare {
+			return []goast.Stmt{run}
 		}
-		return []goast.Stmt{&goast.ExprStmt{X: t.expr(e)}}
+		return []goast.Stmt{run, placeValue(place, unitLit())}
 	}
-	// A Unit value has no Go value to return/assign directly (Unit-returning calls
-	// yield nothing), so run the expression for its effect — only a call is a valid
-	// effectful statement — then place the unit value struct{}{}.
-	if typesys.IsUnit(e.Ty()) {
-		ge := t.expr(e)
-		if _, isCall := ge.(*goast.CallExpr); isCall {
-			return []goast.Stmt{&goast.ExprStmt{X: ge}, placeValue(place, unitLit())}
-		}
-		return []goast.Stmt{placeValue(place, unitLit())}
+	if place.bare {
+		return t.discard(e)
 	}
 	return []goast.Stmt{placeValue(place, t.expr(e))}
+}
+
+func (t *transCtx) discard(e core.Expr) []goast.Stmt {
+	switch e.(type) {
+	case *core.Lit:
+		return nil
+	case *core.App, *core.Dispatch, *core.ForeignCall:
+		return []goast.Stmt{&goast.ExprStmt{X: t.expr(e)}}
+	}
+	return []goast.Stmt{blank(t.expr(e))}
+}
+
+func (t *transCtx) procedureCall(e core.Expr) (goast.Expr, bool) {
+	switch e := e.(type) {
+	case *core.ForeignCall:
+		if typesys.IsUnit(e.Ty()) {
+			return t.foreignGoCall(e), true
+		}
+	case *core.App:
+		if v, ok := e.Fn.(*core.Var); ok && v.Sym.Kind == core.SymBuiltin {
+			return t.printIntrinsic(e, v.Sym.Name)
+		}
+	}
+	return nil, false
 }
 
 // branch lowers one arm of a control-flow expression into a placement, in its
@@ -1291,26 +1286,15 @@ func isControlFlow(e core.Expr) bool {
 }
 
 // iife wraps statements as an immediately-invoked function returning rt — used
-// when control flow appears in value position. The func always declares a result
-// (even for Unit, whose Go value is struct{}{}), since it is consumed as a value;
-// a Unit body gets a trailing `return struct{}{}` for any non-exhaustive
-// fall-through (e.g. an `if` without `else`).
+// when control flow appears in value position.
 func (t *transCtx) iife(rt typesys.Type, body []goast.Stmt) goast.Expr {
 	ft := &goast.FuncType{Params: &goast.FieldList{}, Results: results(t.goType(rt))}
-	if typesys.IsUnit(rt) {
-		body = append(body, ret(unitLit()))
-	}
 	return call(&goast.FuncLit{Type: ft, Body: &goast.BlockStmt{List: body}})
 }
 
 func (t *transCtx) stmt(s core.Stmt) []goast.Stmt {
 	switch s := s.(type) {
 	case *core.ExprStmt:
-		// Control-flow in statement position (a non-tail `if`/`match`/block, e.g. an
-		// `if … {} else {}` followed by `;`) lowers to Go statements — a plain if or
-		// switch whose branches run for effect — never a value IIFE. A value IIFE here
-		// would give the branches a `return` in a func() with no result type, so a
-		// branch like `print_int(x)` (whose Go call returns values) fails to compile.
 		return t.tailStmt(s.X, placement{bare: true})
 	case *core.Assign:
 		return []goast.Stmt{&goast.AssignStmt{
@@ -1329,15 +1313,13 @@ func (t *transCtx) letStmt(s *core.Let, rest []core.Stmt, result core.Expr) []go
 	// `var x T` + the control flow assigning x in each arm — no value IIFE. (A
 	// self-mentioning RHS must see the OLD x, so it stays the IIFE value form below.)
 	if bp, ok := s.Pat.(*core.BindPat); ok && bp.Name != "_" && isControlFlow(s.Init) && !exprMentions(bp.Name, s.Init) {
-		if rt := s.Init.Ty(); !typesys.IsUnit(rt) {
-			name := t.declare(bp.Name)
-			out := []goast.Stmt{varDecl(name, t.goType(rt), nil)}
-			out = append(out, t.tailStmt(s.Init, placement{assignTo: name})...)
-			if !mentionsLocal(bp.Name, rest, result) {
-				out = append(out, blank(ident(name)))
-			}
-			return out
+		name := t.declare(bp.Name)
+		out := []goast.Stmt{varDecl(name, t.goType(s.Init.Ty()), nil)}
+		out = append(out, t.tailStmt(s.Init, placement{assignTo: name})...)
+		if !mentionsLocal(bp.Name, rest, result) {
+			out = append(out, blank(ident(name)))
 		}
+		return out
 	}
 	// Lower the initializer before declaring the binding, so a re-binding
 	// `let x = x + 1` resolves its RHS to the previous x.
@@ -1389,6 +1371,9 @@ func (t *transCtx) letStmt(s *core.Let, rest []core.Stmt, result core.Expr) []go
 }
 
 func (t *transCtx) expr(e core.Expr) goast.Expr {
+	if goCall, ok := t.procedureCall(e); ok {
+		return t.iife(typesys.Unit, []goast.Stmt{&goast.ExprStmt{X: goCall}, ret(unitLit())})
+	}
 	switch e := e.(type) {
 	case *core.Var:
 		if e.Sym.Kind == core.SymLocal || e.Sym.Kind == core.SymParam {
@@ -1411,9 +1396,13 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 			}
 			base = t.marshalLeaf(qualified(sel, e.Sym.Name), e.Ty())
 		case core.SymBuiltin:
-			base = t.builtinValue(e.Sym.Name)
+			base = t.builtinValue(e)
 		default:
-			base = ident(t.goName(e.Sym))
+			name := t.goName(e.Sym)
+			base = ident(name)
+			if ft, ok := e.Ty().(*typesys.Fn); ok && e.Sym.Kind == core.SymTopFn && t.isEntryPoint(name) {
+				base = t.inboundFn(base, ft, true)
+			}
 		}
 		if e.TyArgs.Explicit() {
 			base = instantiate(base, t.goTypeArgs(e.TyArgs.Args)) // generic function used as a value
@@ -1460,8 +1449,11 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 			if fi.GoName != "" {
 				key = fi.GoName
 			}
-			val := t.unoptFieldVal(fi.Unopt, fi.Value.Ty(), t.expr(fi.Value))
-			elts = append(elts, &goast.KeyValueExpr{Key: ident(key), Value: val})
+			val := t.expr
+			if fi.GoName != "" {
+				val = t.outboundValue
+			}
+			elts = append(elts, &goast.KeyValueExpr{Key: ident(key), Value: t.unoptFieldVal(fi.Unopt, fi.Value.Ty(), val(fi.Value))})
 		}
 		return &goast.CompositeLit{Type: t.goType(e.Ty()), Elts: elts}
 	case *core.Select:
@@ -1510,7 +1502,10 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 // is its result expression directly; otherwise it is an IIFE so its statements
 // have somewhere to run.
 func (t *transCtx) blockValue(b *core.Block) goast.Expr {
-	if len(b.Stmts) == 0 && b.Result != nil {
+	if len(b.Stmts) == 0 {
+		if b.Result == nil {
+			return unitLit()
+		}
 		return t.expr(b.Result)
 	}
 	t.pushScope()
@@ -1538,7 +1533,7 @@ func (t *transCtx) app(a *core.App) goast.Expr {
 // combinators, which resolve to calls into the shared rei.dev/std package
 // (`option.Map(…)`) so a value flows through the SAME Go type across libraries —
 // exactly as the legacy backend does (the single source of truth is the std package).
-func (t *transCtx) builtin(a *core.App, name string) (goast.Expr, bool) {
+func (t *transCtx) printIntrinsic(a *core.App, name string) (goast.Expr, bool) {
 	switch name {
 	case "print_int", "print_string":
 		t.imports["fmt"] = true
@@ -1551,6 +1546,12 @@ func (t *transCtx) builtin(a *core.App, name string) (goast.Expr, bool) {
 		}), true
 	case "debug.printf":
 		return t.debugPrintf(a.Args), true
+	}
+	return nil, false
+}
+
+func (t *transCtx) builtin(a *core.App, name string) (goast.Expr, bool) {
+	switch name {
 	case "debug.abort":
 		t.usedModuleF["debug.abort"] = true
 		callee := goast.Expr(ident("reilib_debug_abort"))
@@ -1754,75 +1755,125 @@ func (t *transCtx) downcast(e *core.Downcast) goast.Expr {
 // from a Go pointer/error is nil-wrapped, and a multi-return is packed into a tuple.
 // Variadics pass their trailing args straight into the native Go variadic.
 func (t *transCtx) foreignCall(e *core.ForeignCall) goast.Expr {
-	args := t.foreignArgs(e.Args)
-	if e.Recv != nil {
-		if e.Path != "" {
-			t.imports[e.Path] = true
-		}
-		goCall := call(sel(t.expr(e.Recv), e.GoName), args...)
-		return t.marshalResult(goCall, e.Ty())
+	return t.marshalResult(t.foreignGoCall(e), e.Ty())
+}
+
+func (t *transCtx) foreignGoCall(e *core.ForeignCall) goast.Expr {
+	args := make([]goast.Expr, len(e.Args))
+	for i, x := range e.Args {
+		args[i] = t.outboundValue(x)
 	}
-	t.imports[e.Path] = true
+	if e.Path != "" {
+		t.imports[e.Path] = true
+	}
+	if e.Recv != nil {
+		return call(sel(t.expr(e.Recv), e.GoName), args...)
+	}
 	sel := e.Sel
 	if al := t.importAlias[e.Path]; al != "" {
 		sel = al
 	}
-	goCall := call(qualified(sel, e.GoName), args...)
-	return t.marshalResult(goCall, e.Ty())
+	return call(qualified(sel, e.GoName), args...)
 }
 
-func (t *transCtx) foreignArgs(xs []core.Expr) []goast.Expr {
-	out := make([]goast.Expr, len(xs))
-	for i, x := range xs {
-		out[i] = t.marshalOutboundArg(t.expr(x), x.Ty())
+func (t *transCtx) outboundValue(x core.Expr) goast.Expr {
+	ft, ok := x.Ty().(*typesys.Fn)
+	if !ok || !crossesBoundary(ft) {
+		return t.expr(x)
 	}
-	return out
+	return t.outboundFn(t.expr(x), ft, isFnDefinition(x))
 }
 
-func (t *transCtx) marshalOutboundArg(val goast.Expr, ty typesys.Type) goast.Expr {
-	ft, ok := ty.(*typesys.Fn)
-	if !ok || !needsOutboundFnAdapter(ft) {
-		return val
+func isFnDefinition(x core.Expr) bool {
+	switch x := x.(type) {
+	case *core.Lam:
+		return true
+	case *core.Var:
+		return x.Sym.Kind == core.SymTopFn || x.Sym.Kind == core.SymCrossPkg || x.Sym.Kind == core.SymBuiltin
 	}
-	params := &goast.FieldList{}
-	callArgs := make([]goast.Expr, len(ft.Params))
-	for i, pt := range ft.Params {
-		pname := fmt.Sprintf("__cb%d", i)
-		params.List = append(params.List, field(pname, t.goCallbackType(pt)))
-		callArgs[i] = t.marshalLeaf(ident(pname), pt)
-	}
-	goft := &goast.FuncType{Params: params}
-	callExpr := call(val, callArgs...)
-	var body []goast.Stmt
-	if typesys.IsUnit(ft.Result) {
-		body = []goast.Stmt{&goast.ExprStmt{X: callExpr}}
-	} else {
-		goft.Results = results(t.goCallbackType(ft.Result))
-		body = []goast.Stmt{ret(t.unmarshalCallbackResult(callExpr, ft.Result))}
-	}
-	return &goast.FuncLit{Type: goft, Body: &goast.BlockStmt{List: body}}
+	return false
 }
 
-func needsOutboundFnAdapter(ft *typesys.Fn) bool {
-	if typesys.IsUnit(ft.Result) || optionWrap(ft.Result) != wrapNone {
+func crossesBoundary(ty typesys.Type) bool {
+	if optionWrap(ty) != wrapNone {
 		return true
 	}
-	if sub, ok := ft.Result.(*typesys.Fn); ok && needsOutboundFnAdapter(sub) {
+	ft, ok := ty.(*typesys.Fn)
+	if !ok {
+		return false
+	}
+	if typesys.IsUnit(ft.Result) || crossesBoundary(ft.Result) {
 		return true
 	}
 	for _, pt := range ft.Params {
-		if optionWrap(pt) != wrapNone {
-			return true
-		}
-		if sub, ok := pt.(*typesys.Fn); ok && needsInboundFnAdapter(sub) {
+		if crossesBoundary(pt) {
 			return true
 		}
 	}
 	return false
 }
 
-func needsInboundFnAdapter(ft *typesys.Fn) bool {
-	return needsOutboundFnAdapter(ft)
+func (t *transCtx) outboundFn(f goast.Expr, ft *typesys.Fn, stable bool) goast.Expr {
+	if stable {
+		return t.outboundFnLit(f, ft)
+	}
+	return t.bindOnce(f, t.goType(ft), t.goCallbackType(ft), func(bound goast.Expr) goast.Expr {
+		return t.outboundFnLit(bound, ft)
+	})
+}
+
+func (t *transCtx) outboundFnLit(f goast.Expr, ft *typesys.Fn) goast.Expr {
+	params := &goast.FieldList{}
+	args := make([]goast.Expr, len(ft.Params))
+	for i, pt := range ft.Params {
+		name := t.freshTmp()
+		params.List = append(params.List, field(name, t.goCallbackType(pt)))
+		args[i] = t.inbound(ident(name), pt, true)
+	}
+	goft := &goast.FuncType{Params: params}
+	reiCall := call(f, args...)
+	body := []goast.Stmt{&goast.ExprStmt{X: reiCall}}
+	if !typesys.IsUnit(ft.Result) {
+		goft.Results = results(t.goCallbackType(ft.Result))
+		body = []goast.Stmt{ret(t.outbound(reiCall, ft.Result, false))}
+	}
+	return &goast.FuncLit{Type: goft, Body: &goast.BlockStmt{List: body}}
+}
+
+func (t *transCtx) inboundFn(g goast.Expr, ft *typesys.Fn, stable bool) goast.Expr {
+	if stable {
+		return t.inboundFnLit(g, ft)
+	}
+	return t.bindOnce(g, t.goCallbackType(ft), t.goType(ft), func(bound goast.Expr) goast.Expr {
+		return t.inboundFnLit(bound, ft)
+	})
+}
+
+func (t *transCtx) inboundFnLit(g goast.Expr, ft *typesys.Fn) goast.Expr {
+	params := &goast.FieldList{}
+	args := make([]goast.Expr, len(ft.Params))
+	for i, pt := range ft.Params {
+		name := t.freshTmp()
+		params.List = append(params.List, field(name, t.goType(pt)))
+		args[i] = t.outbound(ident(name), pt, true)
+	}
+	goCall := call(g, args...)
+	body := []goast.Stmt{&goast.ExprStmt{X: goCall}, ret(unitLit())}
+	if !typesys.IsUnit(ft.Result) {
+		body = []goast.Stmt{ret(t.inbound(goCall, ft.Result, false))}
+	}
+	return &goast.FuncLit{
+		Type: &goast.FuncType{Params: params, Results: results(t.goType(ft.Result))},
+		Body: &goast.BlockStmt{List: body},
+	}
+}
+
+func (t *transCtx) bindOnce(value, from, to goast.Expr, adapt func(bound goast.Expr) goast.Expr) goast.Expr {
+	name := t.freshTmp()
+	return call(&goast.FuncLit{
+		Type: &goast.FuncType{Params: &goast.FieldList{List: []*goast.Field{field(name, from)}}, Results: results(to)},
+		Body: &goast.BlockStmt{List: []goast.Stmt{ret(adapt(ident(name)))}},
+	}, value)
 }
 
 func (t *transCtx) goCallbackType(ty typesys.Type) goast.Expr {
@@ -1856,7 +1907,7 @@ func (t *transCtx) goCallbackType(ty typesys.Type) goast.Expr {
 	return t.goType(ty)
 }
 
-func (t *transCtx) unmarshalCallbackResult(val goast.Expr, ty typesys.Type) goast.Expr {
+func (t *transCtx) outbound(val goast.Expr, ty typesys.Type, stable bool) goast.Expr {
 	switch optionWrap(ty) {
 	case wrapPtr:
 		return t.unoptFieldVal(core.UnoptPtr, ty, val)
@@ -1865,8 +1916,8 @@ func (t *transCtx) unmarshalCallbackResult(val goast.Expr, ty typesys.Type) goas
 	case wrapErr, wrapIface:
 		return t.unoptFieldVal(core.UnoptVal, ty, val)
 	}
-	if ft, ok := ty.(*typesys.Fn); ok && needsOutboundFnAdapter(ft) {
-		return t.marshalOutboundArg(val, ft)
+	if ft, ok := ty.(*typesys.Fn); ok && crossesBoundary(ft) {
+		return t.outboundFn(val, ft, stable)
 	}
 	return val
 }
@@ -1902,20 +1953,19 @@ func (t *transCtx) lvalueSelBase(e core.Expr) goast.Expr {
 }
 
 func (t *transCtx) assignRhs(lv core.Expr, rhs core.Expr) goast.Expr {
-	val := t.expr(rhs)
 	selExpr, ok := lv.(*core.Select)
 	if !ok || selExpr.GoName == "" {
-		return val
+		return t.expr(rhs)
 	}
 	switch optionWrap(selExpr.Ty()) {
 	case wrapPtr:
-		return t.unoptFieldVal(core.UnoptPtr, rhs.Ty(), val)
+		return t.unoptFieldVal(core.UnoptPtr, rhs.Ty(), t.expr(rhs))
 	case wrapPtrSlice:
-		return t.unoptFieldVal(core.UnoptPtrSlice, rhs.Ty(), val)
+		return t.unoptFieldVal(core.UnoptPtrSlice, rhs.Ty(), t.expr(rhs))
 	case wrapErr, wrapIface:
-		return t.unoptFieldVal(core.UnoptVal, rhs.Ty(), val)
+		return t.unoptFieldVal(core.UnoptVal, rhs.Ty(), t.expr(rhs))
 	}
-	return val
+	return t.outboundValue(rhs)
 }
 
 func (t *transCtx) unoptFieldVal(unopt core.FieldUnopt, valTy typesys.Type, val goast.Expr) goast.Expr {
@@ -1970,7 +2020,8 @@ func sliceOptionPtrElem(ty typesys.Type) typesys.Type {
 	return optionPtrElem(c.Args[0])
 }
 
-func (t *transCtx) builtinValue(name string) goast.Expr {
+func (t *transCtx) builtinValue(e *core.Var) goast.Expr {
+	name := e.Sym.Name
 	if i := strings.IndexByte(name, '.'); i > 0 {
 		mod, fn := name[:i], name[i+1:]
 		switch mod {
@@ -1992,7 +2043,23 @@ func (t *transCtx) builtinValue(name string) goast.Expr {
 			return ident("reilib_" + mod + "_" + fn)
 		}
 	}
-	return ident(goSafe(name))
+	ft, ok := e.Ty().(*typesys.Fn)
+	if !ok {
+		panic(unreachable("built-in value %q is not a function", name))
+	}
+	return t.lam(etaExpand(e, ft))
+}
+
+func etaExpand(fn *core.Var, ft *typesys.Fn) *core.Lam {
+	lam := &core.Lam{Typed: core.Typed{T: ft}}
+	args := make([]core.Expr, len(ft.Params))
+	for i, pt := range ft.Params {
+		name := "__a" + strconv.Itoa(i)
+		lam.Params = append(lam.Params, core.Param{Name: name, Ty: pt})
+		args[i] = &core.Var{Typed: core.Typed{T: pt}, Sym: core.Symbol{Name: name, Kind: core.SymParam}}
+	}
+	lam.Body = &core.App{Typed: core.Typed{T: ft.Result}, Fn: fn, Args: args}
+	return lam
 }
 
 // marshalResult wraps a Go call into its rei value by structural nil-safety only:
@@ -2006,6 +2073,10 @@ func (t *transCtx) marshalResult(goCall goast.Expr, resT typesys.Type) goast.Exp
 }
 
 func (t *transCtx) marshalLeaf(goVal goast.Expr, ty typesys.Type) goast.Expr {
+	return t.inbound(goVal, ty, false)
+}
+
+func (t *transCtx) inbound(goVal goast.Expr, ty typesys.Type, stable bool) goast.Expr {
 	switch optionWrap(ty) {
 	case wrapPtr:
 		t.usedFFIOption, t.usedOption = true, true
@@ -2020,29 +2091,10 @@ func (t *transCtx) marshalLeaf(goVal goast.Expr, ty typesys.Type) goast.Expr {
 		t.usedFFIOptIfc, t.usedOption = true, true
 		return call(ident("reiOptIface"), goVal)
 	}
-	if ft, ok := ty.(*typesys.Fn); ok && needsInboundFnAdapter(ft) {
-		return t.marshalInboundFn(goVal, ft)
+	if ft, ok := ty.(*typesys.Fn); ok && crossesBoundary(ft) {
+		return t.inboundFn(goVal, ft, stable)
 	}
 	return goVal
-}
-
-func (t *transCtx) marshalInboundFn(goFn goast.Expr, ft *typesys.Fn) goast.Expr {
-	params := &goast.FieldList{}
-	callArgs := make([]goast.Expr, len(ft.Params))
-	for i, pt := range ft.Params {
-		pname := fmt.Sprintf("__cb%d", i)
-		params.List = append(params.List, field(pname, t.goType(pt)))
-		callArgs[i] = t.unmarshalCallbackResult(ident(pname), pt)
-	}
-	goft := &goast.FuncType{Params: params, Results: results(t.goType(ft.Result))}
-	callExpr := call(goFn, callArgs...)
-	var body []goast.Stmt
-	if typesys.IsUnit(ft.Result) {
-		body = []goast.Stmt{&goast.ExprStmt{X: callExpr}, ret(unitLit())}
-	} else {
-		body = []goast.Stmt{ret(t.marshalLeaf(callExpr, ft.Result))}
-	}
-	return &goast.FuncLit{Type: goft, Body: &goast.BlockStmt{List: body}}
 }
 
 // marshalTuple packs a Go multi-return into a rei tuple, marshaling each element:
@@ -2056,7 +2108,7 @@ func (t *transCtx) marshalTuple(goCall goast.Expr, tup *typesys.Tuple) goast.Exp
 			anyWrap = true
 			break
 		}
-		if ft, ok := el.(*typesys.Fn); ok && needsInboundFnAdapter(ft) {
+		if ft, ok := el.(*typesys.Fn); ok && crossesBoundary(ft) {
 			anyWrap = true
 			break
 		}
@@ -2071,7 +2123,7 @@ func (t *transCtx) marshalTuple(goCall goast.Expr, tup *typesys.Tuple) goast.Exp
 	for i := range tup.Elems {
 		tmp := t.freshTmp()
 		lhs[i] = ident(tmp)
-		elts[i] = t.marshalLeaf(ident(tmp), tup.Elems[i])
+		elts[i] = t.inbound(ident(tmp), tup.Elems[i], true)
 	}
 	body := []goast.Stmt{
 		&goast.AssignStmt{Lhs: lhs, Tok: gotoken.DEFINE, Rhs: []goast.Expr{goCall}},
@@ -2133,12 +2185,7 @@ func (t *transCtx) lam(e *core.Lam) goast.Expr {
 	for _, p := range e.Params {
 		params.List = append(params.List, field(t.declare(p.Name), t.goType(p.Ty)))
 	}
-	goft := &goast.FuncType{Params: params}
-	resultTy := typesys.Type(typesys.Unit)
-	if ft, ok := e.Ty().(*typesys.Fn); ok {
-		resultTy = ft.Result
-	}
-	goft.Results = results(t.goType(resultTy))
+	goft := &goast.FuncType{Params: params, Results: results(t.goType(e.Ty().(*typesys.Fn).Result))}
 	return &goast.FuncLit{Type: goft, Body: &goast.BlockStmt{List: t.tailStmt(e.Body, placement{})}}
 }
 
@@ -2245,12 +2292,6 @@ func (t *transCtx) variantType(cr core.ConRef) goast.Expr {
 func (t *transCtx) matchExpr(x *core.Match) goast.Expr {
 	t.pushScope()
 	defer t.popScope()
-	// Inside the IIFE the arms place into a `return` (or a bare statement when the
-	// match's value type is Unit, matching the func()-with-no-results IIFE).
-	// Inside the value IIFE the arms return their value (Unit arms return struct{}{}
-	// via tailStmt), matching the other value-position control-flow sites (expr(If),
-	// blockValue) — one consistent placement, so chain- and switch-lowered matches
-	// all exit their arms the same way.
 	return t.iife(x.Ty(), t.switchStmts(x, placement{}))
 }
 

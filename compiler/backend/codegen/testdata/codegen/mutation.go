@@ -8,8 +8,9 @@ type Counter struct {
 	Value int
 }
 
-func bump(c *Counter) {
+func bump(c *Counter) struct{} {
 	c.Value = c.Value + 1
+	return struct{}{}
 }
 
 func double(x int) int {

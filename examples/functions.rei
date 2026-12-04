@@ -38,6 +38,16 @@ fn adder(n: Int) -> fn(Int) -> Int {
     |x: Int| x + n
 }
 
+// A function returning `Unit` is an ordinary function value: `report` passes
+// wherever a `fn(Int) -> Unit` is expected, and calling it yields the `Unit` value.
+fn report(n: Int) -> Unit {
+    debug::printf("report n={}\n", n)
+}
+
+fn for_each(xs: Slice<Int>, f: fn(Int) -> Unit) -> Unit {
+    let _ = slice::map(xs, f);
+}
+
 // Methods and constructors are first-class functions too: `Tagged.value` is a
 // `fn(Tagged) -> Int` (the receiver is its first argument), and `Tagged.Tag` is a
 // `fn(Int) -> Tagged`. Both can be passed wherever a function is expected.
@@ -70,5 +80,10 @@ fn main() -> Unit {
 
     // Store a method value and apply it explicitly (receiver first).
     let read = Tagged::value;
-    debug::printf("read(Tag(42))={}\n", read(Tagged::Tag(42)))
+    debug::printf("read(Tag(42))={}\n", read(Tagged::Tag(42)));
+
+    // A `Unit`-returning function as an argument, and its result as a value.
+    for_each([1, 2], report);
+    let reported = report(3);
+    debug::printf("reported={}\n", reported)
 }

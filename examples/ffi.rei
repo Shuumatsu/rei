@@ -13,6 +13,7 @@
 import "strconv"
 import "strings"
 import "fmt"
+import "sync"
 
 // `strconv.atoi` is Go's `func Atoi(string) (int, error)`. The FFI surfaces it as
 // `(Int, Option<Error>)`; `result.from_go` folds that value-XOR-error tuple into a
@@ -47,4 +48,13 @@ fn main() -> Unit {
     // return `(Int, Option<Error>)`, so discard the result with `let _`.
     let _ = fmt::println("mixed types:", 1, true, "ok");
     let _ = fmt::printf("formatted: n=%d s=%s\n", 7, "hi");
+
+    // Go callbacks: a rei function or closure passes where Go expects `func()`,
+    // and a `func()` returned from Go is an ordinary `fn() -> Unit`.
+    let mut once = sync::Once {};
+    once.do(|| debug::printf("once.do ran\n"));
+    once.do(|| debug::printf("never printed\n"));
+    let greet = sync::onceFunc(|| debug::printf("greet ran once\n"));
+    greet();
+    greet();
 }

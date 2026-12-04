@@ -5,10 +5,6 @@ import "go/token"
 import "strconv"
 import "strings"
 
-fn body_place(result: types::Type) -> ctx::Placement {
-    if types::is_unit(result) { ctx::Placement::PBare } else { ctx::Placement::PReturn }
-}
-
 fn type_param_idents(tps: Slice<core::TypeParam>) -> Slice<ast::Expr> {
     slice::map(tps, |tp| goast::name_expr(ctx::exported(tp.name)))
 }
@@ -135,8 +131,7 @@ fn lower_adt_decl(ctx: &mut ctx::Ctx, tn: String, tps: Slice<core::TypeParam>, v
     let non_generic = slice::filter(own_methods, |m| slice::len(m.type_params) == 0);
     let method_sigs = slice::map(non_generic, |m| {
         let ps = goast::field_list(slice::map(m.params, |p| goast::field_of(ctx::lower_type(ctx, p.ty))));
-        let res = if types::is_unit(m.result) { None } else { Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, m.result))])) };
-        goast::named_field(ctx::exported(m.name), goast::func_type(None, ps, res))
+        goast::named_field(ctx::exported(m.name), goast::func_type(None, ps, ctx::lower_results(ctx, m.result)))
     });
     let iface_d = goast::type_decl(tn, go_tps, false, goast::iface_type(slice::concat([marker_sig], method_sigs)));
     let tp_idents = type_param_idents(tps);
@@ -156,14 +151,13 @@ fn lower_adt_decl(ctx: &mut ctx::Ctx, tn: String, tps: Slice<core::TypeParam>, v
 fn lower_fn_decl(ctx: &mut ctx::Ctx, stem: String, name: String, tps: Slice<core::TypeParam>, params: Slice<core::Param>, result: types::Type, body: core::Block) -> ast::Decl {
     ctx::push_scope(ctx);
     let go_params = goast::field_list(slice::map(params, |p| goast::named_field(ctx::declare_local(ctx, p.name), ctx::lower_type(ctx, p.ty))));
-    let go_res = if types::is_unit(result) {
-        None
-    } else {
-        Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, result))]))
-    };
-    let stmts = exprs::block_stmts(ctx, body, body_place(result));
+    let go_name = ctx::decl_go_name(ctx, stem, name);
+    let entry = ctx::is_entry_point(ctx, go_name);
+    let go_res = if entry { None } else { ctx::lower_results(ctx, result) };
+    let place = if entry { ctx::Placement::PBare } else { ctx::Placement::PReturn };
+    let stmts = exprs::block_stmts(ctx, body, place);
     ctx::pop_scope(ctx);
-    goast::func_decl(None, ctx::decl_go_name(ctx, stem, name), ctx::lower_type_params(ctx, tps), go_params, go_res, goast::block(stmts))
+    goast::func_decl(None, go_name, ctx::lower_type_params(ctx, tps), go_params, go_res, goast::block(stmts))
 }
 
 fn lower_record_method(ctx: &mut ctx::Ctx, m: core::Method) -> ast::Decl {
@@ -172,8 +166,8 @@ fn lower_record_method(ctx: &mut ctx::Ctx, m: core::Method) -> ast::Decl {
     let base_recv_t = ctx::lower_type(ctx, m.recv_type);
     let recv_t = if m.recv == core::Receiver::RecvRefMut { goast::star(base_recv_t) } else { base_recv_t };
     let go_params = goast::field_list(slice::map(m.params, |p| goast::named_field(ctx::declare_local(ctx, p.name), ctx::lower_type(ctx, p.ty))));
-    let go_res = if types::is_unit(m.result) { None } else { Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, m.result))])) };
-    let stmts = exprs::block_stmts(ctx, m.body, body_place(m.result));
+    let go_res = ctx::lower_results(ctx, m.result);
+    let stmts = exprs::block_stmts(ctx, m.body, ctx::Placement::PReturn);
     ctx::pop_scope(ctx);
     let recv_fl = Some(goast::field_list([goast::named_field(recv_name, recv_t)]));
     goast::func_decl(recv_fl, ctx::exported(m.name), ctx::lower_type_params(ctx, m.type_params), go_params, go_res, goast::block(stmts))
@@ -189,8 +183,8 @@ fn lower_adt_impl(ctx: &mut ctx::Ctx, owner: String, methods: Slice<core::Method
         let self_p = goast::named_field(ctx::declare_local(ctx, "self"), ctx::lower_type(ctx, m.recv_type));
         let rest_ps = slice::map(m.params, |p| goast::named_field(ctx::declare_local(ctx, p.name), ctx::lower_type(ctx, p.ty)));
         let s_tparams = ctx::lower_type_params(ctx, slice::concat(owner_tps, m.type_params));
-        let s_res = if types::is_unit(m.result) { None } else { Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, m.result))])) };
-        let s_body = exprs::block_stmts(ctx, m.body, body_place(m.result));
+        let s_res = ctx::lower_results(ctx, m.result);
+        let s_body = exprs::block_stmts(ctx, m.body, ctx::Placement::PReturn);
         ctx::pop_scope(ctx);
         let shared_decl = goast::func_decl(None, shared, s_tparams, goast::field_list(slice::concat([self_p], rest_ps)), s_res, goast::block(s_body));
 
@@ -203,11 +197,10 @@ fn lower_adt_impl(ctx: &mut ctx::Ctx, owner: String, methods: Slice<core::Method
             });
             let d_params = goast::field_list(slice::map(p_pairs, |pr| pr.0));
             let call_args = slice::concat([goast::name_expr(rname)], slice::map(p_pairs, |pr| pr.1));
-            let d_res = if types::is_unit(m.result) { None } else { Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, m.result))])) };
+            let d_res = ctx::lower_results(ctx, m.result);
             let all_targs = slice::concat(owner_pnames, type_param_idents(m.type_params));
             let callee = goast::instantiate(goast::name_expr(shared), all_targs);
-            let call_e = goast::call(callee, call_args);
-            let d_body = if types::is_unit(m.result) { [goast::expr_stmt(call_e)] } else { [goast::ret([call_e])] };
+            let d_body = [goast::ret([goast::call(callee, call_args)])];
             let recv_fl = Some(goast::field_list([goast::named_field(rname, goast::instantiate(goast::name_expr(string::concat(owner, vn)), owner_pnames))]));
             let d_tparams = ctx::lower_type_params(ctx, m.type_params);
             ctx::pop_scope(ctx);
@@ -242,8 +235,7 @@ fn lower_decl(ctx: &mut ctx::Ctx, d: core::Decl) -> Slice<ast::Decl> {
             let emb_fields = slice::map(embeds, |em| goast::field_of(ctx::lower_type(ctx, em)));
             let sig_fields = slice::map(methods, |sig| {
                 let ps = goast::field_list(slice::map(sig.params, |p| goast::field_of(ctx::lower_type(ctx, p.ty))));
-                let res = if types::is_unit(sig.result) { None } else { Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, sig.result))])) };
-                goast::named_field(ctx::exported(sig.name), goast::func_type(None, ps, res))
+                goast::named_field(ctx::exported(sig.name), goast::func_type(None, ps, ctx::lower_results(ctx, sig.result)))
             });
             [goast::type_decl(tn, ctx::lower_type_params(ctx, type_params), false, goast::iface_type(slice::concat(emb_fields, sig_fields)))]
         },
@@ -398,7 +390,7 @@ fn assemble_runtime(ctx: &mut ctx::Ctx) -> String {
 }
 
 pub fn translate(m: core::Module, pkg_name: String) -> String {
-    let mut ctx = ctx::init_ctx(m);
+    let mut ctx = ctx::init_ctx(m, pkg_name);
     let go_decls = slice::fold(m.decls, (slice::empty() : Slice<ast::Decl>), |acc, d| {
         slice::concat(acc, lower_decl(&mut ctx, d))
     });

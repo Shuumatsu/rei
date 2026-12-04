@@ -51,7 +51,7 @@ Multi-return Go signatures surface directly as tuples: `(T, error)` becomes `(T,
 | `()` (zero results) | function/method result | `Unit` | |
 | `(A, B, …)` (2+ results) | function/method result | `(⟦A⟧, ⟦B⟧, …)` | element-wise nil-safe tuple; `(T, error)` ↦ `(T, Option<Error>)` |
 | `any` / `interface{}` | any | `Dynamic` | boundary top type (§6) |
-| `func(A…) R` | parameter or result | `fn(⟦A⟧…) -> ⟦R⟧` | monomorphic, non-variadic, 0 or 1 non-`error` result |
+| `func(A…) R` | parameter, result, struct field, or package variable | `fn(⟦A⟧…) -> ⟦R⟧` | monomorphic, non-variadic, 0 or 1 non-`error` result; zero results ↦ `Unit` (§4.1) |
 | `func(T, ...U)` | package fn or method | variadic `fn(⟦T⟧, ...⟦U⟧)` | call-site variadic (§5) |
 | `func F[P C](…)` | package fn | generic `fn f(…) where p: κ` | constraints: `any` ↦ unbounded, `comparable` ↦ `Comparable`, `cmp.Ordered` ↦ `Ord` |
 | named `struct` `pkg.S` | any | nominal `pkg::S` | literal-constructible over exported representable fields (§3.1) |
@@ -82,6 +82,26 @@ Code generation (`CODEGEN.md` §4) inserts minimal runtime shims at the FFI boun
   - Non-nilable multi-return `(A, B, …)` packs via `reiTupleN(g(…))`.
   - Multi-return containing any `Option<&T>` or `Option<Error>` element binds temporary variables and wraps each nilable element into `TupleN`.
 - **Outbound struct-field construction:** Writing an `Option<&T>` or `Slice<Option<&T>>` into a Go `*T` or `[]*T` struct field unwraps via `reiUnopt` / `reiUnoptSlice` (`None ↦ nil`, `Some(p) ↦ p`).
+
+### 4.1 Function values
+
+A rei function value of type `fn(τ̄) -> ρ` is the Go value `func(⟦τ̄⟧) ⟦ρ⟧` (`CODEGEN.md` §2.1). Its **Go-side type** `func(τ̄ᴳ) ρᴳ` takes each `τᵢᴳ` and `ρᴳ` from the type mapping of §3 and has zero results when `ρ = Unit`. Where the two types differ — `ρ = Unit`, or a parameter or result is marshaled — code generation adapts the value at the boundary:
+
+- **Outbound (rei → Go)** — foreign call arguments, foreign struct-field initializers and assignments, and results returned to Go callbacks:
+  ```go
+  func(ȳ τ̄ᴳ) ρᴳ { return out(f(in(ȳ))) }   // ρ ≠ Unit
+  func(ȳ τ̄ᴳ)    { f(in(ȳ)) }                // ρ = Unit
+  ```
+- **Inbound (Go → rei)** — foreign call results, foreign struct-field reads, package variables, and parameters received from Go callbacks:
+  ```go
+  func(x̂ ⟦τ̄⟧) ⟦ρ⟧      { return in(g(out(x̂))) }           // ρ ≠ Unit
+  func(x̂ ⟦τ̄⟧) struct{} { g(out(x̂)); return struct{}{} }   // ρ = Unit
+  ```
+
+`in` and `out` are the inbound and outbound conversions of this section applied to each parameter and result, recursively for function-typed components.
+
+- **Single evaluation:** The adapted expression is evaluated exactly once, at the point the adapter is created. A closure literal, a declared function, an adapter parameter, and a destructured multi-return component are called from the adapter body directly; every other expression is bound first: `func(v S) T { return adapter(v) }(⟦e⟧)`.
+- **Procedure calls:** A call to a Go function or method with zero results has type `Unit` and translates as a Go procedure call (`CODEGEN.md` §4.1).
 
 ---
 
@@ -125,6 +145,7 @@ use n <- result::try(result::from_go(strconv::atoi(input)));
 An `external` rei declaration (`MODULES.md` §6) compiles to an exported Go declaration in the package's generated Go source (`MODULES.md` §9, `CODEGEN.md` §2–§3):
 
 - Exported functions `pub fn parse_id(s: String) -> Result<Int, Error>` compile to `func ParseId(s string) Result[int, error]`, where `Option` and `Result` alias `rei.dev/std/option.Option` and `rei.dev/std/result.Result`.
+- An exported function or method of result type `Unit` has Go result type `struct{}` (`CODEGEN.md` §2.1): `pub fn close(&self) -> Unit` compiles to `func (self T) Close() struct{}`.
 - Go callers bridge `result.Result[T, error]` and idiomatic `(T, error)` through `rei.dev/std/goffi` (`PRELUDE.md` §5.3):
   - `goffi.ToGo[T](r result.Result[T, error]) (T, error)` — returns `(v, nil)` on `ResultOk` and `(zero, err)` on `ResultErr`.
   - `goffi.Ok[T](v T) result.Result[T, error]` and `goffi.Err[T](e error) result.Result[T, error]` — construct `Result` values from Go.

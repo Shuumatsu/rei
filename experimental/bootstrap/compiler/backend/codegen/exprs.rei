@@ -17,10 +17,6 @@ fn is_return_place(place: ctx::Placement) -> Bool {
     place == ctx::Placement::PReturn
 }
 
-fn body_place(result: types::Type) -> ctx::Placement {
-    if types::is_unit(result) { ctx::Placement::PBare } else { ctx::Placement::PReturn }
-}
-
 fn is_non_default_numeric(ty: types::Type) -> Bool {
     match ty {
         .Con { name, args } -> if types::is_integral(ty) {
@@ -99,14 +95,8 @@ fn is_control_flow(e: core::Expr) -> Bool {
 }
 
 fn iife(ctx: &mut ctx::Ctx, rt: types::Type, body: Slice<ast::Stmt>) -> ast::Expr {
-    let results = Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, rt))]));
-    let full_body = if types::is_unit(rt) {
-        slice::append(body, goast::ret([goast::unit_lit()]))
-    } else {
-        body
-    };
-    let ft = goast::func_type(None, goast::field_list(slice::empty()), results);
-    goast::call(goast::func_lit(ft, full_body), slice::empty())
+    let ft = goast::func_type(None, goast::field_list(slice::empty()), ctx::lower_results(ctx, rt));
+    goast::call(goast::func_lit(ft, body), slice::empty())
 }
 
 fn bin_tok(op: core::BinOp) -> token::Token {
@@ -213,66 +203,101 @@ fn go_callback_type(ctx: &mut ctx::Ctx, ty: types::Type) -> ast::Expr {
     }
 }
 
-fn unmarshal_callback_val(ctx: &mut ctx::Ctx, val: ast::Expr, ty: types::Type) -> ast::Expr {
+fn is_fn_definition(x: core::Expr) -> Bool {
+    match x.kind {
+        .Lam { params, body } -> true,
+        .Var { sym, ty_args } -> sym.kind == core::SymbolKind::SymTopFn
+            || sym.kind == core::SymbolKind::SymCrossPkg
+            || sym.kind == core::SymbolKind::SymBuiltin,
+        _ -> false
+    }
+}
+
+fn bind_once(name: String, value: ast::Expr, from: ast::Expr, to: ast::Expr, adapter: ast::Expr) -> ast::Expr {
+    let ft = goast::func_type(None, goast::field_list([goast::named_field(name, from)]), Some(goast::field_list([goast::field_of(to)])));
+    goast::call(goast::func_lit(ft, [goast::ret([adapter])]), [value])
+}
+
+fn outbound_fn(ctx: &mut ctx::Ctx, f: ast::Expr, ty: types::Type, stable: Bool) -> ast::Expr {
+    if stable {
+        outbound_fn_lit(ctx, f, ty)
+    } else {
+        let name = ctx::fresh_tmp(ctx);
+        let from = ctx::lower_type(ctx, ty);
+        let to = go_callback_type(ctx, ty);
+        bind_once(name, f, from, to, outbound_fn_lit(ctx, goast::name_expr(name), ty))
+    }
+}
+
+fn outbound_fn_lit(ctx: &mut ctx::Ctx, f: ast::Expr, ty: types::Type) -> ast::Expr {
+    match ty {
+        .Fn { params, result } -> {
+            let pairs = slice::map(params, |pt| {
+                let name = ctx::fresh_tmp(ctx);
+                (goast::named_field(name, go_callback_type(ctx, pt)), inbound(ctx, goast::name_expr(name), pt, true))
+            });
+            let go_params = goast::field_list(slice::map(pairs, |p| p.0));
+            let call_e = goast::call(f, slice::map(pairs, |p| p.1));
+            if types::is_unit(result) {
+                goast::func_lit(goast::func_type(None, go_params, None), [goast::expr_stmt(call_e)])
+            } else {
+                let res = Some(goast::field_list([goast::field_of(go_callback_type(ctx, result))]));
+                goast::func_lit(goast::func_type(None, go_params, res), [goast::ret([outbound(ctx, call_e, result, false)])])
+            }
+        },
+        _ -> f
+    }
+}
+
+fn inbound_fn(ctx: &mut ctx::Ctx, g: ast::Expr, ty: types::Type, stable: Bool) -> ast::Expr {
+    if stable {
+        inbound_fn_lit(ctx, g, ty)
+    } else {
+        let name = ctx::fresh_tmp(ctx);
+        let from = go_callback_type(ctx, ty);
+        let to = ctx::lower_type(ctx, ty);
+        bind_once(name, g, from, to, inbound_fn_lit(ctx, goast::name_expr(name), ty))
+    }
+}
+
+fn inbound_fn_lit(ctx: &mut ctx::Ctx, g: ast::Expr, ty: types::Type) -> ast::Expr {
+    match ty {
+        .Fn { params, result } -> {
+            let pairs = slice::map(params, |pt| {
+                let name = ctx::fresh_tmp(ctx);
+                (goast::named_field(name, ctx::lower_type(ctx, pt)), outbound(ctx, goast::name_expr(name), pt, true))
+            });
+            let go_params = goast::field_list(slice::map(pairs, |p| p.0));
+            let call_e = goast::call(g, slice::map(pairs, |p| p.1));
+            let body = if types::is_unit(result) {
+                [goast::expr_stmt(call_e), goast::ret([goast::unit_lit()])]
+            } else {
+                [goast::ret([inbound(ctx, call_e, result, false)])]
+            };
+            goast::func_lit(goast::func_type(None, go_params, ctx::lower_results(ctx, result)), body)
+        },
+        _ -> g
+    }
+}
+
+fn outbound(ctx: &mut ctx::Ctx, val: ast::Expr, ty: types::Type, stable: Bool) -> ast::Expr {
     match option_wrap(ty) {
         .WrapPtr -> unopt_field_val(ctx, core::FieldUnopt::UnoptPtr, ty, val),
         .WrapPtrSlice -> unopt_field_val(ctx, core::FieldUnopt::UnoptPtrSlice, ty, val),
         .WrapErr | .WrapIface -> unopt_field_val(ctx, core::FieldUnopt::UnoptVal, ty, val),
-        .WrapNone -> if needs_fn_adapter(ty) { marshal_outbound_arg(ctx, val, ty) } else { val }
+        .WrapNone -> if needs_fn_adapter(ty) { outbound_fn(ctx, val, ty, stable) } else { val }
     }
 }
 
-fn marshal_outbound_arg(ctx: &mut ctx::Ctx, val: ast::Expr, ty: types::Type) -> ast::Expr {
-    if !needs_fn_adapter(ty) {
-        val
+fn outbound_value(ctx: &mut ctx::Ctx, x: core::Expr) -> ast::Expr {
+    if needs_fn_adapter(x.ty) {
+        outbound_fn(ctx, lower_expr(ctx, x), x.ty, is_fn_definition(x))
     } else {
-        match ty {
-            .Fn { params, result } -> {
-                let (_, pfields, cargs) = slice::fold(
-                    params,
-                    (0, (slice::empty() : Slice<Option<&ast::Field>>), (slice::empty() : Slice<ast::Expr>)),
-                    |(i, pacc, cacc), pt| {
-                        let pname = string::concat("__cb", strconv::itoa(i));
-                        let pf = goast::named_field(pname, go_callback_type(ctx, pt));
-                        let ca = marshal_leaf(ctx, goast::name_expr(pname), pt);
-                        (i + 1, slice::append(pacc, pf), slice::append(cacc, ca))
-                    }
-                );
-                let call_e = goast::call(val, cargs);
-                let (res_fl, body) = if types::is_unit(result) {
-                    (None, [goast::expr_stmt(call_e)])
-                } else {
-                    (Some(goast::field_list([goast::field_of(go_callback_type(ctx, result))])), [goast::ret([unmarshal_callback_val(ctx, call_e, result)])])
-                };
-                goast::func_lit(goast::func_type(None, goast::field_list(pfields), res_fl), body)
-            },
-            _ -> val
-        }
+        lower_expr(ctx, x)
     }
 }
 
-fn marshal_inbound_fn(ctx: &mut ctx::Ctx, go_fn: ast::Expr, params: Slice<types::Type>, result: types::Type) -> ast::Expr {
-    let (_, pfields, cargs) = slice::fold(
-        params,
-        (0, (slice::empty() : Slice<Option<&ast::Field>>), (slice::empty() : Slice<ast::Expr>)),
-        |(i, pacc, cacc), pt| {
-            let pname = string::concat("__cb", strconv::itoa(i));
-            let pf = goast::named_field(pname, ctx::lower_type(ctx, pt));
-            let ca = unmarshal_callback_val(ctx, goast::name_expr(pname), pt);
-            (i + 1, slice::append(pacc, pf), slice::append(cacc, ca))
-        }
-    );
-    let call_e = goast::call(go_fn, cargs);
-    let body = if types::is_unit(result) {
-        [goast::expr_stmt(call_e), goast::ret([goast::unit_lit()])]
-    } else {
-        [goast::ret([marshal_leaf(ctx, call_e, result)])]
-    };
-    let res_fl = Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, result))]));
-    goast::func_lit(goast::func_type(None, goast::field_list(pfields), res_fl), body)
-}
-
-fn marshal_leaf(ctx: &mut ctx::Ctx, go_val: ast::Expr, ty: types::Type) -> ast::Expr {
+fn inbound(ctx: &mut ctx::Ctx, go_val: ast::Expr, ty: types::Type, stable: Bool) -> ast::Expr {
     match option_wrap(ty) {
         .WrapPtr -> {
             ctx.used_ffi_opt = true;
@@ -294,14 +319,7 @@ fn marshal_leaf(ctx: &mut ctx::Ctx, go_val: ast::Expr, ty: types::Type) -> ast::
             ctx.used_option = true;
             goast::call(goast::name_expr("reiOptIface"), [go_val])
         },
-        .WrapNone -> if needs_fn_adapter(ty) {
-            match ty {
-                .Fn { params, result } -> marshal_inbound_fn(ctx, go_val, params, result),
-                _ -> go_val
-            }
-        } else {
-            go_val
-        }
+        .WrapNone -> if needs_fn_adapter(ty) { inbound_fn(ctx, go_val, ty, stable) } else { go_val }
     }
 }
 
@@ -318,7 +336,7 @@ fn marshal_result(ctx: &mut ctx::Ctx, go_call: ast::Expr, res_ty: types::Type) -
                 let t_go = ctx::lower_type(ctx, res_ty);
                 let pairs = slice::map(elems, |el| {
                     let tmp = ctx::fresh_tmp(ctx);
-                    (goast::name_expr(tmp), marshal_leaf(ctx, goast::name_expr(tmp), el))
+                    (goast::name_expr(tmp), inbound(ctx, goast::name_expr(tmp), el, true))
                 });
                 let lhs = slice::map(pairs, |p| p.0);
                 let elts = slice::map(pairs, |p| p.1);
@@ -330,7 +348,7 @@ fn marshal_result(ctx: &mut ctx::Ctx, go_call: ast::Expr, res_ty: types::Type) -
                 goast::call(goast::func_lit(ft, body), slice::empty())
             }
         },
-        _ -> marshal_leaf(ctx, go_call, res_ty)
+        _ -> inbound(ctx, go_call, res_ty, false)
     }
 }
 
@@ -354,7 +372,27 @@ fn note_bridge_usage(ctx: &mut ctx::Ctx, mod_: String, fn_: String) -> Unit {
     };
 }
 
-fn builtin_value(ctx: &mut ctx::Ctx, name: String) -> ast::Expr {
+fn eta_expand(fn_: core::Expr) -> core::Expr {
+    match fn_.ty {
+        .Fn { params, result } -> {
+            let (_, lam_params, args) = slice::fold(
+                params,
+                (0, (slice::empty() : Slice<core::Param>), (slice::empty() : Slice<core::Expr>)),
+                |(i, pacc, aacc), pt| {
+                    let name = string::concat("__a", strconv::itoa(i));
+                    let sym = core::Symbol { module: "", stem: "", name, kind: core::SymbolKind::SymParam };
+                    let arg = core::Expr { ty: pt, kind: core::ExprKind::Var { sym, ty_args: core::TypeArgs::Explicit(slice::empty()) } };
+                    (i + 1, slice::append(pacc, core::Param { name, ty: pt }), slice::append(aacc, arg))
+                }
+            );
+            let body = core::Expr { ty: result, kind: core::ExprKind::App { callee: fn_, args, ty_args: core::TypeArgs::Explicit(slice::empty()) } };
+            core::Expr { ty: fn_.ty, kind: core::ExprKind::Lam { params: lam_params, body } }
+        },
+        _ -> debug::abort("built-in value is not a function")
+    }
+}
+
+fn builtin_value(ctx: &mut ctx::Ctx, name: String, e: core::Expr) -> ast::Expr {
     let dot = strings::indexByte(name, '.');
     if dot > 0 {
         let bs = string::as_bytes(name);
@@ -374,10 +412,10 @@ fn builtin_value(ctx: &mut ctx::Ctx, name: String) -> ast::Expr {
             ctx::add_mod_fn(ctx, name);
             goast::name_expr(string::join(["reilib_", mod_, "_", fn_], ""))
         } else {
-            goast::name_expr(ctx::go_safe(name))
+            lower_expr(ctx, eta_expand(e))
         }
     } else {
-        goast::name_expr(ctx::go_safe(name))
+        lower_expr(ctx, eta_expand(e))
     }
 }
 
@@ -396,7 +434,7 @@ fn debug_printf_chain(ctx: &mut ctx::Ctx, args: Slice<core::Expr>, idx: Int, acc
     }
 }
 
-fn lower_builtin_call(ctx: &mut ctx::Ctx, name: String, args: Slice<core::Expr>, ty_args: core::TypeArgs, ret_ty: types::Type) -> Option<ast::Expr> {
+fn print_intrinsic(ctx: &mut ctx::Ctx, name: String, args: Slice<core::Expr>) -> Option<ast::Expr> {
     if name == "print_int" || name == "print_string" {
         ctx::add_import(ctx, "fmt");
         Some(goast::call(goast::sel(goast::name_expr("fmt"), "Println"), lower_exprs(ctx, args)))
@@ -410,7 +448,42 @@ fn lower_builtin_call(ctx: &mut ctx::Ctx, name: String, args: Slice<core::Expr>,
         ctx::add_import(ctx, "os");
         let expr = debug_printf_chain(ctx, args, 1, lower_expr(ctx, args[0]));
         Some(stderr_write(expr))
-    } else if name == "debug.abort" {
+    } else {
+        None
+    }
+}
+
+fn foreign_go_call(ctx: &mut ctx::Ctx, path: String, sel: String, recv: Option<core::Expr>, go_name: String, args: Slice<core::Expr>) -> ast::Expr {
+    if path != "" { ctx::add_import(ctx, path); };
+    let eff_sel = ctx::pkg_selector(ctx, path, sel);
+    let go_args = slice::map(args, |a| outbound_value(ctx, a));
+    match recv {
+        .Some(r) -> goast::call(goast::sel(lower_expr(ctx, r), go_name), go_args),
+        .None -> goast::call(goast::sel(goast::name_expr(eff_sel), go_name), go_args)
+    }
+}
+
+fn procedure_call(ctx: &mut ctx::Ctx, e: core::Expr) -> Option<ast::Expr> {
+    match e.kind {
+        .ForeignCall { path, sel, recv, go_name, args, variadic } -> if types::is_unit(e.ty) {
+            Some(foreign_go_call(ctx, path, sel, recv, go_name, args))
+        } else {
+            None
+        },
+        .App { callee, args, ty_args } -> match callee.kind {
+            .Var { sym, ty_args: _ } -> if sym.kind == core::SymbolKind::SymBuiltin {
+                print_intrinsic(ctx, sym.name, args)
+            } else {
+                None
+            },
+            _ -> None
+        },
+        _ -> None
+    }
+}
+
+fn lower_builtin_call(ctx: &mut ctx::Ctx, callee: core::Expr, name: String, args: Slice<core::Expr>, ty_args: core::TypeArgs, ret_ty: types::Type) -> Option<ast::Expr> {
+    if name == "debug.abort" {
         ctx::add_mod_fn(ctx, "debug.abort");
         let callee = goast::instantiate(goast::name_expr("reilib_debug_abort"), [ctx::lower_type(ctx, ret_ty)]);
         Some(goast::call(callee, lower_exprs(ctx, args)))
@@ -421,7 +494,7 @@ fn lower_builtin_call(ctx: &mut ctx::Ctx, name: String, args: Slice<core::Expr>,
             let mod_ = string::from_bytes(bs[..dot]);
             let fn_ = string::from_bytes(bs[dot + 1..]);
             if mod_ == "option" || mod_ == "result" || mod_ == "slice" || mod_ == "string" || mod_ == "list" || mod_ == "map" || mod_ == "chan" {
-                let base = builtin_value(ctx, name);
+                let base = builtin_value(ctx, name, callee);
                 let inst = match ty_args {
                     .Explicit(ts) -> if slice::len(ts) > 0 && !(mod_ == "option" && is_ffi_bridge(mod_, fn_)) && !(mod_ == "result" && is_ffi_bridge(mod_, fn_)) {
                         goast::instantiate(base, ctx::lower_type_args(ctx, ts))
@@ -531,19 +604,18 @@ fn lower_lvalue(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
 }
 
 fn lower_assign_rhs(ctx: &mut ctx::Ctx, lv: core::Expr, rhs: core::Expr) -> ast::Expr {
-    let raw_val = lower_expr(ctx, rhs);
     match lv.kind {
         .Select { recv: _, name: _, go_name } -> if go_name == "" {
-            raw_val
+            lower_expr(ctx, rhs)
         } else {
             match option_wrap(lv.ty) {
-                .WrapPtr -> unopt_field_val(ctx, core::FieldUnopt::UnoptPtr, rhs.ty, raw_val),
-                .WrapPtrSlice -> unopt_field_val(ctx, core::FieldUnopt::UnoptPtrSlice, rhs.ty, raw_val),
-                .WrapErr | .WrapIface -> unopt_field_val(ctx, core::FieldUnopt::UnoptVal, rhs.ty, raw_val),
-                .WrapNone -> raw_val
+                .WrapPtr -> unopt_field_val(ctx, core::FieldUnopt::UnoptPtr, rhs.ty, lower_expr(ctx, rhs)),
+                .WrapPtrSlice -> unopt_field_val(ctx, core::FieldUnopt::UnoptPtrSlice, rhs.ty, lower_expr(ctx, rhs)),
+                .WrapErr | .WrapIface -> unopt_field_val(ctx, core::FieldUnopt::UnoptVal, rhs.ty, lower_expr(ctx, rhs)),
+                .WrapNone -> outbound_value(ctx, rhs)
             }
         },
-        _ -> raw_val
+        _ -> lower_expr(ctx, rhs)
     }
 }
 
@@ -552,6 +624,13 @@ pub fn lower_exprs(ctx: &mut ctx::Ctx, es: Slice<core::Expr>) -> Slice<ast::Expr
 }
 
 pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
+    match procedure_call(ctx, e) {
+        .Some(go_call) -> iife(ctx, types::t_unit(), [goast::expr_stmt(go_call), goast::ret([goast::unit_lit()])]),
+        .None -> lower_value(ctx, e)
+    }
+}
+
+fn lower_value(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
     match e.kind {
         .Var { sym, ty_args } -> {
             if sym.kind == core::SymbolKind::SymLocal || sym.kind == core::SymbolKind::SymParam {
@@ -564,10 +643,17 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
                     },
                     .SymForeign -> {
                         ctx::add_import(ctx, sym.module);
-                        marshal_leaf(ctx, goast::sel(goast::name_expr(ctx::pkg_selector(ctx, sym.module, sym.stem)), sym.name), e.ty)
+                        inbound(ctx, goast::sel(goast::name_expr(ctx::pkg_selector(ctx, sym.module, sym.stem)), sym.name), e.ty, false)
                     },
-                    .SymBuiltin -> builtin_value(ctx, sym.name),
-                    .SymTopFn -> goast::name_expr(ctx::decl_go_name(ctx, sym.stem, sym.name)),
+                    .SymBuiltin -> builtin_value(ctx, sym.name, e),
+                    .SymTopFn -> {
+                        let go_name = ctx::decl_go_name(ctx, sym.stem, sym.name);
+                        if ctx::is_entry_point(ctx, go_name) {
+                            inbound_fn_lit(ctx, goast::name_expr(go_name), e.ty)
+                        } else {
+                            goast::name_expr(go_name)
+                        }
+                    },
                     _ -> goast::name_expr(ctx::go_safe(sym.name))
                 };
                 match ty_args {
@@ -611,7 +697,7 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
         .App { callee, args, ty_args } -> {
             let builtin_opt = match callee.kind {
                 .Var { sym, ty_args: _ } -> if sym.kind == core::SymbolKind::SymBuiltin {
-                    lower_builtin_call(ctx, sym.name, args, ty_args, e.ty)
+                    lower_builtin_call(ctx, callee, sym.name, args, ty_args, e.ty)
                 } else {
                     None
                 },
@@ -679,7 +765,7 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
         .Select { recv, name, go_name } -> {
             let key = if go_name != "" { go_name } else { ctx::exported(name) };
             let raw = goast::sel(sel_base(ctx, recv), key);
-            if go_name != "" { marshal_leaf(ctx, raw, e.ty) } else { raw }
+            if go_name != "" { inbound(ctx, raw, e.ty, false) } else { raw }
         },
         .Tuple(es) -> {
             let elem_tys = match e.ty {
@@ -729,8 +815,8 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
         .Record(fs) -> {
             let elts = slice::map(fs, |fi| {
                 let key = if fi.go_name != "" { fi.go_name } else { ctx::exported(fi.name) };
-                let val = unopt_field_val(ctx, fi.unopt, fi.value.ty, lower_expr(ctx, fi.value));
-                goast::kv(key, val)
+                let raw = if fi.go_name != "" { outbound_value(ctx, fi.value) } else { lower_expr(ctx, fi.value) };
+                goast::kv(key, unopt_field_val(ctx, fi.unopt, fi.value.ty, raw))
             });
             goast::composite(ctx::lower_type(ctx, e.ty), elts)
         },
@@ -748,7 +834,7 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
                 .Fn { params: _, result } -> result,
                 _ -> types::t_unit()
             };
-            let go_res = Some(goast::field_list([goast::field_of(ctx::lower_type(ctx, res_ty))]));
+            let go_res = ctx::lower_results(ctx, res_ty);
             let body_stmts = tail_stmt(ctx, body, ctx::Placement::PReturn);
             ctx::pop_scope(ctx);
             goast::func_lit(goast::func_type(None, go_params, go_res), body_stmts)
@@ -797,16 +883,7 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
             .Con { name, args } -> if name == "Dynamic" { goast::call(goast::name_expr("any"), [lower_expr(ctx, x)]) } else { lower_expr(ctx, x) },
             _ -> lower_expr(ctx, x)
         },
-        .ForeignCall { path, sel, recv, go_name, args, variadic } -> {
-            if path != "" { ctx::add_import(ctx, path); };
-            let eff_sel = ctx::pkg_selector(ctx, path, sel);
-            let go_args = slice::map(args, |a| marshal_outbound_arg(ctx, lower_expr(ctx, a), a.ty));
-            let go_call = match recv {
-                .Some(r) -> goast::call(goast::sel(lower_expr(ctx, r), go_name), go_args),
-                .None -> goast::call(goast::sel(goast::name_expr(eff_sel), go_name), go_args)
-            };
-            marshal_result(ctx, go_call, e.ty)
-        }
+        .ForeignCall { path, sel, recv, go_name, args, variadic } -> marshal_result(ctx, foreign_go_call(ctx, path, sel, recv, go_name, args), e.ty)
     }
 }
 
@@ -975,15 +1052,13 @@ fn switch_stmts(ctx: &mut ctx::Ctx, scrutinee: core::Expr, arms: Slice<core::Mat
     }
 }
 
-fn is_effectful_unit_expr(e: core::Expr) -> Bool {
+fn discard(ctx: &mut ctx::Ctx, e: core::Expr) -> Slice<ast::Stmt> {
     match e.kind {
-        .App { callee, args, ty_args } -> true,
-        .Dispatch { recv, method, args, ty_args } -> true,
-        .ForeignCall { path, sel, recv, go_name, args, variadic } -> true,
-        .If { cond, then_, else_ } -> true,
-        .Match { scrutinee, arms } -> true,
-        .BlockExpr(b) -> slice::len(b.stmts) > 0 || match b.result { .Some(r) -> is_effectful_unit_expr(r), .None -> false },
-        _ -> false
+        .Lit(_) -> slice::empty(),
+        .App { callee, args, ty_args } -> [goast::expr_stmt(lower_expr(ctx, e))],
+        .Dispatch { recv, method, args, ty_args } -> [goast::expr_stmt(lower_expr(ctx, e))],
+        .ForeignCall { path, sel, recv, go_name, args, variadic } -> [goast::expr_stmt(lower_expr(ctx, e))],
+        _ -> [goast::blank(lower_expr(ctx, e))]
     }
 }
 
@@ -1006,27 +1081,24 @@ pub fn tail_stmt(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Sl
             ctx::pop_scope(ctx);
             if slice::len(inner) == 0 { slice::empty() } else { [goast::block(inner)] }
         },
-        _ -> if place == ctx::Placement::PBare {
-            match e.kind {
-                .Lit(v) -> if v == core::Value::VUnit { slice::empty() } else { [goast::expr_stmt(lower_expr(ctx, e))] },
-                _ -> [goast::expr_stmt(lower_expr(ctx, e))]
-            }
-        } else if types::is_unit(e.ty) {
-            let ge = lower_expr(ctx, e);
-            if is_effectful_unit_expr(e) {
-                [goast::expr_stmt(ge), place_value(place, goast::unit_lit())]
+        _ -> match procedure_call(ctx, e) {
+            .Some(go_call) -> if place == ctx::Placement::PBare {
+                [goast::expr_stmt(go_call)]
             } else {
-                [place_value(place, goast::unit_lit())]
+                [goast::expr_stmt(go_call), place_value(place, goast::unit_lit())]
+            },
+            .None -> if place == ctx::Placement::PBare {
+                discard(ctx, e)
+            } else {
+                [place_value(place, lower_expr(ctx, e))]
             }
-        } else {
-            [place_value(place, lower_expr(ctx, e))]
         }
     }
 }
 
 fn let_stmt(ctx: &mut ctx::Ctx, mut_: Bool, pat: core::Pattern, init: core::Expr, rest: Slice<core::Stmt>, result: Option<core::Expr>) -> Slice<ast::Stmt> {
     let inline_cf = match pat.kind {
-        .BindPat(bname) -> if bname != "_" && is_control_flow(init) && !expr_mentions(bname, init) && !types::is_unit(init.ty) {
+        .BindPat(bname) -> if bname != "_" && is_control_flow(init) && !expr_mentions(bname, init) {
             let name = ctx::declare_local(ctx, bname);
             let d0 = [goast::var_decl_zero(name, ctx::lower_type(ctx, init.ty))];
             let body = tail_stmt(ctx, init, ctx::Placement::PAssign(name));

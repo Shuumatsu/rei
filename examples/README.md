@@ -27,7 +27,7 @@ go run ./tooling/cli/cmd/rei run examples/calc            # multi-file directory
 
 | File | Feature | Specification |
 |---|---|---|
-| [`functions.rei`](functions.rei) | `fn` declarations, recursion, higher-order functions, methods and constructors as first-class function values | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`TYPING.md`](../docs/spec/TYPING.md) §7 |
+| [`functions.rei`](functions.rei) | `fn` declarations, recursion, higher-order functions, `Unit`-returning functions, methods and constructors as first-class function values | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`TYPING.md`](../docs/spec/TYPING.md) §7 |
 | [`closures.rei`](closures.rei) | `\|x\| e`, typed-return block body, zero-arg `\|\|`, lexical capture, bidirectional parameter inference | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §7, §9, [`TYPING.md`](../docs/spec/TYPING.md) §7.5 |
 
 ### Data structures & pattern matching
@@ -60,7 +60,7 @@ go run ./tooling/cli/cmd/rei run examples/calc            # multi-file directory
 |---|---|---|
 | [`option_result.rei`](option_result.rei) | `Option<a>`, `Result<a, e>`, `option::*` and `result::*` combinators, `use` continuations | [`PRELUDE.md`](../docs/spec/PRELUDE.md) §2, §4, [`ELABORATION.md`](../docs/spec/ELABORATION.md) §4 |
 | [`dynamic.rei`](dynamic.rei) | `Dynamic` upcast coercion and checked downcast `as<T>(d)` | [`FFI.md`](../docs/spec/FFI.md) §6, [`TYPING.md`](../docs/spec/TYPING.md) §6 |
-| [`ffi.rei`](ffi.rei) | Go package imports, nil-safe `Option` wrapping, `result::from_go`, variadic `fmt` calls | [`FFI.md`](../docs/spec/FFI.md) |
+| [`ffi.rei`](ffi.rei) | Go package imports, nil-safe `Option` wrapping, `result::from_go`, variadic `fmt` calls, Go `func()` callbacks | [`FFI.md`](../docs/spec/FFI.md) |
 
 ### Multi-file package
 

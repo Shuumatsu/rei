@@ -11,6 +11,7 @@ pub type Placement =
     | PBare derive(Eq)
 
 pub type Ctx = {
+    pkg_name: String,
     imports: Slice<String>,
     used_option: Bool,
     used_result: Bool,
@@ -247,7 +248,11 @@ fn top_value_go_name(stem: String, name: String, export: core::ExportLevel, coll
     }
 }
 
-pub fn init_ctx(m: core::Module) -> Ctx {
+pub fn is_entry_point(ctx: &Ctx, go_name: String) -> Bool {
+    ctx.pkg_name == "main" && go_name == "main"
+}
+
+pub fn init_ctx(m: core::Module, pkg_name: String) -> Ctx {
     let builtin_variants = [
         ("Option.Some", core::Variant { name: "Some", is_record: false, fields: [core::Field { name: "", ty: types::t_unit() }] }),
         ("Option.None", core::Variant { name: "None", is_record: false, fields: slice::empty() }),
@@ -255,6 +260,7 @@ pub fn init_ctx(m: core::Module) -> Ctx {
         ("Result.Err", core::Variant { name: "Err", is_record: false, fields: [core::Field { name: "", ty: types::t_unit() }] })
     ];
     let mut ctx = Ctx {
+        pkg_name,
         imports: slice::empty(),
         used_option: false,
         used_result: false,
@@ -453,6 +459,10 @@ pub fn is_slice_type(t: types::Type) -> Bool {
 
 pub fn lower_type_args(ctx: &mut Ctx, ts: Slice<types::Type>) -> Slice<ast::Expr> {
     slice::map(ts, |t| lower_type(ctx, t))
+}
+
+pub fn lower_results(ctx: &mut Ctx, ty: types::Type) -> Option<&ast::FieldList> {
+    Some(goast::field_list([goast::field_of(lower_type(ctx, ty))]))
 }
 
 pub fn lower_type(ctx: &mut Ctx, ty: types::Type) -> ast::Expr {

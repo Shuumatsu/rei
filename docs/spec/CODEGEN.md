@@ -34,13 +34,18 @@ source ──parse──▶ surface IR ──elaborate(⇝)──▶ core IR ─
 | `Map<κ, τ>` | `map[⟦κ⟧]⟦τ⟧` |
 | `Chan<τ>` | `chan ⟦τ⟧` |
 | `(τ₀, …, τ_{n-1})` | `TupleN[⟦τ₀⟧, …, ⟦τ_{n-1}⟧]` (emitted on demand: `struct { F0 T0; … }`) |
-| `fn(τ̄) -> Unit` | `func(⟦τ̄⟧)` (zero Go results at function/method/closure declarations; `func(⟦τ̄⟧) struct{}` when consumed as a value expression) |
-| `fn(τ̄) -> τ` (`τ ≠ Unit`) | `func(⟦τ̄⟧) ⟦τ⟧` |
+| `fn(τ̄) -> τ` | `func(⟦τ̄⟧) ⟦τ⟧` |
 | `Option<τ>`, `Result<τ, ε>` | `Option[⟦τ⟧]`, `Result[⟦τ⟧, ⟦ε⟧]` (type-aliased to `rei.dev/std/option` and `rei.dev/std/result`) |
 | Nominal `D<τ̄>` or interface `I<τ̄>` | `GoName(D)[⟦τ̄⟧]` (or `sel.D[⟦τ̄⟧]` for cross-package types; `[…]` omitted when nullary) |
 | Type parameter `Var(a)` | `Exported(a)` (`a` → `A`, `elem_ty` → `ElemTy`) |
 
-### 2.1 Capability constraints (`goConstraint`)
+### 2.1 Representation uniformity
+
+`⟦·⟧` is compositional: each rei type has exactly one Go type, and every expression of type `τ` translates to a Go expression of type `⟦τ⟧`. `Unit` is an ordinary type under this rule: `⟦fn(τ̄) -> Unit⟧ = func(⟦τ̄⟧) struct{}`, and every function declaration, method, interface method signature, closure, and function value of result type `Unit` has Go result type `struct{}`. A function value therefore keeps one Go type under instantiation of a type parameter to `Unit` (`fn(a) -> b` at `b = Unit` is `func(A) B` at `B = struct{}`).
+
+Go signatures with zero results exist only at the Go boundary: the entry point (§3.3), Go procedure calls (§4.1), and function values crossing the FFI (`FFI.md` §4.1).
+
+### 2.2 Capability constraints (`goConstraint`)
 
 Each `core.TypeParam{Name: a, Bounds: caps}` lowers to Go type-parameter constraint `Exported(a) C`:
 - `Ord` ↦ `cmp.Ordered` (imports `"cmp"`)
@@ -89,7 +94,8 @@ Identifier casing and cross-file collision qualification follow `MODULES.md` §9
 
 ### 3.3 Functions, Go 1.27 generic methods, interfaces, and aliases
 
-- **Functions (`FnDecl`):** `func GoName[Ā constraints](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { … }` (omitting the return type list when `τ_r = Unit`).
+- **Functions (`FnDecl`):** `func GoName[Ā constraints](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { … }`.
+- **Entry point:** In `package main` (`MODULES.md` §2), `fn main() -> Unit` emits the Go entry point `func main() { … }` with zero Go results, lowering its body with `bare` placement (§4.1). A reference to `main` as a value emits the inbound adapter `func() struct{} { main(); return struct{}{} }` (`FFI.md` §4.1).
 - **Record methods (`ImplDecl` on a record `R`):** Emit directly as Go 1.27 methods, supporting method-level type parameters `[B̄ any]`:
   ```go
   func (self R[Ā])  M[B̄ any](x̂ ⟦τ̄⟧) ⟦τ_r⟧ { … }   // self or &self  → value receiver
@@ -113,10 +119,24 @@ Identifier casing and cross-file collision qualification follow `MODULES.md` §9
 
 Go `if`, `switch`, and `{ … }` blocks are statement forms. Code generation threads a **placement** (`return`, `assignTo(varName)`, or `bare` statement-for-effect) into tail positions of function bodies, `let` initializers (`let x = if …` when the RHS does not mention `x`), and outer control-flow branches, avoiding unnecessary closure allocations. When `If`, `Match`, or a multi-statement `Block` appears inside an arbitrary expression sub-term, it wraps in an immediately invoked function literal `func() ⟦τ⟧ { … }()`.
 
+Function, method, and closure bodies lower with `return` placement; a block without a result expression places `struct{}{}`.
+
+A **Go procedure call** is a call whose Go form yields no `struct{}` value: a `ForeignCall` of result type `Unit` (a Go function or method with zero results) or a diagnostic intrinsic (§5). It is a statement form:
+
+| Placement | Emitted Go |
+|---|---|
+| `bare` | `call` |
+| `return` | `call; return struct{}{}` |
+| `assignTo(x)` | `call; x = struct{}{}` |
+| expression sub-term | `func() struct{} { call; return struct{}{} }()` |
+
+Under `bare` placement every other expression emits as a Go expression statement when it is a call (`App`, `Dispatch`, `ForeignCall`), emits nothing when it is a literal, and otherwise emits `_ = ⟦e⟧`.
+
 ### 4.2 Expressions
 
 - **Literals (`Lit`):** Integer and byte values render in base 10; float values render with `strconv.FormatFloat` (appending `".0"` if neither decimal point nor exponent is present, preserving floating-point Go constant semantics); strings quote via `strconv.Quote`; booleans emit `true`/`false`; `Unit` emits `struct{}{}`.
 - **Variables and calls (`Var`, `App`):** Resolve local shadow-renamed identifiers (`§5`), top-level package identifiers, cross-package `sel.Exported(name)` references, or prelude intrinsics (`§5`), instantiating `[⟦τ̄⟧]` when `TyArgs.Explicit()` holds.
+- **Closures (`Lam`):** `func(x̂ ⟦τ̄⟧) ⟦τ_r⟧ { … }`.
 - **Records, updates, tuples, slices:**
   - `Record`: `D[…]{ Field: ⟦val⟧, … }`.
   - `RecordUpd`: IIFE copying `⟦Base⟧` into temporary `__mN`, assigning each updated field `__mN.Field = ⟦val⟧`, and returning `__mN`.
@@ -125,7 +145,7 @@ Go `if`, `switch`, and `{ … }` blocks are statement forms. Code generation thr
   - `Slice`: `⟦Recv⟧[⟦Lo⟧:⟦Hi⟧]`, with `⟦Hi⟧ + 1` when `Inclusive == true`.
   - `Select` / `TupleField`: elides one explicit `Unary{Op: Deref}` on the receiver (`selBase`) so `(*r).Field` emits cleanly as `r.Field`.
 - **`Coerce` and `Downcast`:** `Coerce` to `Dynamic` emits `any(⟦X⟧)`; interface widenings emit `⟦X⟧` directly. `Downcast` `as<τ>(x)` emits an IIFE testing `if v, ok := ⟦x⟧.(⟦τ⟧); ok { return OptionSome[⟦τ⟧]{v} }` and returning `OptionNone[⟦τ⟧]{}` otherwise.
-- **`ForeignCall`:** Emits `sel.GoName(⟦Args⟧…)` wrapped with `reiOption`, `reiOptErr`, `reiTupleN`, or a multi-return nil-wrapping IIFE per `FFI.md` §4.
+- **`ForeignCall`:** Emits `sel.GoName(⟦Args⟧…)` wrapped with `reiOption`, `reiOptErr`, `reiTupleN`, or a multi-return nil-wrapping IIFE per `FFI.md` §4, adapting function-typed arguments and results per `FFI.md` §4.1. A `ForeignCall` of result type `Unit` is a Go procedure call (§4.1).
 
 ### 4.3 Statements (`Let`, `Assign`, `ExprStmt`)
 
@@ -152,7 +172,7 @@ Before lowering a `Match`, `distributeOr` expands `OrPat` nodes at arbitrary nes
 
 - **Shared `Option` / `Result` and `use` combinators:** Modules referencing `Option` or `Result` import `rei.dev/std/option` or `rei.dev/std/result` and emit local Go type aliases (`type Option[A any] = option.Option[A]`, etc.). Calls to `option::map`, `option::then`, `option::or`, `result::map`, `result::try`, and `result::map_err` — including `use` blocks elaborated into trailing-closure calls (`ELABORATION.md` §4) — emit `option.Then[…](⟦e⟧, func(x̂ ⟦τ⟧) … { … })` and `result.Try[…](⟦e⟧, func(x̂ ⟦τ⟧) … { … })` with explicit type arguments where needed.
 - **Inlined runtime helpers (`reilib_*`):** `slice::*`, `map::*`, `chan::*`, and FFI folding functions (`result::from_go`, `result::from_err`, `option::from_ok`) emit dedicated generic `reilib_<mod>_<fn>` helpers on demand.
-- **Diagnostic intrinsics:** `print_int` and `print_string` lower to `fmt.Println(…)`. `debug::print` and `debug::printf` write to `os.Stderr.WriteString(…)` using reflection-backed `reiShow` formatting values in rei syntax.
+- **Diagnostic intrinsics:** `print_int` and `print_string` lower to `fmt.Println(…)`. `debug::print` and `debug::printf` write to `os.Stderr.WriteString(…)` using reflection-backed `reiShow` formatting values in rei syntax. Each application is a Go procedure call (§4.1); an intrinsic referenced as a value η-expands to `func(x̂ ⟦τ̄⟧) struct{} { call; return struct{}{} }`.
 - **Lexical shadowing:** Re-declaring a variable name already bound in the current Go lexical scope allocates a fresh Go identifier `name__1`, `name__2`, … while updating the scope map so subsequent references resolve to the innermost binding.
 
 ---
