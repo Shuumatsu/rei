@@ -1,81 +1,69 @@
 # rei examples
 
-A runnable tour of the language. **Each file demonstrates one feature area**, and
-together they cover the syntax, type system, and semantics defined in
-[`docs/spec/`](../docs/spec/). Every single-file program below `check`s, `build`s,
-and `run`s; the [`calc/`](calc/) directory project is a multi-file build. The whole
-set is exercised by [`scripts/e2e.sh`](../scripts/e2e.sh) (`task e2e`).
+Runnable tour of the rei language. Each file exercises one feature area specified in [`docs/spec/`](../docs/spec/README.md). Every single-file program and the multi-file [`calc/`](calc/) package are compiled and executed by [`scripts/e2e.sh`](../scripts/e2e.sh) (`task e2e`).
 
-Run any example from the `cli/` module:
+Run any example from the repository root:
 
 ```sh
-cd cli
-go run ./cmd/rei run ../examples/<file>.rei      # a single-file program
-go run ./cmd/rei run ../examples/calc             # a directory project
+go run ./tooling/cli/cmd/rei run examples/<file>.rei      # single-file program
+go run ./tooling/cli/cmd/rei run examples/calc            # multi-file directory package
 ```
+
+---
 
 ## Coverage map
 
-Read top-to-bottom for a guided tour; each file is self-contained and
-cross-references the others.
-
 ### Lexical & expression basics
-| File | Feature | Spec |
+
+| File | Feature | Specification |
 |---|---|---|
-| [`literals.rei`](literals.rei) | int (dec/hex/oct/bin, `_` separators), float, byte, bool, unit, string escapes, raw strings; line/block/doc comments | GRAMMAR §2, §5 |
-| [`operators.rei`](operators.rei) | arithmetic, comparison (non-chaining), logical, bitwise, shifts, unary; precedence | GRAMMAR §6, §8 |
-| [`bindings.rei`](bindings.rei) | `let`, `let mut`, assignment, compound assignment, shadowing, block-as-value, type ascription `(e : T)` | GRAMMAR §9.3, §9.4, STATICS §8 |
-| [`control_flow.rei`](control_flow.rei) | `if`/`else if`/`else` and `match` as expressions | GRAMMAR §9.4, STATICS §7 |
-| [`pipes.rei`](pipes.rei) | the `\|>` pipe operator, precedence, multi-line continuation | GRAMMAR §7c, §8 |
+| [`literals.rei`](literals.rei) | int (dec/hex/oct/bin, `_` separators), float, byte, bool, unit, string escapes, raw strings, comments | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §2, §5 |
+| [`operators.rei`](operators.rei) | arithmetic, comparison, logical, bitwise, bit shifts, unary prefix, precedence | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §6, §8 |
+| [`bindings.rei`](bindings.rei) | `let`, `let mut`, place assignment, compound assignment, lexical shadowing, block-as-value, type ascription `(e : T)` | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`TYPING.md`](../docs/spec/TYPING.md) §8 |
+| [`control_flow.rei`](control_flow.rei) | `if`/`else if`/`else` and `match` expressions | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`TYPING.md`](../docs/spec/TYPING.md) §7 |
+| [`pipes.rei`](pipes.rei) | `\|>` pipelines, `$` application, multi-line expressions | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §7–§8, [`ELABORATION.md`](../docs/spec/ELABORATION.md) §3.3 |
 
 ### Functions & closures
-| File | Feature | Spec |
-|---|---|---|
-| [`functions.rei`](functions.rei) | `fn` declarations, recursion, higher-order, function values, **methods & constructors as first-class functions** | GRAMMAR §9.1, §7d |
-| [`closures.rei`](closures.rei) | `\|x\| e`, typed-return block body, zero-arg `\|\|`, capture, inference in call position | GRAMMAR §7b, §9.4 |
 
-### Data
-| File | Feature | Spec |
+| File | Feature | Specification |
 |---|---|---|
-| [`tuples.rei`](tuples.rei) | n-tuples, the 1-tuple `(x,)`, destructuring, `.0`/`.1` projection | GRAMMAR §9.2, §9.4 |
-| [`lists.rei`](lists.rei) | list literals, indexing, spread tail, `list.map`/`filter`/`len`, list patterns | GRAMMAR §9.4, §9.5 |
-| [`records.rei`](records.rei) | record types, construction, field access, update `{ ..base }`, punning, mutable fields | GRAMMAR §9.1, §9.4 |
-| [`maps.rei`](maps.rei) | `Map<k, v>` (Comparable keys): `map.empty`/`set`/`get`/`len`/`contains` | DYNAMICS §2 |
-| [`adts.rei`](adts.rei) | sum types: niladic/positional/record variants, qualified & contextual constructors | GRAMMAR §9.1 |
-| [`tree.rei`](tree.rei) | a recursive, generic ADT and recursion over it | GRAMMAR §9.1, STATICS §9 |
-| [`patterns.rei`](patterns.rei) | wildcards, literals, bindings, constructor/record/tuple/list patterns, or-, as-, guards, `if let` | GRAMMAR §9.5, STATICS §9 |
+| [`functions.rei`](functions.rei) | `fn` declarations, recursion, higher-order functions, methods and constructors as first-class function values | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`TYPING.md`](../docs/spec/TYPING.md) §7 |
+| [`closures.rei`](closures.rei) | `\|x\| e`, typed-return block body, zero-arg `\|\|`, lexical capture, bidirectional parameter inference | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §7, §9, [`TYPING.md`](../docs/spec/TYPING.md) §7.5 |
+
+### Data structures & pattern matching
+
+| File | Feature | Specification |
+|---|---|---|
+| [`tuples.rei`](tuples.rei) | n-tuples, 1-tuple `(x,)`, destructuring, `.0`/`.1` positional projection | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §7e, §9, [`TYPING.md`](../docs/spec/TYPING.md) §7 |
+| [`list.rei`](list.rei) | `rei.dev/std/list` functional cons-lists (`list::map`, `list::filter`, `list::len`) | [`PRELUDE.md`](../docs/spec/PRELUDE.md) §5.2, [`MODULES.md`](../docs/spec/MODULES.md) §7 |
+| [`slices.rei`](slices.rei) | slice literals, spread `[x, ..rest]`, indexing, range sub-slicing, `slice::*` combinators | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`PRELUDE.md`](../docs/spec/PRELUDE.md) §4.3 |
+| [`records.rei`](records.rei) | record types, construction, `.field` projection, `{ ..base }` updates, field punning, mutable fields | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9, [`TYPING.md`](../docs/spec/TYPING.md) §7, §10 |
+| [`maps.rei`](maps.rei) | `Map<k, v>` (`Comparable` keys): `map::empty`, `map::set`, `map::get`, `map::len`, `map::contains` | [`PRELUDE.md`](../docs/spec/PRELUDE.md) §4.4, [`TYPING.md`](../docs/spec/TYPING.md) §4 |
+| [`adts.rei`](adts.rei) | sum types: niladic, positional, and record variants; `Type::Variant` and contextual `.Variant` | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §7d, §9, [`TYPING.md`](../docs/spec/TYPING.md) §7 |
+| [`tree.rei`](tree.rei) | recursive generic ADT and structural recursion | [`TYPING.md`](../docs/spec/TYPING.md) §4, §9 |
+| [`patterns.rei`](patterns.rei) | wildcards, literals, binders, constructor/record/tuple/slice patterns, `\|` or-patterns, `@` as-patterns, guards, `if let` | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9.5, [`TYPING.md`](../docs/spec/TYPING.md) §9 |
 
 ### Types & abstraction
-| File | Feature | Spec |
+
+| File | Feature | Specification |
 |---|---|---|
-| [`generics.rei`](generics.rei) | implicit type variables, `where` bounds (`Ord`/`Comparable`/`+`), generic ADTs, **generic methods** | STATICS §4–§5, §7 |
-| [`interfaces.rei`](interfaces.rei) | structural interfaces, embedding, generic interfaces, static vs. dynamic dispatch | STATICS §5–§6 |
-| [`methods.rei`](methods.rei) | `impl` blocks, `self`/`&self`/`&mut self` receivers, **associated functions**, **uniform function call** (`Counter.get(c)`) | STATICS §7, §10 |
-| [`references.rei`](references.rei) | `&` / `&mut`, `*` deref, mutable places, mutation through a reference, `unsafe` blocks | STATICS §10 |
-| [`aliases.rei`](aliases.rei) | transparent `using` aliases, parameterized aliases, the nominal `type X = T` contrast | GRAMMAR §9.1 |
-| [`derive.rei`](derive.rei) | `derive(Eq, Show, Ord)` — equality, value rendering, and lexicographic ordering | STATICS §5 |
+| [`generics.rei`](generics.rei) | implicit type parameters, `where` bounds (`Ord`, `Comparable`, `+`), generic ADTs, generic methods | [`TYPING.md`](../docs/spec/TYPING.md) §4–§7, [`CODEGEN.md`](../docs/spec/CODEGEN.md) §3 |
+| [`interfaces.rei`](interfaces.rei) | structural interfaces, interface embedding, generic interfaces, static & dynamic dispatch | [`TYPING.md`](../docs/spec/TYPING.md) §5–§7 |
+| [`methods.rei`](methods.rei) | `impl` blocks, `self`/`&self`/`&mut self` receivers, associated functions, UFCS (`Counter::get(c)`) | [`TYPING.md`](../docs/spec/TYPING.md) §7.4, §10, [`CODEGEN.md`](../docs/spec/CODEGEN.md) §3.3 |
+| [`references.rei`](references.rei) | `&T`, `&mut T`, `*` dereference, mutable places, `unsafe` blocks | [`TYPING.md`](../docs/spec/TYPING.md) §10, [`CORE_IR.md`](../docs/spec/CORE_IR.md) §3 |
+| [`aliases.rei`](aliases.rei) | transparent `using` aliases and parameterized aliases | [`SYNTAX.md`](../docs/spec/SYNTAX.md) §9.1, [`MODULES.md`](../docs/spec/MODULES.md) §6.2 |
+| [`derive.rei`](derive.rei) | `derive(Eq, Ord, Show)` — structural equality, lexicographic ordering, and debug rendering | [`TYPING.md`](../docs/spec/TYPING.md) §5, [`CODEGEN.md`](../docs/spec/CODEGEN.md) §3.2 |
 
-### Effects & interop
-| File | Feature | Spec |
+### Effects & Go interop
+
+| File | Feature | Specification |
 |---|---|---|
-| [`option_result.rei`](option_result.rei) | `Option`/`Result`, the `option`/`result` combinators, and the `use` monadic flattener | GRAMMAR §10, DYNAMICS §5 |
-| [`dynamic.rei`](dynamic.rei) | `Dynamic` coercion and the checked downcast `as<T>` | DYNAMICS §6 |
-| [`ffi.rei`](ffi.rei) | importing Go, the nil-safe boundary, `result.from_go`, variadic `fmt` calls | DYNAMICS §6 |
+| [`option_result.rei`](option_result.rei) | `Option<a>`, `Result<a, e>`, `option::*` and `result::*` combinators, `use` continuations | [`PRELUDE.md`](../docs/spec/PRELUDE.md) §2, §4, [`ELABORATION.md`](../docs/spec/ELABORATION.md) §4 |
+| [`dynamic.rei`](dynamic.rei) | `Dynamic` upcast coercion and checked downcast `as<T>(d)` | [`FFI.md`](../docs/spec/FFI.md) §6, [`TYPING.md`](../docs/spec/TYPING.md) §6 |
+| [`ffi.rei`](ffi.rei) | Go package imports, nil-safe `Option` wrapping, `result::from_go`, variadic `fmt` calls | [`FFI.md`](../docs/spec/FFI.md) |
 
-### Multi-file project
-| Project | Feature | Spec |
+### Multi-file package
+
+| Project | Feature | Specification |
 |---|---|---|
-| [`calc/`](calc/) | a three-module calculator (`pub` types/functions across module boundaries, `import … as`, cross-module matching, `Result` + `use` error handling) | — |
-
-## Notes
-
-- Output uses the temporary built-ins `print_int` / `print_string` and the
-  `debug.print` / `debug.printf("…{}…", v)` intrinsics (which render any value,
-  including ADTs). Real output goes through the FFI (`import "fmt"`), shown in
-  [`ffi.rei`](ffi.rei).
-- v1 has no loops or early `return`; iteration is recursion plus the `list`
-  combinators (those keywords are reserved — GRAMMAR §4).
-- Two surface forms are recognized but not exercised here: a `Chan<T>` value needs
-  concurrency to be observable (no goroutine-spawn form in v1), and a nominal
-  `type X = T` over a base type has no v1 construction (it is meant for FFI-surfaced
-  nominal types). Both are noted where they would naturally appear.
+| [`calc/`](calc/) | multi-file directory package (`pub` sibling namespaces, `::` qualification, `Result` + `use` pipelines) | [`MODULES.md`](../docs/spec/MODULES.md) |

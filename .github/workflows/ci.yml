@@ -1,28 +1,19 @@
 name: CI
 
-# Run the full workspace gate on every push and PR, lint as a separate job, and
-# the fuzzers on a daily schedule. This repo is a Go *workspace* (go.work) with
-# NO root module, so `go build ./...` from the root fails; every job drives the
-# Taskfile, which iterates the modules and runs the per-module go commands.
 on:
   push:
   pull_request:
   schedule:
-    # Daily at 04:17 UTC — runs the scheduled fuzz job (see `fuzz` below).
     - cron: "17 4 * * *"
 
 permissions:
   contents: read
 
-# A newer push to the same ref cancels the in-flight run for that ref.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Full gate: build + vet + test, then the end-to-end pipeline (compiles the
-  # emitted Go for every example). Formatting is enforced by running `task fmt`
-  # and checking that it leaves no diff.
   verify:
     name: build / vet / fmt / test / e2e
     if: github.event_name != 'schedule'
@@ -33,9 +24,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
-          # actions/setup-go caches the build and module cache keyed on the
-          # go.sum/go.mod graph it can find under the workspace.
+          go-version-file: go.work
           cache: true
 
       - name: Set up Task
@@ -58,10 +47,9 @@ jobs:
       - name: test
         run: task test
 
-      - name: e2e (compile emitted Go for every example)
+      - name: e2e
         run: task e2e
 
-  # Lint gate: golangci-lint via the shared .golangci.yml.
   lint:
     name: golangci-lint
     if: github.event_name != 'schedule'
@@ -72,7 +60,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version-file: go.work
           cache: true
 
       - name: Set up Task
@@ -84,16 +72,12 @@ jobs:
         uses: golangci/golangci-lint-action@v6
         with:
           version: v2.12.2
-          # The action's own run is workspace-unaware; we install the binary and
-          # drive it per-module through the Taskfile `lint` task instead.
           install-mode: binary
           args: --version
 
       - name: lint
         run: task lint
 
-  # Scheduled fuzzers: run each fuzz target briefly in its own module dir.
-  # Only runs on the cron schedule (or a manual schedule-style trigger).
   fuzz:
     name: fuzz (scheduled)
     if: github.event_name == 'schedule'
@@ -104,21 +88,21 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version-file: go.work
           cache: true
 
-      - name: FuzzLex (syntax/lexer)
-        working-directory: syntax/lexer
+      - name: FuzzLex (compiler/syntax/lexer)
+        working-directory: compiler/syntax/lexer
         run: go test -run x -fuzz FuzzLex -fuzztime 60s .
 
-      - name: FuzzParse (syntax/parser)
-        working-directory: syntax/parser
+      - name: FuzzParse (compiler/syntax/parser)
+        working-directory: compiler/syntax/parser
         run: go test -run x -fuzz FuzzParse -fuzztime 60s .
 
-      - name: FuzzCheck (sema)
-        working-directory: sema
+      - name: FuzzCheck (compiler/typing/typecheck)
+        working-directory: compiler/typing/typecheck
         run: go test -run x -fuzz FuzzCheck -fuzztime 60s .
 
-      - name: FuzzSemanticTokens (lsp)
-        working-directory: lsp/internal/server
+      - name: FuzzSemanticTokens (tooling/lsp/internal/server)
+        working-directory: tooling/lsp/internal/server
         run: go test -run x -fuzz FuzzSemanticTokens -fuzztime 60s .

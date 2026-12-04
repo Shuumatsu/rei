@@ -1,14 +1,12 @@
 go 1.27
 
-toolchain go1.27rc1
-
 use (
-	./layering
-	./surface
-	./types
-	./core
-	./iface
 	./compiler
-	./cli
-	./lsp
+	./compiler/layering
+	./ir/core
+	./ir/iface
+	./ir/surface
+	./ir/types
+	./tooling/cli
+	./tooling/lsp
 )

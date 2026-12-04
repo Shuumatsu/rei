@@ -1,91 +1,120 @@
 # rei — lexical structure and concrete syntax
 
-> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **lexical structure and concrete syntax** of the language: the token language, the disambiguation rules a reader needs to tokenize and parse it, and the grammar `parse` accepts. It specifies **rei v1**.
+> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **lexical structure and concrete syntax** of **rei v1**: the token language, lexical and syntactic disambiguation rules, operator precedence, and the context-free grammar accepted by `parse`.
 >
-> Passages marked **Note** are non-normative. Everything outside `docs/spec/` is non-normative; where such a document disagrees with this specification, this specification governs. Features deferred beyond v1 are not defined here.
+> Passages marked **Note** are non-normative. Everything outside `docs/spec/` is non-normative; where such a document disagrees with this specification, this specification governs.
 
-This document defines what a rei program may **look like**; `SURFACE_IR.md` defines what one **is**. The two are locked together: the surface IR has one node per production of §9 (`SURFACE_IR.md` §1), so a form this document does not derive is not a rei program.
+This document defines how a rei program is written; `SURFACE_IR.md` defines the abstract syntax tree `parse` constructs from it. Each production of §9 maps directly to its corresponding surface IR node (`SURFACE_IR.md` §1).
 
-**Grammar notation.** Terminals are written in `"quotes"`; `( )` groups; `*` is zero-or-more; `+` is one-or-more; `?` is optional; `|` is alternation. The literal pipe token is written `"|"`.
+**Grammar notation.** Terminals are written in `"quotes"`; `( )` groups; `*` denotes zero-or-more; `+` denotes one-or-more; `?` denotes optional; `|` denotes alternation. The literal pipe token is written `"|"`.
 
 ---
 
 ## 1. Source text
 
-- Source text is UTF-8. The source file extension is `.rei`.
-- Whitespace (space, tab, newline) is insignificant except as a token separator.
-- Statements are terminated by `;`; newlines carry no syntactic weight (§7c).
+- Source text is UTF-8 encoded, stored in files with the `.rei` extension.
+- Horizontal space (`' '`, `'\t'`), carriage return (`'\r'`), and newline (`'\n'`) separate tokens and carry zero syntactic weight (§7c), except line-adjacency for `///` doc comments (§2).
+- Statements inside blocks are terminated by `;` (§7c).
+
+---
 
 ## 2. Comments
 
 ```
 // line comment, to end of line
 /* block comment, /* nestable */ */
-/// doc comment (attached to the following declaration)
+/// doc comment (attached to the immediately following declaration)
 ```
 
-Block comments nest. Comments are trivia and are not tokens, except that a `///` doc comment may be attached by the parser to the declaration that follows it (`SURFACE_IR.md` §2.2).
+Block comments nest to arbitrary depth; an unclosed block comment is a lexical error.
 
-> **Note.** Attribute syntax (for example, FFI binding hints) is out of scope for this version. The Go boundary requires no annotation (`FFI.md` §1).
+Line comments starting with exactly three slashes (`///`; four or more slashes `////...` form an ordinary line comment) are **doc comments**. A contiguous run of `///` lines whose final line sits on the line immediately preceding a declaration (`FnDecl`, `TypeDecl`, `UsingDecl`, `InterfaceDecl`, `ImplDecl`) attaches to that declaration (`SURFACE_IR.md` §2.2). Any intervening blank line or ordinary comment detaches the run.
 
-## 3. Identifiers and the case convention
+---
+
+## 3. Identifiers and case discipline
+
+Identifiers consist of ASCII letters, ASCII digits, and `_`:
 
 ```
-ident      := (letter | "_") (letter | digit | "_")*
-lowerIdent := ident whose first character is a lowercase letter or "_"
-UpperIdent := ident whose first character is an uppercase letter
+asciiLetter := "a".."z" | "A".."Z"
+asciiDigit  := "0".."9"
+ident       := (asciiLetter | "_") (asciiLetter | asciiDigit | "_")*
+lowerIdent  := ("a".."z" | "_") (asciiLetter | asciiDigit | "_")*
+UpperIdent  := ("A".."Z") (asciiLetter | asciiDigit | "_")*
 ```
 
-Case is **semantically significant in type position**, and only there:
+Leading capitalization partitions names statically across namespaces:
 
-- A `lowerIdent` in a type denotes a **type variable** (e.g. `a`, `k`, `acc`).
-- An `UpperIdent` in a type denotes a **concrete or declared type, or a type constructor** (e.g. `Int`, `User`, `Slice`, `Option`).
+- **Type position:** `lowerIdent` denotes a **type variable** (`a`, `k`, `acc`), or a module qualifier before `::` (`geom::Shape`); `UpperIdent` denotes a **concrete type, declared type, interface, or type constructor** (`Int`, `User`, `Slice`, `Option`).
+- **Value and pattern position:** `lowerIdent` denotes a **local binding, parameter, function, method, field, or module qualifier**; `UpperIdent` denotes a **variant constructor** or **type qualifier**.
 
-In value position, a `lowerIdent` denotes a binding, function, field, or module, and an `UpperIdent` denotes a data constructor.
+Capitalization is enforced by the grammar (§9). Visibility is governed independently by `pub` and `package.rei` (`MODULES.md` §6).
 
-Capitalization is **enforced**: it is a static requirement, not a lint. Types and constructors are `UpperIdent`; values, fields, modules, and type variables are `lowerIdent`. Case never means visibility — that is `pub` (`MODULES.md` §6).
+> **Note.** Enforced capitalization makes the single compile-time path operator `::` unambiguous across modules, types, variants, and functions (§7d).
 
-> **Note.** Enforced capitalization is what makes the single path operator `::` unambiguous (§7d). The choice between `snake_case` and `CamelCase` within one class is a lint, not a requirement of this specification.
+---
 
 ## 4. Keywords
 
-Keywords with syntax and semantics defined in rei v1:
+Active keywords in rei v1:
 
 ```
 pub  fn  type  interface  impl  derive  where  let  mut  use  using
 match  if  else  import  as  self  true  false  unsafe
 ```
 
-Reserved keywords — recognized by the lexer and illegal as identifiers, but with no syntax or semantics defined in rei v1:
+Reserved keywords — recognized by the lexer and rejected as identifiers with a dedicated diagnostic:
 
 ```
 union  while  for  in  break  continue  return  loop  trait  mod  test
 ```
 
-> **Note.** Control flow in v1 is provided by `if`, `match`, blocks (whose value is their final expression, §7c), and `use` (§10). Iteration and early exit (`for` / `while` / `return` / `break` / `continue`) are reserved for future versions.
+> **Note.** Structured control flow in v1 consists of `if`, `match`, value-producing blocks (§7c), recursion, and `use` (§10).
 
-The following are **not** keywords; they are prelude identifiers and may be shadowed: the types `Int Float String Bool Byte Unit Slice Map Option Result Error Chan`, the interface `Error`, and the constructors `Ok Err Some None True False`. There is no `Ref`: mutability is `let mut` together with `&` / `&mut` (§9.3, `TYPING.md` §10).
+Predeclared types (`Int`, `Int8`..`Uint64`, `Float`, `Float32`, `String`, `Bool`, `Byte`, `Unit`, `Dynamic`, `Slice`, `Map`, `Chan`, `Option`, `Result`, `Error`), bare constructors (`Some`, `None`, `Ok`, `Err`), prelude namespaces (`option`, `result`, `slice`, `map`, `chan`, `debug`), and built-in functions (`print_int`, `print_string`) are ordinary identifiers defined in `PRELUDE.md` and may be shadowed.
+
+---
 
 ## 5. Literals
 
 ```
-IntLit    := dec | ("0x"|"0X") hex+ | ("0o"|"0O") oct+ | ("0b"|"0B") bin+   // radix prefix case-insensitive; underscores between digits: 1_000_000; a leading-zero decimal (e.g. 0755) is illegal — write 0o755
-FloatLit  := dec "." dec exp? | dec exp                    // 3.14, 1e9, 6.02e23
-exp       := ("e" | "E") ("+" | "-")? dec
-StringLit := '"' (char | escape)* '"'                      // escapes: \n \t \\ \" \u{...}
-RawString := "r\"" ... "\"" | "r#\"" ... "\"#"             // raw, no escapes
-ByteLit   := "'" (char | escape) "'"                       // a Byte
+dec       := "0" | ("1".."9") ("_"? ("0".."9"))*
+hex       := hexDigit ("_"? hexDigit)*
+oct       := ("0".."7") ("_"? ("0".."7"))*
+bin       := ("0" | "1") ("_"? ("0" | "1"))*
+
+IntLit    := dec | ("0x" | "0X") hex | ("0o" | "0O") oct | ("0b" | "0B") bin
+FloatLit  := dec "." ("0".."9") ("_"? ("0".."9"))* exp? | dec exp
+exp       := ("e" | "E") ("+" | "-")? ("0".."9") ("_"? ("0".."9"))*
+
+StringLit := '"' (stringChar | escape)* '"'
+RawString := 'r"' rawChar* '"' | "r" "#"+ '"' rawChar* '"' "#"+    // matching '#' count
+ByteLit   := "'" (byteChar | escape) "'"
+escape    := "\n" | "\t" | "\r" | "\0" | "\\" | '\"' | "\'" | "\u{" hexDigit+ "}"
+
 BoolLit   := "true" | "false"
-UnitLit   := "(" ")"                                       // the Unit value
+UnitLit   := "(" ")"
 ```
 
-A literal denotes a value, but the two are not the same thing: decoding — escapes, raw strings, digit separators, radix prefixes, range validation — is semantic, and is `ELABORATION.md` §6.3.
+- **Digit separators (`_`):** Permitted strictly between two valid digits of the active radix; leading, trailing, or consecutive underscores are lexical errors.
+- **Octal clarity:** Multi-digit decimal literals start with `1`..`9`; a leading-zero multi-digit integer such as `0755` is a lexical error (octal is written `0o755`).
+- **String and byte escapes:** `\u{HEX}` decodes a Unicode scalar value into UTF-8. A `ByteLit` must decode to a single byte (`0x00`..`0xFF`).
+- **Raw strings:** `r"..."` and `r#"..."#` (with an equal count of `#` characters opening and closing) preserve every character verbatim with zero escape processing.
+
+Lexemes are preserved raw in the surface IR (`SURFACE_IR.md` §2.4) and decoded to values during elaboration (`ELABORATION.md` §6.2).
+
+---
 
 ## 6. Operators and punctuation
 
-Single-character tokens: `+ - * / % ! & ^ | < > = $ . , : ; ( ) [ ] { } @`
+Single-character tokens:
 
-Multi-character tokens (lexed greedily as a single token):
+```
+(  )  {  }  [  ]  ,  .  :  ;  @  +  -  *  /  %  !  &  ^  |  <  >  =  $
+```
+
+Multi-character tokens (scanned greedily via maximal munch):
 
 ```
 ->  <-  |>  ..  ..=  ::
@@ -93,81 +122,81 @@ Multi-character tokens (lexed greedily as a single token):
 +=  -=  *=  /=  %=  &=  |=  ^=  <<=  >>=
 ```
 
-`->` occurs only in function types, closure return types, and match arms. `<-` occurs only in `use`. `::` is the **path operator** (§7d) — distinct from the single `:` of annotations and bounds, and lexed greedily as one token. None is a general operator.
+`->` appears in function types, function/method headers, closure return annotations, and `match` arms. `<-` appears in `use` statements. `::` is the compile-time path operator (§7d).
+
+---
 
 ## 7. Disambiguation rules
 
-### 7a. `<` as type-argument bracket vs. less-than
+### 7a. `<` and closing `>` in types vs. expressions
 
-- **Type position.** `<` always opens a type-argument list. No comparison operators occur in types, so there is no ambiguity: `Map<k, Slice<v>>` is a map type.
-- **Glued-token splitting.** When the type parser expects a closing `>` but the next token is a glued `>>`, `>=`, or `>>=`, it consumes a single `>` and re-emits the remainder (`>`, `=`, `>=`) into the token stream. Thus the trailing `>>` in `Slice<Option<Int>>` closes both argument lists.
-- **Expression position.** `<` is always a binary comparison operator. rei has no turbofish and no expression-position type instantiation: type arguments are recovered by inference, or supplied by ascription `(e : τ)`. Consequently `a < b` is unambiguously a comparison, and `f<T>(x)` is not a valid expression.
+- **Type position:** `<` opens a type-argument or type-parameter list. When the parser expects a closing `>` in type position and encounters a glued `>>`, `>=`, or `>>=`, it consumes one `>` and leaves `>`, `=`, or `>=` at the current stream position without mutating the underlying token slice. Nested applications such as `Slice<Option<Int>>` therefore close cleanly.
+- **Expression position:** `<` is the binary less-than operator (with one keyword-led exception: `as<T>(e)`, §9.4). Type arguments at call sites are inferred or supplied via type ascription `(e : τ)`.
 
-### 7b. Closures (`|`)
+### 7b. Closures (`|` and `||`)
 
-- A `|` token at the start of an expression opens a closure parameter list, closed by the matching `|`. A `||` token at the start of an expression is a zero-parameter closure.
-- A `|` or `||` token in infix position is bitwise-or or logical-or, respectively.
-- A closure **body** is parsed at the lowest binding power and extends as far right as possible, stopping only at an enclosing delimiter (`)`, `]`, `}`) or a separating `,`. Thus `f(|x| a + b, c)` parses as `f((|x| a + b), c)`.
-- A closure with a declared return type uses a block body: `|x| -> Int { x * x }`.
+- At the start of an expression, `|` opens a closure parameter list closed by the matching `|`, and `||` opens a zero-parameter closure.
+- Closure parameters use primary patterns (`§9.5`, excluding top-level `|` or-patterns unless parenthesized), keeping the closing `|` unambiguous.
+- In infix position, `|` is bitwise-or and `||` is logical-or.
+- A closure with `-> Type` takes a `Block` body: `|x| -> Int { x * x }`. Otherwise its body is parsed as an expression at binding power 0, extending rightward to the enclosing delimiter (`)`, `]`, `}`) or `,`.
 
 ### 7c. Statement termination (`;`)
 
-Newlines are insignificant whitespace. A statement inside a block is terminated by `;`. A block's **value** is its final expression, written with **no** trailing `;`; a trailing `;` — or a final statement that is not an expression — makes the block evaluate to `Unit`. Top-level declarations are **self-delimiting**: each begins with a keyword (`pub` / `fn` / `type` / `interface` / `impl` / `using` / `import`), so no separator is required between them. `match` arms are separated by `,` (§9.4).
+Inside `{ ... }`, `;` terminates a statement. When a block ends with an expression without a trailing `;`, that expression is the block's result value; when a block is empty, ends with `;`, or ends with a non-expression statement, the block's result type is `Unit`.
 
-Because a statement runs until its `;` (or the enclosing `}`), an expression spans lines freely — there is no line-continuation rule to reason about:
-> ```rei
-> let areas = shapes
->     |> slice::filter(|s| visible(s))
->     |> slice::map(|s| area(s));
-> ```
->
-> **Note.** A leading unary operator therefore always begins its own operand: after a terminated statement, a line starting with `&` (take-reference), `-`, or `*` is a prefix form, never infix continuation of the previous statement.
+Top-level declarations and `interface`/`impl` members are self-delimiting (`pub`, `fn`, `type`, `using`, `interface`, `impl`, `import`), with optional trailing `;` accepted. `match` arms are `,`-separated with optional trailing `,`.
 
-### 7d. Paths (`::`) and projection (`.`)
+### 7d. Paths (`::`), value projection (`.`), and constructors
 
-rei has two member operators, kept apart by `::` vs `.` and by case (§3); `MODULES.md` §5 gives full resolution.
+rei separates compile-time namespace resolution (`::`) from runtime value access (`.`):
 
-**`::` is the path operator** — it joins names resolved at compile time. In `X::Y`:
+- **Compile-time paths (`::`):**
+  - `pkg::item` or `stem::item` (`lowerIdent :: lowerIdent`) resolves an imported package's or sibling file's function or constant (`MODULES.md` §5).
+  - `pkg::Type` or `stem::Type` (`lowerIdent :: UpperIdent`) names a qualified type in type position, a record literal head `pkg::Type { ... }`, or a qualified constructor prefix `pkg::Type::Variant`.
+  - `Type::Variant` or `pkg::Type::Variant` (`TypeName :: UpperIdent`) names an ADT variant constructor. Applied (`Shape::Circle(r)` or `Shape::Rect { width, height }`), it constructs the variant; unapplied on a payload variant (`Shape::Circle`), it denotes the constructor function `fn(...) -> Shape`; on a niladic variant (`Color::Red`), it denotes the variant value.
+  - `Type::member` (`UpperIdent :: lowerIdent` on a local type) names an associated function (`Counter::start(0)`) or a method in uniform function call / value form (`Counter::get(c)`, `Counter::get`; `TYPING.md` §7).
+- **Runtime projection (`.`):** `e.f` accesses a record or struct field, `e.0` accesses a tuple slot, and `e.m(ā)` invokes a method with automatic receiver referencing/dereferencing (`TYPING.md` §10, `ELABORATION.md` §5.1).
+- **Contextual and bare constructors:** A leading `.Variant` resolves its owning ADT from the expected type (`let c: Color = .Red`). Unqualified `Variant` constructors are restricted to the four prelude constructors `Some`, `None`, `Ok`, `Err` (`PRELUDE.md` §2.1).
 
-- `X` an `UpperIdent` (a type) ⇒ `X::Y` is a **constructor/variant** when `Y` is an `UpperIdent` (`Shape::Circle`), or a **static member** — an associated function, or a method with its receiver as the first parameter (`Counter::get : fn(Counter) -> …`) — when `Y` is a `lowerIdent`. Unapplied, both are first-class **function values** (`slice::map(Counter::get)`, `slice::map(Shape::Circle)`); applied, `X::Y(ā)` is the call — uniform function call, `Counter::get(c) ≡ c.get()` (`TYPING.md` §7). A constructor names the function only without its parentheses (`Shape::Circle` is `fn(Int) -> Shape`; a niladic `Color::Red` is the value itself).
-- `X` a `lowerIdent` ⇒ `X` is a **package** (bound by an `import`, §9.1) or a **sibling file** (by its stem, `MODULES.md` §4); `X::Y` is that namespace's member (`strconv::atoi`, `shape::pi`, the type `geom::Shape`). A `lowerIdent` **value** is never the head of a `::` path — values are reached with `.` — so a value and a package/file of the same name never collide (`MODULES.md` §5.1).
+### 7e. Tuple projection (`.0` and `.0.1`)
 
-Paths chain (`geom::Shape::Circle`); a path may resolve to a value or function, after which `.` projects it (`Counter::make().count`).
+`e.0` projects the zero-indexed component of a tuple. In chained tuple projection `t.0.1`, the lexer scans `0.1` after the first `.` as a single `FloatLit`. When `.` in postfix position is followed by a `FloatLit` consisting strictly of `digits "." digits` (no exponent, no `_`), the parser splits it into two sequential `TupleField` projections.
 
-**`.` is value projection** — `e.Y` reaches into the runtime value `e`: `e.f` is a field and `e.m(ā)` is a method call (`point.x`, `point.dist(q)`); the receiver is auto-`&`/`*`'d (§9.3, `TYPING.md` §10, `ELABORATION.md` §5.1).
+### 7f. Struct-literal suppression in control-flow heads
 
-A leading **`.Y` with no left side** is a **contextual constructor** whose owning type is supplied by the expected type (`let c: Color = .Red`; the match arm `.Circle(r) ->`). Bare `Y` constructors are reserved for the prelude (`Ok`, `Err`, `Some`, `None`); a user-defined constructor is written `Type::Variant` or `.Variant`.
+To keep `{` unambiguous where a block follows an expression, bare `TypeName { ... }` record literals and `ConPath { ... }` record-variant constructors are suppressed in four head positions:
 
-### 7e. Tuple projection (`.0`)
+1. the condition of `if Cond { ... }`;
+2. the scrutinee of `if let Pat = Scrutinee { ... }`;
+3. the scrutinee of `match Scrutinee { ... }`;
+4. the guard of a match arm `Pat if Guard -> ...`.
 
-`.` followed by an `IntLit` is **positional projection** into a tuple (§9.4), not a field access: `t.0` is the first component. The index is a plain decimal literal.
+Entering any parenthesized `( ... )`, bracketed `[ ... ]`, or braced `{ ... }` sub-expression re-enables bare brace literals (`if (Point { x: 1, y: 2 }).x > 0 { ... }`). Record updates `{ ..base, f: v }` begin with `{ ..` and are valid in every expression position.
 
-**Glued-token splitting.** A chained projection `t.0.1` reaches the parser as `t`, `.`, and the single `FloatLit` `0.1`, because the lexer cannot know that the leading `.` was a projector. A `FloatLit` in projection position of the form *dec* `.` *dec* — no exponent, both parts present — is split into two projections, mirroring the `>>` split of §7a. A `FloatLit` with an exponent, or with a missing integer part, is not a projection chain.
+---
 
 ## 8. Operator precedence and associativity
 
-From highest (binds tightest) to lowest.
+Ordered from tightest binding (1) to loosest (16):
 
-| # | Operators | Assoc | Notes |
+| Level | Form / Operators | Associativity | Role |
 |---|---|---|---|
-| 1 | `::` paths, literals, `(…)`, `[…]`, `{…}` | — | atoms; `::` binds tightest |
-| 2 | `f(…)` call, `a[i]` index, `.field`, `.0`, `.method(…)` | left | postfix |
-| 3 | unary `-` `!` `*` (deref) `&` `&mut` | — | prefix |
-| 4 | `*` `/` `%` | left | |
-| 5 | `+` `-` | left | |
+| 1 | literals, identifiers, `mod::Type`, `.Variant`, `(…)`, `[…]`, `{…}` | — | atoms |
+| 2 | `e(…)`, `e[i]`, `e[lo..hi]`, `e.f`, `e.0`, `e.m(…)`, `e::m`, `e::m(…)` | left | postfix chains |
+| 3 | `-` `!` `*` `&` `&mut` | right (prefix) | unary prefix |
+| 4 | `*` `/` `%` | left | multiplicative |
+| 5 | `+` `-` | left | additive |
 | 6 | `<<` `>>` | left | bit shifts |
-| 7 | `&` | left | bitwise and |
-| 8 | `^` | left | bitwise xor |
-| 9 | `\|` | left | bitwise or |
-| 10 | `==` `!=` `<` `>` `<=` `>=` | none | comparison does not chain (parentheses required) |
-| 11 | `&&` | left | |
-| 12 | `\|\|` | left | |
-| 13 | `\|>` | left | pipe; binds looser than all of the above |
-| 14 | `$` | right | low-precedence function application: `f $ x` is `f(x)`; binds looser than every other expression operator |
-| 15 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | right | assignment; only to a `mut` l-value |
-| 16 | closure `\|…\| body` | — | lowest; body extends right |
-
-> **Note.** `|>` is placed below `||` so that the whole left side forms one value before being piped: `x + 1 |> f` is `(x + 1) |> f`. `$` sits one step looser still — the loosest of the expression operators — and is right-associative, so `f $ g $ x` is `f(g(x))` and `print $ a + b` is `print(a + b)`. There is no `?` operator; error and option propagation is `use` (§10). The range operators `..` / `..=` and the control-flow forms `return` / `break` / `continue` are reserved (§4) and have no v1 productions.
+| 7 | `&` | left | bitwise AND |
+| 8 | `^` | left | bitwise XOR |
+| 9 | `\|` | left | bitwise OR |
+| 10 | `==` `!=` `<` `>` `<=` `>=` | non-associative | comparison (chaining requires parens) |
+| 11 | `&&` | left | logical AND |
+| 12 | `\|\|` | left | logical OR |
+| 13 | `\|>` | left | pipeline (`x \|> f(a)` ⇝ `f(x, a)`) |
+| 14 | `$` | right | low-precedence application (`f $ x` ⇝ `f(x)`) |
+| 15 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | — (statement) | place assignment (§9.3) |
+| 16 | `\|…\| body`, `\|\| body` | — (prefix) | closure, body extends right (§7b) |
 
 ---
 
@@ -176,212 +205,183 @@ From highest (binds tightest) to lowest.
 ### 9.1 Modules and declarations
 
 ```
-Module     := Import* Decl*                          // one source FILE; a package is all files in a directory (MODULES.md §3)
+Module        := (Import ";"*)* (Decl ";"*)*
 
-Import     := "import" StringLit ("as" lowerIdent)?     // a cross-package dependency; sibling files need no import (MODULES.md §7)
+Import        := "import" StringLit ("as" lowerIdent)?
 
-Decl       := "pub"? (TypeDecl | UsingDecl | InterfaceDecl | ImplDecl | FnDecl)
+Decl          := "pub"? (FnDecl | TypeDecl | UsingDecl | InterfaceDecl | ImplDecl)
 
-TypeDecl   := "type" UpperIdent TypeParams? WhereClause? "=" (SumBody | RecordBody | Type) DeriveClause?
-UsingDecl  := "using" UpperIdent TypeParams? "=" Type   // transparent type alias; `pub using` in package.rei exports it (MODULES.md §6.2)
-            | "using" lowerIdent "=" Path                // value alias; `pub using area = area::area` in package.rei exports it
-TypeParams := "<" lowerIdent ("," lowerIdent)* ">"
-DeriveClause := "derive" "(" UpperIdent ("," UpperIdent)* ")"   // derive(Eq, Ord, Show, Hash, Clone)
+FnDecl        := "fn" lowerIdent "(" ParamList? ")" "->" Type WhereClause? Block
+ParamList     := Param ("," Param)* ","?
+Param         := lowerIdent ":" Type
 
-SumBody    := "|"? Variant ("|" Variant)*       // constructor ADT; variants are namespaced under the type
-Variant    := UpperIdent (PosPayload | RecordBody)?   // nullary C, positional C(T,…), or record C { f: T,… }
-PosPayload := "(" Type ("," Type)* ","? ")"     // positional fields: types only, no labels
-RecordBody := "{" FieldList "}"
-FieldList  := Field ("," Field)* ","?
-Field      := lowerIdent ":" Type
+TypeDecl      := "type" UpperIdent TypeParams? WhereClause? "=" TypeBody DeriveClause?
+TypeBody      := RecordBody | SumBody | Type
+SumBody       := "|"? Variant ("|" Variant)*
+Variant       := UpperIdent (PosPayload | RecordBody)?
+PosPayload    := "(" (Type ("," Type)* ","?)? ")"
+RecordBody    := "{" (Field ("," Field)* ","?)? "}"
+Field         := lowerIdent ":" Type
+DeriveClause  := "derive" "(" (UpperIdent ("," UpperIdent)* ","?)? ")"
 
-InterfaceDecl := "interface" UpperIdent TypeParams? (":" IfaceRef ("+" IfaceRef)*)? "{" MethodSig* "}"
-IfaceRef   := QualName ("<" Type ("," Type)* ">")?   // a (possibly generic) interface to embed
-MethodSig  := "fn" lowerIdent "(" Receiver ("," Param)* ")" "->" Type
-Receiver   := "self" | "&" "self" | "&" "mut" "self"
+UsingDecl     := "using" UpperIdent TypeParams? "=" Type
+               | "using" lowerIdent "=" Expr
 
-ImplDecl   := "impl" QualName TypeParams? "{" Method* "}"         // methods on a type: impl Shape {} or impl Box<a> {}; satisfaction is structural (no impl I for T)
-Method     := "pub"? "fn" lowerIdent "(" MethodParams? ")" "->" Type Block   // no where-clause: a method's own type params (if any) are unbounded
-MethodParams := Receiver ("," Param)* ","?    // a method (receiver first), or…
-            | ParamList                       // …an associated function (no receiver)
+InterfaceDecl := "interface" UpperIdent TypeParams? (":" ConstraintList)? "{" (MethodSig ";"*)* "}"
+ConstraintList:= ConstraintRef ("+" ConstraintRef)*
+MethodSig     := "fn" lowerIdent "(" Receiver ("," Param)* ","? ")" "->" Type
+Receiver      := "self" | "&" "self" | "&" "mut" "self"
 
-FnDecl     := "fn" lowerIdent "(" ParamList? ")" "->" Type WhereClause? Block
-ParamList  := Param ("," Param)* ","?
-Param      := lowerIdent ":" Type          // top-level parameters must be annotated
+ImplDecl      := "impl" TypeName TypeParams? "{" (Method ";"*)* "}"
+Method        := "pub"? "fn" lowerIdent "(" MethodParams? ")" "->" Type Block
+MethodParams  := Receiver ("," Param)* ","?
+               | ParamList
 
-WhereClause:= "where" Bound ("," Bound)*
-Bound      := lowerIdent ":" ConstraintRef ("+" ConstraintRef)*
-ConstraintRef := QualName ("<" Type ("," Type)* ">")?   // a built-in (Comparable Ord Eq Hash Show Clone) or a (possibly generic) interface
+TypeParams    := "<" (lowerIdent ("," lowerIdent)* ","?)? ">"
+WhereClause   := "where" Bound ("," Bound)*
+Bound         := lowerIdent ":" ConstraintList
+ConstraintRef := TypeName TypeArgs?
+TypeName      := (lowerIdent "::")? UpperIdent
+TypeArgs      := "<" Type ("," Type)* ">"
 ```
 
-Top-level annotation is enforced by the grammar: `FnDecl` provides no optional parameter type and no optional return type. (Closure parameters and `let` bindings, below, make their types optional; those are inferred.)
+**`TypeBody` disambiguation:** After `=`, `{` selects `RecordBody`. A leading `|`, an `UpperIdent` followed immediately by `(` or `{`, or an `UpperIdent` followed by a top-level `|` before the declaration ends selects `SumBody`. All remaining right-hand sides parse as `Type` (`AliasBody` in `SURFACE_IR.md` §1).
 
-A `type` declaration with a `SumBody` introduces fresh **constructors owned by the type** (`Color::Red`, `Shape::Circle`). A `where` clause does not introduce a type-parameter list — type variables are introduced implicitly by appearing as a `lowerIdent` in type position; `where` only constrains them. `self`-receiver methods occur only in `impl` and `interface` blocks.
+**`UsingDecl`:** Uppercase `using Name<ā> = Type` declares a transparent type alias (`MODULES.md` §6.2); lowercase `using name = path` declares a value re-export (`MODULES.md` §6.2).
 
-A `using` declaration introduces a **transparent alias**: `using X = T` makes `X` fully interchangeable with `T` (it resolves to `T` during checking and lowers to a Go alias `type X = T`). This contrasts with a `type X = T` declaration, whose body is a fresh **nominal** type. An alias may be **parameterized** — `using Parser<a> = fn(State) -> Result<Parsed<a>, ParseError>` — and an application `Parser<Int>` resolves to the body with its parameters substituted (lowering to a Go generic alias `type Parser[A any] = …`). The body may reference only the alias's own parameters; a free type variable is an error.
-
-An `impl` on a generic type names its parameters positionally (`impl Box<a>`): they are the type's own parameters, carrying the same declared bounds. A method **may** introduce further type variables of its own — a **generic method** (e.g. `fn map(&self, f: fn(a) -> b) -> Box<b>`, whose `b` is the method's). It still takes no `where` clause, so a method's own type variables are **unbounded**; bounds belong to a free function. Because a Go method cannot declare type parameters, a generic method lowers to a free function that takes the receiver as its first argument, with the method's own parameters erased to `any` on the Go method itself (`TYPING.md` §7, `CODEGEN.md` §3). A method whose first parameter is **not** a receiver (`self`/`&self`/`&mut self`) is an **associated function** — it is called on the type, `Counter::start(0)` not `c.start(0)` (§7d), and lowers to a namespaced free function (no receiver value). An **interface** method, by contrast, may still mention only the interface's own parameters (a Go interface method cannot be generic). An interface may **embed** other interfaces after `:` (`interface ReadWriter: Reader + Writer`); its method set is its own signatures plus those of the embedded interfaces (instantiated at the given type arguments), and embedding must be acyclic.
-
-> **Note.** Bounds are *declared*, not inferred from usage: every bound — including `Comparable` for a `Map` key — is written explicitly, and using a capability that was not declared is a static error. See `TYPING.md` §4–§5.
+**`FnDecl`, `InterfaceDecl`, and `ImplDecl`:**
+- Free function type parameters are introduced implicitly by `lowerIdent` occurrences in parameter types, result types, and `where` clauses (`TYPING.md` §11).
+- Interface methods require a `self` receiver and mention exclusively the interface's own `TypeParams`.
+- `impl` blocks attach methods (`self`, `&self`, `&mut self`) and associated functions (omitted receiver) to a record or sum type declared in the same module. `impl` `TypeParams` positionally rename the owner type's parameters. An `impl` method may additionally introduce unbounded method-level type variables (`TYPING.md` §7, `CODEGEN.md` §3).
 
 ### 9.2 Types
 
 ```
-Type       := RefType | FnType | TupleType | AppType | TypeVar | "(" Type ")"
-RefType    := "&" "mut"? Type                   // &T shared-read, &mut T read-write
-FnType     := "fn" "(" (Type ("," Type)*)? ")" "->" Type
-TupleType  := "(" Type "," ")" | "(" Type ("," Type)+ ","? ")"   // (T,) 1-tuple; (T1, T2, …) n-tuple
-AppType    := QualName ("<" Type ("," Type)* ">")?
-TypeVar    := lowerIdent
-QualName   := (lowerIdent "::")? UpperIdent     // Slice, Option, http::Client, geom::Shape
+Type          := RefType | FnType | TupleType | ParenType | NamedType | VarType
+RefType       := "&" "mut"? Type
+FnType        := "fn" "(" (Type ("," Type)* ","?)? ")" "->" Type
+TupleType     := "(" Type "," (Type ("," Type)* ","?)? ")"
+ParenType     := "(" Type ")"
+NamedType     := TypeName TypeArgs?
+VarType       := lowerIdent
 ```
 
-A `TypeVar` may not be applied (`a<…>` is illegal): there are no higher-kinded types in v1.
-
-A type written here is **syntax**: a name that resolves to a type, with module qualification and alias expansion pending (`SURFACE_IR.md` §1.2). Resolution to the semantic type language happens in checking (`TYPING.md` §4).
+A 1-tuple type requires a trailing comma `(T,)`; `(T)` groups `T`. Type variables have kind `*` (higher-kinded applications `a<T>` are excluded by `NamedType`).
 
 ### 9.3 Statements and blocks
 
 ```
-Block      := "{" (Stmt ";")* Expr? "}"   // a trailing Expr with no `;` is the block's value; otherwise the block is Unit
+Block         := "{" (Stmt ";"+)* Stmt? "}"
 
-Stmt       := LetStmt | UseStmt | AssignStmt | Expr
-LetStmt    := "let" "mut"? Pattern (":" Type)? "=" Expr
-UseStmt    := "use" Pattern ("," Pattern)* "<-" Expr      // must not be the block's last statement (§10)
-AssignStmt := LValue AssignOp Expr                        // LValue must be a `mut` place or behind `&mut`
-LValue     := "*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*   // `*r = e` assigns through a &mut; a tuple component is not an assignment target
-AssignOp   := "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+Stmt          := LetStmt | UseStmt | AssignStmt | ExprStmt
+LetStmt       := "let" "mut"? Pattern (":" Type)? "=" Expr
+UseStmt       := "use" Pattern ("," Pattern)* "<-" Expr
+AssignStmt    := LValue AssignOp Expr
+ExprStmt      := Expr
+
+LValue        := "*"? lowerIdent (("." lowerIdent) | ("[" Expr "]"))*
+AssignOp      := "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
 ```
+
+The parser enforces the syntactic `LValue` shape on the left-hand side of every `AssignOp`: an identifier (optionally prefixed by one `*` dereference) followed by zero or more `.field` or `[index]` projections.
 
 ### 9.4 Expressions
 
-Operators are parsed by precedence (§8). The atoms and non-operator forms are:
+Expressions combine prefix/closure forms, atoms, postfix chains, and binary operators per §8:
 
 ```
-Atom       := Literal | Path | Grouped | TupleLit | Block | SliceLit | RecordLit | RecordUpd
-            | Closure | MatchExpr | IfExpr | UnsafeExpr | Downcast | Constructor
+Expr          := BinaryOrPipeExpr
 
-Literal    := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | UnitLit
-Path       := lowerIdent ("::" lowerIdent)*         // x, pkg::func, shape::pi
-            | TypeName "::" lowerIdent              // static member or associated function: Counter::get, http::Client::connect (§7d); a variant is a ConPath (below); fields/methods are postfix . (below)
-Grouped    := "(" Expr (":" Type)? ")"              // grouping, or type ascription
-TupleLit   := "(" Expr "," ")" | "(" Expr ("," Expr)+ ","? ")"   // (a,) 1-tuple; (a, b), (a, b, c, …)
-SliceLit   := "[" (Expr ("," Expr)*)? ("," ".." Expr)? "]"   // a Slice literal; optional spread tail [x, ..rest]
+Closure       := ("||" | "|" (ClParam ("," ClParam)* ","?)? "|") ("->" Type Block | Expr)
+ClParam       := PrimaryPat (":" Type)?
 
-Closure    := ClParams ("->" Type Block | Expr)
-ClParams   := "||" | "|" (ClParam ("," ClParam)*)? "|"
-ClParam    := Pattern (":" Type)?                   // parameter type optional (inferred)
+Atom          := Literal | Ident | "self" | Constructor | RecordLit | RecordUpd
+               | ParenOrTuple | SliceLit | Block | IfExpr | MatchExpr | UnsafeExpr | Downcast
 
-MatchExpr  := "match" Expr "{" (Arm ("," Arm)* ","?)? "}"   // arms are comma-separated, trailing comma allowed
-Arm        := Pattern ("if" Expr)? "->" Expr        // optional pattern guard
+Literal       := IntLit | FloatLit | StringLit | RawString | ByteLit | BoolLit | UnitLit
+ParenOrTuple  := "(" ")"                                        // UnitLit
+               | "(" Expr ")"                                   // Paren
+               | "(" Expr ":" Type ")"                          // Ascription
+               | "(" Expr "," (Expr ("," Expr)* ","?)? ")"      // TupleLit
 
-IfExpr     := "if" Expr Block ("else" (IfExpr | Block))?
-            | "if" "let" Pattern "=" Expr Block ("else" (IfExpr | Block))?   // sugar (ELABORATION.md §3.4)
+SliceLit      := "[" (Expr ("," Expr)*)? (","? ".." Expr)? ","? "]"
 
-UnsafeExpr := "unsafe" Block
-Downcast   := "as" "<" Type ">" "(" Expr ")"        // checked downcast of a Dynamic → Option<T> (FFI.md §6)
+Constructor   := ConPath (("(" ArgList? ")") | FieldBlock)?     // FieldBlock subject to §7f
+ConPath       := TypeName "::" UpperIdent
+               | "." UpperIdent
+               | UpperIdent
 
-Constructor:= ConPath (("(" ArgList? ")") | RecordArgs)?   // positional Shape::Rect(3, 4) / .Circle(1.0), or record-form .Rect { width: 3, height: 4 }
-RecordArgs := "{" (FieldInit ("," FieldInit)*)? ","? "}"   // record-form payload (a record variant)
-ConPath    := TypeName "::" UpperIdent              // qualified:  Shape::Circle, geom::Shape::Circle
-            | "." UpperIdent                        // contextual: .Circle   (type known from context)
-            | UpperIdent                            // bare: prelude constructors only (Ok Err Some None)
-TypeName   := (lowerIdent "::")? UpperIdent         // Shape, json::Value, geom::Shape
-ArgList    := Expr ("," Expr)* ","?
+RecordLit     := TypeName FieldBlock                            // subject to §7f
+RecordUpd     := "{" ".." Expr ("," FieldInit)* ","? "}"
+FieldBlock    := "{" (FieldInit ("," FieldInit)* ","?)? "}"
+FieldInit     := lowerIdent (":" Expr)?                         // omitted `: Expr` puns `lowerIdent`
+ArgList       := Expr ("," Expr)* ","?
 
-RecordLit  := TypeName "{" (FieldInit ("," FieldInit)*)? ","? "}"   // Point { x: 1, y: 2 }
-RecordUpd  := "{" ".." Expr ("," FieldInit)* ","? "}"              // { ..base, x: 5 }; type inferred from base
-FieldInit  := lowerIdent ":" Expr | lowerIdent                     // explicit, or field-punning shorthand (x ≡ x: x)
+IfExpr        := "if" Expr Block ("else" (IfExpr | Block))?
+               | "if" "let" Pattern "=" Expr Block ("else" (IfExpr | Block))?
+
+MatchExpr     := "match" Expr "{" (MatchArm ("," MatchArm)* ","?)? "}"
+MatchArm      := Pattern ("if" Expr)? "->" Expr
+
+UnsafeExpr    := "unsafe" Block
+Downcast      := "as" "<" Type ">" "(" Expr ")"
 ```
 
-A `RecordLit`'s leading `{` collides with a block in a control-flow head, so a bare record literal must be **parenthesized** in an `if` / `match` head: `if (Foo { … }).ok { … }`. A `RecordUpd` begins with `{ ..`, which a block or statement never does, so it is always unambiguous.
-
-The `(` forms are disambiguated by the token following the first expression: `)` ⇒ `UnitLit` `()`; `e )` ⇒ `Grouped`; `e :` ⇒ ascription; `e ,` ⇒ `TupleLit`. A 1-tuple is written `(e,)` with a trailing comma; `(e)` without it is always grouping.
-
-The postfix forms are applied by the precedence parser at level 2:
+Postfix chains (level 2):
 
 ```
-Call       := Expr "(" ArgList? ")"
-Index      := Expr "[" Expr "]"                      // element access `xs[i]`
-Slice      := Expr "[" Expr? (".." | "..=") Expr? "]" // range slice (Slice only): xs[lo..hi], xs[lo..=hi], xs[lo..], xs[..hi], xs[..]
-Field      := Expr "." lowerIdent                   // field access on a value
-TupleField := Expr "." IntLit                       // positional projection into a tuple (§7e)
-Method     := Expr "." lowerIdent "(" ArgList? ")"  // method call on a value
+Postfix       := Atom PostfixOp*
+PostfixOp     := "(" ArgList? ")"                               // Call
+               | "[" Expr "]"                                   // Index
+               | "[" Expr? (".." | "..=") Expr? "]"             // SliceExpr
+               | "." lowerIdent "(" ArgList? ")"                // MethodCall (Path = false)
+               | "." lowerIdent                                 // FieldAccess (Path = false)
+               | "." IntLit                                     // TupleField (§7e)
+               | "::" lowerIdent "(" ArgList? ")"               // MethodCall (Path = true)
+               | "::" lowerIdent                                // FieldAccess (Path = true)
 ```
 
 ### 9.5 Patterns
 
 ```
-Pattern    := "_"                                   // wildcard
-            | Literal                               // literal pattern
-            | lowerIdent                            // binding (or "_" to ignore)
-            | ConPath (("(" PatFields? ")") | RecordPat)?   // constructor pattern: .Circle(r) (positional) or .Rect { width, height } (record)
-            | RecordPat                             // record destructuring: { x, y } / { x: p }
-            | (lowerIdent "@")? Pattern             // as-pattern: whole @ Shape::Circle(r)
-            | "(" Pattern "," ")" | "(" Pattern ("," Pattern)+ ","? ")"   // tuple pattern; (p,) is the 1-tuple
-            | "[" (Pattern ("," Pattern)*)? ("," ".." lowerIdent?)? "]"  // list, optional ..rest
-            | Pattern "|" Pattern                   // or-pattern
-PatFields  := Pattern ("," Pattern)* ","?           // positional, by field order
-RecordPat  := "{" (FieldPat ("," FieldPat)*)? ","? "}"
-FieldPat   := lowerIdent (":" Pattern)?             // punning { f } binds f; { f: p } matches p against the field
+Pattern       := PrimaryPat ("|" PrimaryPat)*                   // OrPat when 2+ alternatives
+
+PrimaryPat    := "_"                                            // WildcardPat
+               | PatLiteral                                     // LitPat
+               | lowerIdent "@" PrimaryPat                      // AsPat
+               | lowerIdent                                     // BindPat
+               | ConPath (("(" PatList? ")") | RecordPat)?      // ConPat
+               | RecordPat                                      // RecordPat
+               | "(" Pattern ")"                                // grouping
+               | "(" Pattern "," (Pattern ("," Pattern)* ","?)? ")" // TuplePat
+               | "[" (Pattern ("," Pattern)*)? (","? ".." lowerIdent?)? ","? "]" // SlicePat
+
+PatLiteral    := "-"? (IntLit | FloatLit) | StringLit | RawString | ByteLit | BoolLit
+PatList       := Pattern ("," Pattern)* ","?
+RecordPat     := "{" (FieldPat ("," FieldPat)* ","?)? "}"
+FieldPat      := lowerIdent (":" Pattern)?                      // omitted `: Pattern` puns `lowerIdent`
 ```
 
-Or-patterns use the same `|`; it is unambiguous because patterns occur only in pattern position (`match` arms, `let`, parameters), never where a closure could start.
-
-`_` is a pattern that binds nothing: it may appear any number of times (`let (_, _, c) = t`), cannot be read, and is legal wherever a pattern is. `_name` is an ordinary binding that suppresses the "unused" lint.
-
-A later `let` may reuse a name already bound in the same scope; it introduces a new, independent binding (possibly of a different type) that shadows the earlier one for subsequent code. This is distinct from assignment (`x = e`, which requires `let mut` and keeps the binding's type). The typing of shadowing is given in `TYPING.md` §8.
+`_` is a wildcard pattern that binds zero names and may appear repeatedly. An identifier prefixed with `_` (such as `_unused`) is a regular `BindPat`.
 
 ---
 
-## 10. `use` — grammar and static requirements
+## 10. `use` — continuation syntax and structural requirements
 
 ```
 UseStmt := "use" Pattern ("," Pattern)* "<-" Expr
 ```
 
-`use p₁, …, pₙ <- CALL` takes the rest of its enclosing block as a continuation. Two conditions the grammar cannot express are required, and are checked statically:
+`use p₁, …, pₙ <- call` captures the remaining statements of its enclosing `Block` as a trailing closure passed to `call` (`ELABORATION.md` §4):
 
-1. A `use` is **not** the last statement of its block — it would have no continuation.
-2. `CALL` is a call whose **final parameter** is a closure `fn(τ₁,…,τₙ) -> β`, where `β` is the block's result type.
-
-The meaning of the form — the rewrite that passes the continuation as a trailing closure — is `ELABORATION.md` §4, and its code shape is `CODEGEN.md` §5.
+1. A `use` statement must be followed by at least one statement or final expression in its enclosing block; a trailing `use` with an empty continuation is a static error.
+2. `call` must accept a trailing function argument `fn(τ₁, …, τₙ) -> β` whose result type `β` unifies with the enclosing block's result type.
 
 ---
 
-## 11. Structural conditions beyond the grammar
+## 11. Context-sensitive well-formedness on patterns
 
-The grammar of §9 is context-free; three well-formedness conditions on syntax are not, and are checked with the surface IR in hand rather than during parsing:
+Beyond the context-free productions of §9, static checking (`TYPING.md` §9.1) enforces:
 
-- the two `use` conditions of §10;
-- an or-pattern's alternatives bind the same names at the same types (`TYPING.md` §9.1, `P-Or`);
-- the binders within one pattern are distinct (`TYPING.md` §9.1).
-
-Everything else about a program's well-formedness is typing (`TYPING.md`) or the module system (`MODULES.md`).
-
----
-
-## 12. Examples (non-normative)
-
-```
-Map<k, Slice<v>>          // type: < opens args; trailing >> splits into > >
-xs |> f |> g             // pipe chain, left-assoc; one statement, may span lines until `;`
-|x| x * 2                // leading | ⇒ closure; body `x * 2` (greedy)
-|| work()                // leading || ⇒ zero-arg closure
-a | b                    // infix | ⇒ bitwise-or
-a || b                   // infix || ⇒ logical-or
-a < b                    // expression: < is comparison (never type args)
-&mut p                   // prefix &mut ⇒ take a read-write reference
-*r                       // explicit deref (usually implicit through `.`)
-p.x = 5                  // place assignment (p must be a mut place)
-t.0.1                    // chained tuple projection (§7e)
-(None : Option<Int>)     // ascription supplies the type argument (no turbofish)
-[head, ..tail]           // slice literal with spread tail
-strconv::atoi(s)         // package member via `::` (a path)
-shape::pi()              // sibling-file member (same package, no import)
-point.x                  // value projection (field) — stays `.`
-Shape::Circle(1)         // namespaced constructor (qualified)
-let c: Color = .Green    // leading-dot contextual constructor (type from context)
-Ok(5)                    // bare ⇒ prelude constructor only
-match s { .Circle(r) -> r, .Rect(w, h) -> w * h }   // leading-dot constructor patterns
-```
+- every alternative of an `OrPat` (`p₁ | p₂`) binds the exact same set of variable names at unifying types;
+- variable binders within a single conjunction pattern (tuple, constructor, record, slice, or `as` pattern) are pairwise distinct.

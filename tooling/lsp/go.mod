@@ -12,19 +12,19 @@ require (
 
 require (
 	github.com/go-json-experiment/json v0.0.0-20260601182631-00ed12fed2a6 // indirect
-	golang.org/x/mod v0.37.0 // indirect
-	golang.org/x/sync v0.21.0 // indirect
-	golang.org/x/tools v0.46.0 // indirect
+	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/tools v0.53.0 // indirect
 	rei.dev/iface v0.0.0 // indirect
 	rei.dev/types v0.0.0 // indirect
 )
 
-replace rei.dev/compiler => ../compiler
+replace rei.dev/compiler => ../../compiler
 
-replace rei.dev/surface => ../surface
+replace rei.dev/surface => ../../ir/surface
 
-replace rei.dev/types => ../types
+replace rei.dev/types => ../../ir/types
 
-replace rei.dev/core => ../core
+replace rei.dev/core => ../../ir/core
 
-replace rei.dev/iface => ../iface
+replace rei.dev/iface => ../../ir/iface

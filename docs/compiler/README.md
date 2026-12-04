@@ -1,19 +1,15 @@
 # rei — compiler design
 
-> **Status: non-normative.** These documents describe **the compiler**: how it is structured, what its representations cost and buy, and where it does not yet do what the language specification says. None of them constrains what a rei program means — `docs/spec/` does that, and where the two disagree, the specification governs.
+> **Status: non-normative.** These documents specify the architecture, representation invariants, and interchange protocols of the Go implementation of the rei compiler. [`docs/spec/`](../spec/README.md) defines the language normatively and governs wherever the two differ.
 
-`docs/README.md` maps this directory against the other two.
+[`docs/README.md`](../README.md) indexes this directory alongside [`docs/spec/`](../spec/README.md).
 
 ---
 
-## The documents
+## Documents
 
 | Document | Covers |
 |---|---|
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | modules, packages by phase, the dependency graph, the driver, testing tiers, the bootstrap |
-| [`IR.md`](IR.md) | why the two IRs are shaped as they are — reified trees over side-tables, the elaboration boundary, why the well-formedness check runs in production — and where the implementation diverges from `CORE_IR.md` and `SURFACE_IR.md` |
-| [`PROTOCOL.md`](PROTOCOL.md) | the laws an IR satisfies as a protocol between phases, and the s-expression interchange form both are written in |
-
-`IR.md` §6 is the live conformance-defect list: each entry cites the specification section it violates. It is the closest thing to a work queue for the compiler core.
-
-Two related documents live outside this directory: `REVIEW.md` at the repository root (a full architectural review, with a priority table) and `bootstrap/compiler/codegen/FINDINGS.md` (what writing the compiler in rei revealed about rei).
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | workspace modules, package DAG, orchestration driver, fused checking/elaboration, testing tiers, experimental bootstrap |
+| [`IR.md`](IR.md) | reified representations, the elaboration boundary, `core.Lint` verification, and open specification conformance items |
+| [`PROTOCOL.md`](PROTOCOL.md) | value-representation laws and canonical S-expression wire encoding across `ir/surface`, `ir/core`, and `ir/iface` |

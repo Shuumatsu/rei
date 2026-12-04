@@ -1,53 +1,47 @@
 # rei — protocol laws and interchange form
 
-> **Status: non-normative.** This is a toolchain design document, not part of the language specification. It defines what makes a rei representation a **protocol**, the laws one satisfies, and the form its values take when they leave the process that built them. Nothing here constrains what a rei program means; `docs/spec/` does that. `docs/compiler/IR.md` §2 and §6.3 are the companion rationale and status.
+> **Status: non-normative.** Toolchain protocol specification for intermediate representations. [`docs/spec/`](../spec/README.md) defines language semantics; [`IR.md`](IR.md) §2 and §5.4 track implementation status.
 
-Three of rei's representations are **protocols**: a producer and a consumer meet at each, and neither knows the other.
+Three compiler representations act as **value protocols** connecting decoupled producers and consumers:
 
-| Protocol | Defined by | Producer → consumer |
+| Protocol | Specification | Producer → Consumer |
 |---|---|---|
-| surface IR | `docs/spec/SURFACE_IR.md` | `parse` → checking, elaboration, editor tooling |
-| core IR | `docs/spec/CORE_IR.md` | `elaborate` → `translate` |
-| package interface | `docs/spec/MODULES.md` §8 | a compiled package → a downstream checker |
-
-The laws of §1 and the form of §2 apply to each. They are what distinguishes a protocol from a data structure two phases happen to share: a shared structure can be *almost* decoupled — one pointer into another phase's state, one fact reached for out of band — and each such lapse is invisible locally. A protocol admits none of them, because each shows up as a failing law.
+| surface IR | [`SURFACE_IR.md`](../spec/SURFACE_IR.md) | `parser` → `typecheck`, `elaborate`, `reilsp` |
+| core IR | [`CORE_IR.md`](../spec/CORE_IR.md) | `elaborate` → `core.Lint`, `codegen` |
+| package interface | [`MODULES.md`](../spec/MODULES.md) §8 | compiled package → downstream `typecheck` |
 
 ---
 
-## 1. Laws
+## 1. Protocol laws
 
-Let `enc` and `dec` be a protocol's encoder and decoder.
+For a protocol's encoder `enc` and decoder `dec`:
 
-1. **Round-trip.** `dec ∘ enc = id` on well-formed values: the decoded value is *equal* to the original. Structural equality is therefore available, so a protocol value holds no pointer identity and no state belonging to another phase.
-2. **Canonicity.** `enc ∘ dec = id` on well-formed encodings: a value has exactly one encoding, so encodings are comparable and usable as recorded expectations.
-3. **Consumer invariance.** For every consumer `C` of the protocol, `C(dec(enc(M))) = C(M)`. A consumer depends only on what the form carries.
-
-Law 1 establishes that a representation is a value rather than a view of its producer. Law 3 establishes **decoupling**: for core, `C` is `translate` and equality is byte-for-byte identical Go; for the surface IR, `C` is elaboration; for a package interface, `C` is a downstream checker.
-
-> **Note.** The two failure modes of a layering are both caught by test rather than by review. A field holding a pointer into its producer's mutable state has no encoding, so law 1 fails. A fact a consumer needs but the form omits changes that consumer's output, so law 3 fails.
+1. **Round-trip identity (`dec ∘ enc = id`):** Decoding an encoded well-formed value yields a value structurally equal to the original, guaranteeing zero hidden pointer identity or cross-phase mutable solver state.
+2. **Canonical encoding (`enc ∘ dec = id`):** Every well-formed value has a single deterministic textual encoding suitable for golden snapshot comparison and content hashing.
+3. **Consumer invariance (`C(dec(enc(M))) = C(M)`):** Every consumer `C` produces identical output given a round-tripped value (`codegen.Translate` emits byte-identical Go source; `typecheck` produces identical schemes and diagnostics).
 
 ---
 
-## 2. Form
+## 2. Canonical S-expression wire form
 
-The form is s-expression text: `(head element*)`, with symbol, string and integer atoms.
+Values serialize as S-expression text `(head element*)` built from symbol, quoted-string, and integer atoms:
 
-- **Derivation.** A node is written head-first, the head being the node's name and the elements its fields **in the canonical order that protocol's own document lists**. The encoding is a function of the node inventory, so changing a node changes the encoding in the same commit.
-- **Fixed arity.** An absent optional field is written `#f`, so a form's arity is determined by its head alone.
-- **Strings carry values.** A string atom is a decoded value. A field is source text only where its protocol's document states so (`docs/spec/SURFACE_IR.md` §2.4). Escapes are `\"` `\\` `\n` `\t` `\r` `\xNN`.
+- **Schema derivation:** Each node serializes as `(node-name field₁ … fieldₙ)` following the canonical field order in its specification document.
+- **Fixed arity:** Absent optional fields emit `#f`, fixing list arity per node head.
+- **String atoms:** Escapes use `\"`, `\\`, `\n`, `\t`, `\r`, and `\xNN`. Core strings carry decoded byte values; surface literal lexemes carry raw source text (`SURFACE_IR.md` §2.4).
 
-### 2.1 Elision
+### 2.1 Declared field elision
 
-A form may be written with a declared **elision set**: field names written `#f` rather than emitted. An elided form is the full form with those atoms replaced, and a decoder yields a value equal to the original up to the elided fields. The laws of §1 are stated for the un-elided form.
+An encoder may accept an explicit **elision set** replacing designated metadata fields with `#f`. Decoding reconstructs a value equal to the original modulo the elided fields.
 
-One elision set is specified: **`spans`**, for source-position fields (`docs/spec/SURFACE_IR.md` §2.1). Positions dominate the size of a surface IR value and shift under every edit above them, so eliding them is what makes one readable and diffable against a recorded expectation.
+The standard elision set is **`spans`**, omitting `[start, end)` byte-offset spans on `rei.dev/surface` nodes so recorded parser snapshots remain stable under whitespace edits.
 
 ---
 
 ## 3. Conformance obligations
 
-For each protocol of the table above:
+Each of the three protocols satisfies protocol completeness when:
 
-1. Both an encoder and a decoder exist.
-2. The laws of §1 hold, and are tested.
-3. One codec serves all three protocols. The form is defined here once, so a toolchain implements it once.
+1. Both `enc` and `dec` are implemented.
+2. Round-trip identity, canonicity, and consumer invariance are verified by automated tests.
+3. One shared S-expression lexical/structural codec backs `ir/surface`, `ir/core`, and `ir/iface`.

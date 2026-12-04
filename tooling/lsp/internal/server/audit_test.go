@@ -14,18 +14,22 @@ import (
 	"rei.dev/lsp/internal/workspace"
 )
 
-// repoReiFiles returns every .rei source under the repo's example/stdlib/bootstrap
-// trees, located relative to this test file. It skips the test if none are found
-// (e.g. a trimmed checkout) so the suite stays portable.
+func repoRoot() (string, bool) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", false
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "..")), true
+}
+
 func repoReiFiles(t *testing.T) []string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
+	root, ok := repoRoot()
 	if !ok {
 		t.Skip("no caller info")
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 	var out []string
-	for _, sub := range []string{"examples", "stdlib", "bootstrap"} {
+	for _, sub := range []string{"examples", "compiler/stdlib", "experimental/bootstrap"} {
 		_ = filepath.WalkDir(filepath.Join(root, sub), func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".rei") {
 				out = append(out, p)
@@ -184,13 +188,12 @@ func FuzzSemanticTokens(f *testing.F) {
 }
 
 func repoSeedSources() []string {
-	_, file, _, ok := runtime.Caller(0)
+	root, ok := repoRoot()
 	if !ok {
 		return nil
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 	var out []string
-	for _, sub := range []string{"examples", "stdlib"} {
+	for _, sub := range []string{"examples", "compiler/stdlib"} {
 		_ = filepath.WalkDir(filepath.Join(root, sub), func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".rei") {
 				if b, e := os.ReadFile(p); e == nil {

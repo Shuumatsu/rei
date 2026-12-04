@@ -1,13 +1,8 @@
 # rei — documentation
 
-Two live directories, and one kept for history.
-
-| Directory | Answers | Status |
+| Directory | Scope | Status |
 |---|---|---|
-| [`spec/`](spec/README.md) | what a rei program may say, and what it means | **normative** — the source of truth |
-| [`compiler/`](compiler/README.md) | how the compiler that implements it is built | non-normative |
-| [`drafts/`](drafts/README.md) | *(nothing current)* — early discussion drafts | **deprecated**, do not cite |
+| [`spec/`](spec/README.md) | lexical syntax, surface and core IRs, prelude, modules, FFI, typing, elaboration, Go 1.27 translation | **normative** — authoritative language specification |
+| [`compiler/`](compiler/README.md) | workspace layout, package dependency DAG, IR design, protocol laws, open conformance items | non-normative — compiler engineering reference |
 
-Rationale for a language decision lives beside the rule it explains, in the **Note** passages of `docs/spec/`. There is no separate design directory.
-
-Where any document disagrees with the specification, the specification governs and the other document is out of date.
+Design rationale for language rules appears inline inside **Note** passages of [`spec/`](spec/README.md). Where any document diverges from [`spec/`](spec/README.md), [`spec/`](spec/README.md) governs.

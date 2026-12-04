@@ -1,37 +1,14 @@
 #!/usr/bin/env bash
-#
-# End-to-end pipeline harness for the rei toolchain.
-#
-# Drives the built CLI (from the `cli` module) over EVERY bundled example to
-# exercise the full pipeline: parse -> check -> codegen -> compile emitted Go ->
-# run. `rei build` compiles to Go and `rei run` additionally `go run`s the
-# emitted package, so a passing `run` proves the generated Go compiles.
-#
-# Coverage:
-#   - Single-file programs in examples/*.rei: `check` and `build` always; `run`
-#     when the file defines `fn main` (only those are runnable per the spec — a
-#     mainless file still type-checks and builds as a Go library package).
-#   - The project directory examples/calc: check, build, run.
-#
-# All example paths are absolute so the harness is cwd-independent. We invoke the
-# CLI from the `cli` module directory (the driver resolves local Go FFI packages
-# and external rei libraries via go/packages relative to the current working
-# directory, e.g. the showcase project's go.mod replace directive); running from
-# `cli` keeps that resolution stable for every example and matches how the
-# driver's own FFI tests drive the toolchain.
-#
-# Prints one PASS/FAIL line per example invocation and exits nonzero if any fail.
 
 set -u
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLI_DIR="$REPO_ROOT/cli"
+CLI_DIR="$REPO_ROOT/tooling/cli"
 EXAMPLES_DIR="$REPO_ROOT/examples"
 
 fail_count=0
 pass_count=0
 
-# run_step <label> <cmd...>: run a CLI invocation, assert exit 0, print result.
 run_step() {
   local label="$1"
   shift
@@ -50,19 +27,16 @@ run_step() {
   fi
 }
 
-# Single-file programs.
 for rei in "$EXAMPLES_DIR"/*.rei; do
   [ -e "$rei" ] || continue
   name="$(basename "$rei")"
   run_step "check $name" go run ./cmd/rei check "$rei"
   run_step "build $name" go run ./cmd/rei build "$rei"
-  # Only files defining `fn main` are runnable; the rest are library packages.
   if grep -Eq '\bfn[[:space:]]+main\b' "$rei"; then
     run_step "run   $name" go run ./cmd/rei run "$rei"
   fi
 done
 
-# Project directories.
 for proj in calc; do
   dir="$EXAMPLES_DIR/$proj"
   [ -d "$dir" ] || continue

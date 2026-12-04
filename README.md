@@ -1,44 +1,27 @@
 # rei
 
-**rei** is a statically-typed, ML/Rust-flavored language that **transpiles to Go
-source**. Algebraic data types become sealed Go interfaces, `match` becomes a
-type-switch, generics map to Go type parameters, and Go packages can be imported
-directly. The language is defined normatively by the specs in
-[`docs/spec/`](docs/spec/README.md), which is organized around the two
-intermediate representations — [`SURFACE_IR.md`](docs/spec/SURFACE_IR.md) (what was
-written) and [`CORE_IR.md`](docs/spec/CORE_IR.md) (what it means) — with
-[`SYNTAX.md`](docs/spec/SYNTAX.md) (syntax),
-[`TYPING.md`](docs/spec/TYPING.md) (type system) and
-[`CODEGEN.md`](docs/spec/CODEGEN.md) (semantics by translation to Go) around them.
+**rei** is a statically-typed, functional-first language that **compiles to Go 1.27 source**. Algebraic data types lower to sealed Go interfaces, pattern matching lowers with Maranget exhaustiveness checking, generics and structural interfaces map to Go 1.27 type parameters and generic methods, and Go packages import directly across a nil-safe FFI boundary.
 
-The compiler is written in Go (it leans on `go/format`, `go/packages`, and
-`go/types`), so a Go toolchain (1.27+) is the only prerequisite for using the
-CLI. Repository-wide development commands are run with Task (`go-task`).
+The language is defined normatively in [`docs/spec/`](docs/spec/README.md) across two intermediate representations — [`SURFACE_IR.md`](docs/spec/SURFACE_IR.md) and [`CORE_IR.md`](docs/spec/CORE_IR.md) — accompanied by [`SYNTAX.md`](docs/spec/SYNTAX.md), [`PRELUDE.md`](docs/spec/PRELUDE.md), [`MODULES.md`](docs/spec/MODULES.md), [`FFI.md`](docs/spec/FFI.md), [`TYPING.md`](docs/spec/TYPING.md), [`ELABORATION.md`](docs/spec/ELABORATION.md), and [`CODEGEN.md`](docs/spec/CODEGEN.md). Compiler architecture is documented in [`docs/compiler/`](docs/compiler/README.md).
 
 ---
 
-## Using the toolchain (for rei users)
+## Using the toolchain
 
-### Get the CLI
+### Prerequisites and CLI
 
-You need [Go 1.27+](https://go.dev/dl/). The CLI lives in the `cli` module, so
-run it from the `cli/` directory:
-
-```sh
-cd cli
-go run ./cmd/rei <command> <file.rei>
-```
-
-or build a standalone binary into the repo's `bin/`:
+Requires [Go 1.27+](https://go.dev/dl/). Run the CLI directly from [`tooling/cli`](tooling/cli/cmd/rei/main.go):
 
 ```sh
-cd cli
-go build -o ../bin/rei ./cmd/rei
-../bin/rei <command> <file.rei>
+go run ./tooling/cli/cmd/rei <command> <target>
 ```
 
-The examples below run from `cli/` with `go run ./cmd/rei`; paths to `.rei`
-files are therefore relative to `cli/` (hence the `../` prefixes).
+or build a standalone binary into `bin/`:
+
+```sh
+go build -o bin/rei ./tooling/cli/cmd/rei
+./bin/rei <command> <target>
+```
 
 ### Hello, rei
 
@@ -46,243 +29,147 @@ Create `hello.rei`:
 
 ```rei
 fn main() -> Unit {
-  print_string("hello, rei")
+    print_string("hello, rei")
 }
 ```
 
-Run it (from `cli/`):
+Run it from the repository root:
 
 ```sh
-$ go run ./cmd/rei run ../hello.rei
+$ go run ./tooling/cli/cmd/rei run hello.rei
 hello, rei
 ```
 
-> **Note.** `print_int` and `print_string` are temporary built-ins so example
-> programs can produce output before the standard library is fleshed out. Real
-> output goes through the FFI (e.g. `import "fmt"`).
-
 ### Commands
 
-| Command | What it does |
+| Command | Action |
 |---|---|
-| `rei lex <file.rei>` | Print the token stream (one token per line, with positions). |
-| `rei parse <file.rei>` | Parse and print the AST as an S-expression. |
-| `rei check <file.rei>` | Type-check only; prints diagnostics, exits non-zero on error. |
-| `rei build <file.rei>` | Compile and print the generated, `gofmt`-clean Go to stdout. |
-| `rei run <file.rei>` | Compile and run the program, forwarding stdout and the exit code. |
+| `rei lex <file.rei>` | Print the lexical token stream with byte positions. |
+| `rei parse <file.rei>` | Parse source into the surface IR and print its S-expression tree. |
+| `rei check <target>` | Type-check a `.rei` file or package directory; exit non-zero on error. |
+| `rei build <target>` | Compile a `.rei` file or package directory and print `gofmt`-formatted Go 1.27 source to stdout. |
+| `rei run <target>` | Compile and execute a `.rei` file or package directory, forwarding stdout, stderr, and exit code. |
 
-A program is runnable (`rei run`) when it defines `fn main() -> Unit`. A file
-without a `main` still type-checks and `build`s — it emits a Go library package.
+A target is executable (`rei run`) when it declares `fn main() -> Unit`; mainless files and directories compile as Go library packages.
 
 ### Diagnostics
 
-Errors are reported with a source span and a caret, mapped to rei positions:
+Front-end diagnostics (lexical, syntactic, typing, capability entailment, exhaustiveness) report `.rei` spans directly:
 
 ```
-$ go run ./cmd/rei check ../broken.rei
+$ go run ./tooling/cli/cmd/rei check broken.rei
 broken.rei:2:3: error: non-exhaustive match: missing case(s): Blue
   2 |   match c { .Red -> 1, .Green -> 2 }
     |   ^
 ```
 
-Front-end errors (parse, type, exhaustiveness) report `.rei` positions directly.
-The generated Go is built as a `go/ast` and printed with `go/format`, so it is
-`gofmt`-clean; `go build` errors and runtime panics point at the generated `.go`.
-
 ### The language at a glance
 
 ```rei
 import "strconv"
+import "rei.dev/std/list"
 
 type Tree<a> = Leaf | Node { left: Tree<a>, value: a, right: Tree<a> }
 
 fn sum(t: Tree<Int>) -> Int {
-  match t {
-    .Leaf -> 0
-    .Node { left, value, right } -> sum(left) + value + sum(right)
-  }
+    match t {
+        .Leaf -> 0,
+        .Node { left, value, right } -> sum(left) + value + sum(right)
+    }
 }
 
-// `use` is the monadic flattener: result.try short-circuits on Err.
 fn parse_sum(a: String, b: String) -> Result<Int, Error> {
-  use x <- result.try(strconv.atoi(a))
-  use y <- result.try(strconv.atoi(b))
-  Ok(x + y)
+    use x <- result::try(result::from_go(strconv::atoi(a)));
+    use y <- result::try(result::from_go(strconv::atoi(b)));
+    Ok(x + y)
 }
 
 fn main() -> Unit {
-  let mapped = [1, 2, 3] |> list.map(|n| n * n) |> list.len
-  print_int(mapped)
+    let xs = list::from_slice([1, 2, 3]);
+    let mapped = xs |> list::map(|n| n * n) |> list::len;
+    print_int(mapped)
 }
 ```
 
-See [`examples/`](examples/) for a guided, runnable tour — one file per feature
-area, indexed by [`examples/README.md`](examples/README.md). Every single-file
-program there builds and runs (from `cli/`: `go run ./cmd/rei run
-../examples/adts.rei`, `go run ./cmd/rei run ../examples/tree.rei`), and the
-directory project [`examples/calc/`](examples/calc/) runs the same way — a
-three-module calculator exercising the module system, cross-module matching, and
-`Result`/`use` error handling (`go run ./cmd/rei run ../examples/calc`). The full
-language is documented in
-[`docs/spec/`](docs/spec/README.md); highlights:
+See [`examples/`](examples/README.md) for runnable single-file tours and the multi-file [`examples/calc/`](examples/calc/) package (`go run ./tooling/cli/cmd/rei run examples/adts.rei`, `go run ./tooling/cli/cmd/rei run examples/calc`). Core capabilities defined in [`docs/spec/`](docs/spec/README.md):
 
-- **Records and ADTs** with pattern matching and **exhaustiveness checking**.
-- **Generics** with declared `where` bounds (`Comparable`, `Ord`, `Eq`, `Hash`,
-  `Show`, `Clone`, or an interface).
-- **Interfaces / impls / methods**, and `derive(Eq, Show, …)`.
-- `&` / `&mut` references with mutability checking.
-- `|>` pipelines, `if let`, and `use` (with idiomatic early-return for
-  `result.try` / `option.then`).
-- **Modules**: a directory is a project and each `.rei` file is a module
-  compiling to its own Go package; `import "mod"` of a sibling surfaces its
-  `pub` functions and `pub` types — `mod.fn(…)` calls and `mod.T` types
-  (constructed and pattern-matched) across modules, in topological order.
-- **Go interop**: `import "pkg"` surfaces a package's exported functions;
-  `(T, error)` results marshal to `Result<T, Error>`.
-
-> Importing non-standard-library packages requires that they resolve in the Go
-> build environment; the bundled examples use only the standard library.
+- **Records and sum types (ADTs)** with positional and record variants, field punning, `{ ..base }` updates, and Maranget **exhaustiveness and redundancy checking** ([`TYPING.md`](docs/spec/TYPING.md) §9).
+- **Rank-1 generics** with explicit `where` capability bounds (`Comparable`, `Ord`, `Eq`, `Hash`, `Show`, `Clone`, and structural interfaces; [`TYPING.md`](docs/spec/TYPING.md) §4–§5).
+- **Structural interfaces, `impl` blocks, generic methods, UFCS, and `derive(Eq, Ord, Show, …)`** ([`TYPING.md`](docs/spec/TYPING.md) §5–§7, [`CODEGEN.md`](docs/spec/CODEGEN.md) §3).
+- **Shared `&T` and mutable `&mut T` references** with static place-mutability verification ([`TYPING.md`](docs/spec/TYPING.md) §10, [`CORE_IR.md`](docs/spec/CORE_IR.md) §3).
+- **Pipelines (`|>`), low-precedence application (`$`), `if let`, and `use` continuations** ([`ELABORATION.md`](docs/spec/ELABORATION.md) §3–§4).
+- **Three-tier module system**: directory packages, file-stem sibling namespaces (`stem::item`), `package.rei` external facades, `using` aliases/re-exports, and `.d.rei` compiled interfaces ([`MODULES.md`](docs/spec/MODULES.md)).
+- **Nil-safe Go FFI**: `import "pkg"` surfaces exported Go functions, constants, structs, and interfaces; nilable `*T` and `error` results wrap in `Option`, `(T, error)` surfaces as `(T, Option<Error>)` folded explicitly via `result::from_go`, and variadic calls pass directly ([`FFI.md`](docs/spec/FFI.md)).
 
 ---
 
-## Working on the compiler (for developers)
+## Working on the compiler
 
 ### Prerequisites
 
-Go 1.27+ and Task (`go-task`). All other dependencies are fetched by the Go
-module tooling (`github.com/urfave/cli/v3` for the CLI,
-`github.com/rogpeppe/go-internal` for end-to-end tests, `golang.org/x/tools` for
-the FFI loader, and the `go.lsp.dev/*` packages for the language server). The
-VSCode extension additionally needs Node.js if you want to package it.
+Go 1.27+ and [Task (`go-task`)](https://taskfile.dev/). Packaging the VSCode extension requires Node.js.
 
-### Workspace shape
-
-The repo is a **multi-module Go workspace** (`go.work`) with **no root module** —
-`go build ./...` from the repository root does *not* work. There are seven
-modules:
+### Repository layout
 
 ```
-surface/    rei.dev/surface    the surface language — what the user wrote
-types/      rei.dev/types      the type language
-core/       rei.dev/core       the core language, over types
-iface/      rei.dev/iface      a module's published interface, over types
-compiler/   rei.dev/compiler   the phases that produce and consume them, plus the driver
-cli/        rei.dev/cli        the `rei` binary (cli/cmd/rei)
-lsp/        rei.dev/lsp        the `reilsp` language server (lsp/cmd/reilsp)
+ir/                        closed language & protocol value modules (leaf layer)
+  surface/                 rei.dev/surface    positioned surface IR (SURFACE_IR.md)
+  types/                   rei.dev/types      immutable solved type language (CORE_IR.md §2)
+  core/                    rei.dev/core       typed core IR + core.Lint (CORE_IR.md)
+  iface/                   rei.dev/iface      compiled package interfaces (.d.rei, MODULES.md §8)
+
+compiler/                  rei.dev/compiler   phases (base, syntax, typing, backend, ffi, stdlib) + driver
+  layering/                rei.dev/layering   workspace dependency DAG test suite
+
+tooling/                   executable consumers and editor integrations
+  cli/                     rei.dev/cli        `rei` CLI binary (tooling/cli/cmd/rei)
+  lsp/                     rei.dev/lsp        `reilsp` language server (tooling/lsp/cmd/reilsp)
+  vscode/                                     VSCode extension (Rei Language Support)
+
+examples/                                     runnable feature examples + multi-file calc/
+docs/                                         normative language spec (spec/) and compiler design (compiler/)
+experimental/bootstrap/                       post-v1 self-hosting compiler in rei (outside go.work)
 ```
 
-plus `layering/`, whose only job is to read the others and assert the dependency
-graph.
+See [`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md) for the package-level dependency DAG and specification mapping.
 
-and, outside the workspace:
+### Build, test, and verification commands
 
-```
-bootstrap/         the self-host, written in rei (ast, parser, compiler)
-editors/vscode/    the VSCode extension (Rei Language Support)
-docs/              spec (normative), compiler design, deprecated drafts
-examples/          one .rei program per feature (+ calc/, a directory project)
-```
-
-A language module depends on nothing but another language module — `surface` and
-`types` have an empty `go.mod` — so a program's representation can be built, held,
-encoded and compared without a phase's mutable state. `compiler/` is organized by pipeline phase —
-`base/`, `syntax/`, `typing/`, `backend/`, `ffi/`, `stdlib/`. The package-level
-map, the dependency graph, and which package implements which part of the spec
-are in [`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md).
-
-### Build, test, vet
-
-Because there is no root module, workspace commands use explicit package
-patterns. A `Taskfile.yml` harness drives the whole workspace; run it from
-anywhere:
+`Taskfile.yml` runs tasks across all workspace modules from the repository root:
 
 ```sh
 task verify     # build + vet + test + e2e
-task build      # `go build` over every workspace package
-task vet        # `go vet` over every workspace package
-task test       # `go test` over every workspace package
-task fmt        # `gofmt -w` over every module dir
-task lint       # `golangci-lint` over every workspace package
-task e2e        # compile-and-run the emitted Go for every example
+task build      # go build across every workspace module
+task vet        # go vet across every workspace module
+task test       # go test across every workspace module + uncached layering check
+task fmt        # gofmt -w across every module directory
+task lint       # golangci-lint across every workspace module
+task e2e        # compile and execute every program in examples/
 ```
 
-To work on a single module, run the Go commands from inside it, e.g.:
+### Testing tiers
 
-```sh
-cd compiler && go build ./... && go vet ./... && go test ./...
-```
-
-### Tests
-
-The suite has four tiers ([`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md) §5):
-
-1. **Unit tables** — in-package `*_test.go` files (lexer, parser, typecheck,
-   diag, ffi, lsp, …). Run via `task test`, or `cd compiler && go test ./...`.
-2. **Golden files** — `.rei` inputs compared to expected output:
-   - parser: `compiler/syntax/parser/testdata/parse/*.rei` → `*.sexp`
-   - codegen: `compiler/backend/codegen/testdata/codegen/*.rei` → `*.go`
-
-   Regenerate goldens after an intentional change with the `-update` flag:
-
+1. **Unit suites** — `*_test.go` across `ir/*`, `compiler/*`, and `tooling/*` (`task test`).
+2. **Golden snapshots** — parser (`compiler/syntax/parser/testdata/parse/*.sexp`) and codegen (`compiler/backend/codegen/testdata/codegen/*.go`), updated via `-update`:
    ```sh
-   cd compiler && go test ./syntax/parser -update
-   cd compiler && go test ./backend/codegen -update
+   go test ./compiler/syntax/parser -update
+   go test ./compiler/backend/codegen -update
    ```
-3. **End-to-end (`testscript`)** — `cli/cmd/rei/testdata/script/*.txtar` drive the
-   built CLI like a user would, and **compile and run the emitted Go**, asserting
-   program output. Run with `cd cli && go test ./cmd/rei`. A broader e2e harness,
-   which compiles the emitted Go for *every* example, runs via `task e2e`.
-4. **Fuzzing** — the lexer, parser, checker, and LSP semantic tokens must never
-   panic:
-
+3. **End-to-end (`testscript`)** — `tooling/cli/cmd/rei/testdata/script/*.txtar` (`go test ./tooling/cli/cmd/rei`) plus `task e2e`.
+4. **Fuzzing** — `FuzzLex`, `FuzzParse`, `FuzzCheck`, and `FuzzSemanticTokens`:
    ```sh
-   cd compiler && go test ./syntax/lexer     -run x -fuzz FuzzLex   -fuzztime 30s
-   cd compiler && go test ./syntax/parser    -run x -fuzz FuzzParse -fuzztime 30s
-   cd compiler && go test ./typing/typecheck -run x -fuzz FuzzCheck -fuzztime 30s
-   cd lsp      && go test ./internal/server  -run x -fuzz FuzzSemanticTokens -fuzztime 30s
+   cd compiler/syntax/lexer         && go test -run x -fuzz FuzzLex            -fuzztime 30s .
+   cd compiler/syntax/parser        && go test -run x -fuzz FuzzParse          -fuzztime 30s .
+   cd compiler/typing/typecheck     && go test -run x -fuzz FuzzCheck          -fuzztime 30s .
+   cd tooling/lsp/internal/server   && go test -run x -fuzz FuzzSemanticTokens -fuzztime 30s .
    ```
 
-   Crashers found by the fuzzer are saved under each package's `testdata/fuzz/`
-   and re-run as ordinary regression tests.
+### Editor support (`reilsp` & VSCode)
 
-### Editor support / LSP
-
-The `lsp` module provides **`reilsp`**, a Language Server Protocol server for
-`.rei` files (`lsp/cmd/reilsp`). It reuses the real front end and checker
-(`rei.dev/compiler/syntax`, `rei.dev/compiler/typing/typecheck`, …) rather than
-reimplementing them, and currently serves semantic tokens, hover, and
-diagnostics. Build it into `bin/`:
+Build the language server into `bin/reilsp`:
 
 ```sh
-cd lsp
-go build -o ../bin/reilsp ./cmd/reilsp
+go build -o bin/reilsp ./tooling/lsp/cmd/reilsp
 ```
 
-A **VSCode extension** lives under [`editors/vscode/`](editors/vscode/) ("Rei
-Language Support"). It registers `.rei` syntax highlighting and launches the
-language server, which it expects at `bin/reilsp` relative to the repo root, so
-build `reilsp` there first (the command above). For local development, open the
-`editors/vscode/` folder and run the extension.
-
-### Conventions
-
-- **The spec governs.** Where code and `docs/spec/` disagree, the spec wins; cite
-  the relevant `§` in comments (e.g. `SYNTAX.md §7c`).
-- **The front end is hand-written** (no parser generator) — the consensus for a
-  language with significant-newline and `<>`/`|` context-sensitivity.
-- **Code generation builds a `go/ast`**, then runs `go/format.Source`; output
-  must be byte-for-byte `gofmt`-clean and must `go build`.
-- Keep each commit building in isolation; the milestone history in
-  `git log` is a guide to how the compiler is structured.
-
-### Adding a language feature
-
-A feature threads through the pipeline in one order — spec first, then the
-package that implements that part of it. The table in
-[`docs/compiler/ARCHITECTURE.md`](docs/compiler/ARCHITECTURE.md) §7 says which is
-which; in short: `SYNTAX.md` → `syntax/{lexer,parser,ast}` → `TYPING.md` →
-`typing/typecheck` → `ELABORATION.md` → `ir/{core,elaborate}` → `CODEGEN.md` →
-`backend/codegen`, landing with a parser golden, a codegen golden, and a
-`testscript`. The bidirectional checker splits into synthesis (`synthExpr`) and
-checking (`checkExpr`); new runtime/prelude support is emitted on demand from
-`backend/codegen`.
+The VSCode extension in [`tooling/vscode/`](tooling/vscode/) provides `.rei` TextMate grammars and connects to `bin/reilsp` for diagnostics, hover types, document symbols, and semantic tokens.

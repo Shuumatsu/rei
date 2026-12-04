@@ -2,37 +2,36 @@
 
 > **Status: normative.** The documents in this directory define **rei v1**: what a program may say, and what it means. Where code and this specification disagree, this specification governs. Passages marked **Note** are non-normative, as is everything outside this directory.
 
-rei is pre-v1. A change to the language is a change **here first**.
+rei is pre-v1. Every language change lands **here first**.
 
 ---
 
-## 1. The shape of the language
+## 1. Architecture of the specification
 
-rei has two abstract syntaxes, and the language is defined across both. The first holds a program as it was written; the second holds what it means, with every choice the syntax leaves open already made. A program's meaning is the behavior of the Go program the second one denotes.
+rei is specified across two intermediate representations connected by total, semantics-preserving transforms. The surface IR captures a program as written; the core IR captures its resolved, desugared typed calculus; translation to Go 1.27 defines its dynamic execution semantics.
 
 ```
    source text
         │
-        │  parse              SYNTAX.md        what a program may look like
+        │  parse              SYNTAX.md        lexical structure and concrete grammar
         ▼
-   surface IR                 SURFACE_IR.md    a program as written
+   surface IR                 SURFACE_IR.md    positioned abstract syntax as written
         │
-        │  check              TYPING.md        which programs are well-typed
-        │  elaborate          ELABORATION.md   what each written form means
+        │  check              TYPING.md        bidirectional typing, capabilities, exhaustiveness
+        │  elaborate          ELABORATION.md   type-directed desugaring and resolution
         ▼
-   core IR                    CORE_IR.md       a program with nothing left implicit
+   core IR                    CORE_IR.md       solved typed calculus with explicit coercions
         │
-        │  translate          CODEGEN.md       what a core program does
+        │  translate          CODEGEN.md       dynamic semantics by translation to Go 1.27
         ▼
    Go source ──go build──▶ binary
 ```
 
-Two documents cut across it:
+Three cross-cutting specifications supply the environment and boundary rules used across the pipeline:
 
-- `MODULES.md` — what a program is *composed of*: modules, packages, files, visibility, imports, and what a package exports.
-- `FFI.md` — the shim layer between rei and Go: what a Go package looks like from rei, how values cross, and what rei exports back.
-
-Every question about a program has one document that answers it: how it may be written (`SYNTAX.md`), what it is (`SURFACE_IR.md`), whether it is legal (`TYPING.md`, `MODULES.md`), and what it does (`ELABORATION.md`, `CORE_IR.md`, `CODEGEN.md`).
+- [`PRELUDE.md`](PRELUDE.md) — built-in scalar and composite types, ambient `Option`/`Result`/`Error` definitions, bare constructors, prelude namespaces, and `rei.dev/std`.
+- [`MODULES.md`](MODULES.md) — Go-module roots, directory packages, file namespaces, three-tier visibility, `package.rei` facades, `using` aliases, `.d.rei` package interfaces, and Go symbol naming.
+- [`FFI.md`](FFI.md) — Go package surfacing, directional nil-safe type and value marshaling, variadic calls, `Dynamic`, explicit convention folding, and Go-side interop.
 
 ---
 
@@ -40,30 +39,29 @@ Every question about a program has one document that answers it: how it may be w
 
 | Document | Defines |
 |---|---|
-| [`SYNTAX.md`](SYNTAX.md) | lexical structure, disambiguation, the grammar |
-| [`SURFACE_IR.md`](SURFACE_IR.md) | the abstract syntax of rei as written, and program identity |
-| [`TYPING.md`](TYPING.md) | static semantics: well-formedness, bounds, subsumption, typing rules |
-| [`ELABORATION.md`](ELABORATION.md) | what every written form means, in terms of the core IR |
-| [`CORE_IR.md`](CORE_IR.md) | the core IR: its syntax, its type language, and when it is well-formed |
-| [`CODEGEN.md`](CODEGEN.md) | the dynamic semantics, by translation to Go |
-| [`MODULES.md`](MODULES.md) | modules, packages, files, visibility, imports, the package interface |
-| [`FFI.md`](FFI.md) | the Go boundary, in both directions |
+| [`SYNTAX.md`](SYNTAX.md) | lexical tokens, disambiguation rules, operator precedence, concrete EBNF |
+| [`SURFACE_IR.md`](SURFACE_IR.md) | surface AST node inventory, spans, fidelity fields, program identity |
+| [`PRELUDE.md`](PRELUDE.md) | predeclared types, constructors, functions, prelude namespaces, `rei.dev/std` |
+| [`MODULES.md`](MODULES.md) | modules, packages, files, visibility tiers, imports, `.d.rei` interfaces, Go naming |
+| [`FFI.md`](FFI.md) | Go package imports, nil-safety shims, variadics, `Dynamic`, `goffi` |
+| [`TYPING.md`](TYPING.md) | type well-formedness, capability entailment, subsumption, typing judgments, places |
+| [`ELABORATION.md`](ELABORATION.md) | surface-to-core mapping, sugar elimination, auto-deref, coercion insertion, normalization |
+| [`CORE_IR.md`](CORE_IR.md) | core AST, solved type language, decidable well-formedness (`✓`), totality |
+| [`CODEGEN.md`](CODEGEN.md) | dynamic semantics via translation `⟦·⟧` from core IR to Go 1.27 |
 
-**Reading order.** As a user meets the language: `SYNTAX.md`, `TYPING.md`, `MODULES.md`, `FFI.md`. As a semantics: `SURFACE_IR.md`, `TYPING.md`, `ELABORATION.md`, `CORE_IR.md`, `CODEGEN.md`.
+**Reading order.** By language surface: `SYNTAX.md` → `PRELUDE.md` → `TYPING.md` → `MODULES.md` → `FFI.md`. By semantic pipeline: `SURFACE_IR.md` → `TYPING.md` → `ELABORATION.md` → `CORE_IR.md` → `CODEGEN.md`.
 
 ---
 
 ## 3. Conventions
 
-- **Grammar notation** is `SYNTAX.md`'s; **judgment notation** is `TYPING.md` §1's, with core's additions in `CORE_IR.md`'s preamble.
-- `e ⇝ e'` is an elaboration step (`ELABORATION.md`); `⟦·⟧` is the translation to Go (`CODEGEN.md`).
-- A **Note** is commentary. It explains a choice; it does not make one.
+- **Grammar notation** follows `SYNTAX.md`: terminals in `"quotes"`, grouping `( )`, repetition `*` and `+`, optional `?`, alternation `|`.
+- **Judgment notation** follows `TYPING.md` §1, extended for core verification in `CORE_IR.md` §3.
+- `e ⇝ e'` denotes an elaboration rewrite (`ELABORATION.md`); `⟦·⟧` denotes Go translation (`CODEGEN.md`).
+- Passages marked **Note** provide non-normative design rationale.
 
 ---
 
-## 4. Not yet specified
+## 4. Implementation-defined surface
 
-Referenced by the documents above, but not themselves defined in v1:
-
-- **The prelude and standard library.** The names `SYNTAX.md` §4 lists as prelude identifiers, the capability facts `TYPING.md` §5 draws on, and the folding functions of `FFI.md` §7 are used throughout, but the library's own surface has no document. The one place a library name is load-bearing for the language is pinned: `CODEGEN.md` §5 names the recognized `use` combinators exactly.
-- **Diagnostics.** Which programs are rejected is specified; what an implementation says about them is not.
+- **Diagnostic wording.** Which programs are rejected is normative across `SYNTAX.md`, `TYPING.md`, `MODULES.md`, and `FFI.md`; exact diagnostic phrasing and formatting are implementation-defined.

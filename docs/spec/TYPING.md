@@ -1,16 +1,16 @@
 # rei — static semantics
 
-> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **static semantics** of the language: type well-formedness, bound entailment, subsumption, and the typing rules for expressions, statements, patterns and declarations. It is the source of truth for the type checker and specifies **rei v1**.
+> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **static semantics** of **rei v1**: type well-formedness, capability entailment, subsumption, bidirectional typing rules for expressions, statements, patterns, and declarations, Maranget exhaustiveness, and place mutability.
 >
 > Passages marked **Note** are non-normative. Everything outside `docs/spec/` is non-normative; where such a document disagrees with this specification, this specification governs.
 
-The rules below are read over the surface IR (`SURFACE_IR.md`). A program these rules accept has a core form and therefore a meaning (`CORE_IR.md` §4); one they reject has neither. What that meaning guarantees is §13.
+The judgments below operate over the surface IR (`SURFACE_IR.md`). Every program satisfying `⊢ P ok` (§11) elaborates deterministically to a well-formed core module (`ELABORATION.md`, `CORE_IR.md` §3) and satisfies the soundness guarantees of §13.
 
 ---
 
 ## 1. Notation
 
-Judgments are written as premises over a conclusion:
+Judgments are written with premises above a horizontal bar and conclusion below:
 
 ```
     premise₁     premise₂
@@ -18,305 +18,307 @@ Judgments are written as premises over a conclusion:
         conclusion
 ```
 
-Metavariables: `x` term variable; `a, b, k` type variable; `C` constructor; `D` a declared type (record or ADT); `I` interface; `m` method; `τ, σ` types; `e` expression; `p` pattern; `κ` a capability (bound); `θ` a substitution; `ā` a vector. `[ā ↦ τ̄]` denotes substitution.
+Metavariables: `x` term variable; `a, b, k` type variable; `C` variant constructor; `D` nominal type (record, ADT, or foreign type); `I` interface; `m` method; `τ` monotype; `σ` polytype scheme; `e` expression; `p` pattern; `κ` capability; `θ` substitution; `ā` finite sequence. `[ā ↦ τ̄]` denotes simultaneous capture-free substitution.
 
-There are two typing modes (bidirectional): **synthesis** `⇒` (compute a type) and **checking** `⇐` (verify against a known type).
+Typing is **bidirectional** with two modes: **synthesis** `⇒` (compute a type) and **checking** `⇐` (verify against a pushed expected type).
 
 ---
 
-## 2. Abstract syntax
+## 2. Type and term grammar
 
 ```
 τ ::= Int | Int8 | Int16 | Int32 | Int64                 (signed integers)
-    | Uint | Uint8 | Uint16 | Uint32 | Uint64            (unsigned integers)
-    | Float | Float32 | String | Bool | Byte | Unit      (remaining base types)
-    | Dynamic                                            (Go's `any`; satisfies no κ — FFI.md §6)
-    | Slice<τ> | Map<τ,τ> | (τ,…,τ)  (n≥1)                 (builtins, tuples)
-    | fn(τ,…) -> τ                                         (functions)
-    | &τ | &mut τ                                          (references)
-    | D<τ,…>                                               (nominal: record or ADT)
-    | I<τ,…>                                               (interface, as a value type)
-    | a                                                    (type variable)
+    | Uint | Uint8 | Uint16 | Uint32 | Uint64 | Byte     (unsigned integers and byte)
+    | Float | Float32                                    (IEEE-754 floats)
+    | String | Bool | Unit                               (primitives)
+    | Dynamic                                            (boundary top type; PRELUDE.md §1.1)
+    | Slice<τ> | Map<τ, τ> | Chan<τ>                     (built-in type constructors; PRELUDE.md §1.2)
+    | (τ₁, …, τₙ)              (n ≥ 1)                   (tuples)
+    | fn(τ₁, …, τₙ) -> τ                                 (functions)
+    | &τ | &mut τ                                        (shared and mutable references)
+    | D<τ̄>                                               (nominal record, ADT, or foreign type)
+    | I<τ̄>                                               (interface type)
+    | a                                                  (rigid type variable)
 
-σ ::= ∀ā. Q ⇒ τ                                           (scheme; top-level only)
-Q ::= ∅ | Q, (a : K)                                      (bound context)
-K ::= {κ,…}                                               (a set of capabilities; written κ₁+κ₂)
-κ ::= Comparable | Ord | Eq | Hash | Show | Clone | I<τ,…>   (a built-in, or a possibly-applied interface)
-
-e ::= ℓ                          literal (Int/Float/String/Bool/Byte/Unit)
-    | x                          variable
-    | e(e,…)                     application
-    | |x,…| e                    closure
-    | { s; … ; e }               block (statements then a result expression)
-    | (e,…)                      tuple   (n≥1; a 1-tuple is `(e,)`)
-    | [e,…]  | [e,…, ..e]        slice literal (optional spread tail)
-    | D { f: e, … }              record literal
-    | { ..e, f: e, … }           record update
-    | D::C(e,…) | .C(e,…) | D::C { f: e, … }   constructor (positional | contextual | record-form)
-    | e.f                        field projection (a `::` path member is a qualified `x`, S-Var)
-    | e.i                        tuple projection (i a decimal index, from 0)
-    | e.m(e,…)                   method call
-    | &e | &mut e | *e           reference / dereference
-    | match e { p -> e, … }      match
-    | if e { e } else { e }      conditional
-    | (e : τ)                    ascription
-
-s ::= let p = e | let mut x = e | lv = e | lv op= e | use … | e   (statements)
-lv ::= x | lv.f | lv.i | lv[e] | *lv                              (l-values)
-p ::= _ | ℓ | x | D::C(p,…) | .C(p,…) | (p,…) | [p,…,..x?] | p|p | x@p
+σ ::= ∀ā. Q ⇒ τ                                          (polymorphic scheme; top-level / static members)
+Q ::= ∅ | Q, (a : K)                                     (declared parameter bounds)
+K ::= {κ₁, …, κₙ}                                        (capability conjunction, written κ₁ + … + κₙ)
+κ ::= Comparable | Ord | Eq | Hash | Show | Clone | I<τ̄> (built-in capability or applied interface)
 ```
 
-This is a **reading** of the surface IR: the forms the rules below quantify over, with every distinction no rule mentions dropped (`SURFACE_IR.md` §1.1).
-
-`use`, `|>`, `$`, and `if let` are **surface sugar**: they are eliminated by elaboration (`ELABORATION.md` §3, §4) and have no primitive typing rule here. They are typed as their rewrites. `unsafe { s̄ }` is likewise transparent — it is typed exactly as the block `{ s̄ }` and lowers to it; the marker only signals intent and adds no typing or runtime of its own in v1.
+Surface sugar forms (`|>`, `$`, `use`, `if let`, `lv op= e`, field punning) are typed via their elaboration rewrites (`ELABORATION.md` §3–§4). Transparent wrappers (`Paren`, `UnsafeExpr`) check and synthesize identically to their inner expression. Transparent `using` type aliases expand to their target types prior to unification and entailment (`MODULES.md` §6.2).
 
 ---
 
 ## 3. Contexts
 
 ```
-Σ   program signature — all top-level declarations: record/ADT/interface declarations,
-                        per-type method tables, constructor signatures, and function
-                        schemes (built in pass 1).
-Ξ   rigid type variables in scope, with their declared bounds (a : K) — from a
-                        function's signature and its `where` clause.
-Γ   local term context — x : (τ, μ) where μ ∈ {imm, mut}. Locals are monomorphic
-                        (a τ, never a σ); only Σ holds schemes.
+Σ   package signature — all declared records, ADTs, interfaces, transparent aliases,
+                        per-type method tables, derive sets, top-level function schemes,
+                        and surfaced rei/Go imports (built in pass 1).
+Ξ   rigid type variables in scope mapped to their declared capability sets (a : K).
+Γ   lexical value environment — x : (τ, μ) with μ ∈ {imm, mut}. Local bindings are
+                                monomorphic (τ); polymorphic schemes σ live solely in Σ.
 ```
-
-Most judgments thread `Σ; Ξ; Γ`; components that a rule does not use are dropped.
 
 ---
 
-## 4. Type well-formedness  `Σ; Ξ ⊢ τ ok`
+## 4. Type well-formedness (`Σ; Ξ ⊢ τ ok`)
 
-A type is well-formed when its constructors are known, arities match, and **each type constructor's declared parameter bounds are entailed for its arguments** — one general rule (`WF-Con`), with no per-type special cases.
+A type is well-formed when every referenced constructor or interface is known in `Σ`, type-argument arities match declared arities, and every type constructor's declared parameter bounds hold:
 
 ```
-(a : K) ∈ Ξ                  D has params ā with declared bounds Q_D ∈ Σ
-──────────── WF-Var          (Σ;Ξ ⊢ τᵢ ok)    Σ;Ξ ⊨ Q_D[ā ↦ τ̄]
-Σ;Ξ ⊢ a ok                   ────────────────────────────────────────── WF-Con
-                             Σ;Ξ ⊢ D<τ̄> ok
+(a : K) ∈ Ξ                  D has params ā with bounds Q_D ∈ Σ
+──────────── WF-Var          (Σ; Ξ ⊢ τᵢ ok)    Σ; Ξ ⊨ Q_D[ā ↦ τ̄]
+Σ; Ξ ⊢ a ok                  ───────────────────────────────────── WF-Con
+                             Σ; Ξ ⊢ D<τ̄> ok
 
-Σ;Ξ ⊢ τ ok                 (Σ;Ξ ⊢ τᵢ ok)    Σ;Ξ ⊢ τ_r ok
-──────────── WF-Ref        ─────────────────────────────── WF-Fn   (+ WF for Slice, tuples: congruence)
-Σ;Ξ ⊢ &τ ok                Σ;Ξ ⊢ fn(τ̄) -> τ_r ok
+Σ; Ξ ⊢ τ ok                  (Σ; Ξ ⊢ τᵢ ok)    Σ; Ξ ⊢ τ_r ok
+────────────── WF-Ref        ─────────────────────────────── WF-Fn
+Σ; Ξ ⊢ &μ τ ok               Σ; Ξ ⊢ fn(τ̄) -> τ_r ok
 ```
 
-`Map` is not special: it is the prelude type `type Map<k, v> where k: Comparable`, so `WF-Con` discharges `k : Comparable` for it exactly as it does for a user type `type Widget<a> where a: Show`. When an argument is a rigid variable, that obligation can be satisfied only by an assumption in `Ξ` — i.e. an explicit `where k: Comparable` on the enclosing definition. A type constructor with no declared bounds has `Q_D = ∅`, so `WF-Con` reduces to the arity and congruence check.
+`Slice`, `Chan`, and tuples check congruently over their element types. `Map<k, v>` carries `Q_Map = (k : Comparable)` (`PRELUDE.md` §1.2), discharged uniformly through `WF-Con`. When `k` is a rigid variable, `WF-Con` requires `k : Comparable` (or `k : Ord`) in the enclosing declaration's `where` clause.
 
 ---
 
-## 5. Bound entailment  `Σ; Ξ ⊨ τ : κ`
+## 5. Capability entailment (`Σ; Ξ ⊨ τ : κ`)
 
-“Type `τ` has capability `κ`.” Used (a) to discharge a type constructor's parameter bounds in `WF-Con`, and (b) at instantiation, to check that a call satisfies the callee's bounds (§7, `S-Var`).
+Capability entailment decides whether type `τ` satisfies capability `κ` using exclusively declared assumptions in `Ξ` and declaration facts in `Σ`:
 
 ```
-(a : K) ∈ Ξ    κ ∈ K                  κ ∈ {Comparable,Ord,Eq,Hash,Show,Clone}  built-in fact for base/struct τ
-──────────────── E-Assm               ──────────────────────────────────────────────── E-Builtin
-Σ;Ξ ⊨ a : κ                           Σ;Ξ ⊨ τ : κ
+(a : K) ∈ Ξ    κ ∈ K                  baseCap(τ, κ)
+──────────────────── E-Assm           ───────────── E-Base
+Σ; Ξ ⊨ a : κ                          Σ; Ξ ⊨ τ : κ
 
-Σ;Ξ ⊨ τ : Ord                         I has params b̄ ;  D's methods cover [b̄↦σ̄] methodset(I)
-──────────────── E-OrdCmp             ──────────────────────────────────────────────────── E-Iface
-Σ;Ξ ⊨ τ : Comparable                  Σ;Ξ ⊨ D<τ̄> : I<σ̄>
+Σ; Ξ ⊨ τ : Ord                        derive(D, κ) ∈ Σ  ∨  (κ = Comparable ∧ derive(D, Eq|Hash|Ord) ∈ Σ)
+─────────────────────── E-OrdCmp      ──────────────────────────────────────────────────────────────────── E-Derive
+Σ; Ξ ⊨ τ : Comparable                 Σ; Ξ ⊨ D<τ̄> : κ
+
+κ ∈ {Comparable, Eq, Hash, Show, Clone}    (Σ; Ξ ⊨ τᵢ : κ)
+────────────────────────────────────────────────────────── E-Tuple
+Σ; Ξ ⊨ (τ₁, …, τₙ) : κ
+
+I has params b̄    methods(τ) covers [b̄ ↦ σ̄] methodset(I)
+──────────────────────────────────────────────────────── E-Iface
+Σ; Ξ ⊨ τ : I<σ̄>
 ```
 
-`E-OrdCmp` encodes `Ord ⊇ Comparable`. `E-Iface` is purely structural and Go-faithful — `D<τ̄> : I<σ̄>` holds exactly when `D`'s method set covers `I`'s **instantiated** method set `[b̄↦σ̄] methodset(I)`, where `methodset(I)` is `I`'s own signatures together with those of every interface it embeds and `b̄` are `I`'s type parameters; no `impl … for` declaration anywhere. A pointer-receiver (`&mut self`) method belongs to the method set of `&mut D` only, exactly as in Go. A bound `K = κ₁+…+κₙ` is satisfied iff each `κᵢ` is (conjunction). The built-in facts (`E-Builtin`) enumerate which concrete types are `Comparable`/`Ord`/… and which `derive` or method definition provides `Eq`/`Show`/… (the `derive` table in Σ). Entailment consults only the declared `Ξ` and Σ; bounds are never inferred from usage. `derive(Ord)` carries a **field obligation**: every field of the type must itself be `Ord` (code generation emits a lexicographic comparator, and Go has no generic ordering), so `derive(Ord)` on a type with a non-`Ord` field (e.g. a `Slice` or `Bool` field) is rejected. The other derivations have generic runtimes and impose no field obligation.
+- **Built-in scalar facts (`baseCap`):**
+  - Ordered scalars (`Int`, `Int8`, `Int16`, `Int32`, `Int64`, `Uint`, `Uint8`, `Uint16`, `Uint32`, `Uint64`, `Byte`, `Float`, `Float32`, `String`) satisfy all six built-in capabilities: `Comparable`, `Ord`, `Eq`, `Hash`, `Show`, `Clone`.
+  - `Bool` and `Unit` satisfy `Comparable`, `Eq`, `Hash`, `Show`, `Clone`.
+  - `Dynamic` satisfies zero capabilities.
+- **Tuples (`E-Tuple`):** A tuple `(τ₁, …, τₙ)` satisfies a structural built-in capability (`Comparable`, `Eq`, `Hash`, `Show`, `Clone`) iff every element `τᵢ` satisfies it.
+- **Derived capabilities (`E-Derive`):** Records and ADTs gain built-in capabilities via `derive(...)` (`SYNTAX.md` §9.1). Deriving `Eq`, `Hash`, or `Ord` also entails `Comparable`.
+- **`derive(Ord)` field obligation:** Every field of a record or ADT declaring `derive(Ord)` must entail `Ord` under the type's own `where` bounds `Ξ` (enabling lexicographic comparator generation, `CODEGEN.md` §3).
+- **Structural interface satisfaction (`E-Iface`):** `methodset(I)` is the union of `I`'s own method signatures and the instantiated method sets of all interfaces embedded by `I`. A concrete record/ADT `D<τ̄>` or another interface `J<ῡ>` satisfies `I<σ̄>` iff for every method in `[b̄ ↦ σ̄] methodset(I)`, the provider exposes a method of the same name, receiver kind, arity, and unifying parameter and result types. Speculative unification during satisfaction runs inside a transactional rollback (`Trial`) so failed checks leave inference metavariables untouched.
 
 ---
 
-## 6. Subsumption  `⊢ τ ⪯ τ'`
+## 6. Subsumption and coercion (`Σ; Ξ ⊢ τ ⪯ τ'`)
 
 ```
-                                      Σ;Ξ ⊨ τ : I<σ̄>     (§5, E-Iface)
-──────── C-Refl                       ─────────────────────────────── C-Iface
-⊢ τ ⪯ τ                               ⊢ τ ⪯ I<σ̄>
+                                    τ concrete or interface    Σ; Ξ ⊨ τ : I<σ̄>
+────────────── C-Refl               ────────────────────────────────────────── C-Iface
+Σ; Ξ ⊢ τ ⪯ τ                        Σ; Ξ ⊢ τ ⪯ I<σ̄>
+
+τ resolved monotype (τ ∉ Var)
+───────────────────────────── C-Dynamic
+Σ; Ξ ⊢ τ ⪯ Dynamic
 ```
 
-`C-Refl` is type equality (structural identity, realized by unification, §12). `C-Iface` is Go's *assignability*: a concrete type — or another interface — is usable where the interface `I<σ̄>` is wanted exactly when its method set covers `I`'s (the same structural relation as `E-Iface`, §5). These are the only subsumption rules; rei has no general subtyping and no variance.
-
-Subsumption is reached only in checking positions, through `Sub` (§7): an assignment, a function argument, an `if`/`match` branch, and — via `C-Slice` — **each element** of a slice literal checked against the expected element type. It does **not** lift to composite types: `Slice<τ> ⪯ Slice<I>` does not hold, exactly as Go's `[]τ` is not assignable to `[]I`. A heterogeneous `Slice<I>` is built by coercing each element, as a Go `[]I{…}` literal does.
-
-Every use of subsumption becomes a `coerce` node in core (`ELABORATION.md` §5.2), so the conversion is explicit downstream.
+`C-Iface` includes structural satisfaction of imported Go interfaces by foreign types (`FFI.md` §3.2). Subsumption applies in checking positions via `Sub` (§7): function and constructor arguments, `let x: τ = e` initializers, assignments, `if`/`match` branches, and individual elements of a `Slice<τ>` literal (`C-Slice`). Composite types remain invariant (`Slice<D>` does not subsume to `Slice<I>`). Every non-identity subsumption elaborates to an explicit `coerce` node (`ELABORATION.md` §5.2).
 
 ---
 
-## 7. Typing of expressions  `Σ;Ξ;Γ ⊢ e ⇒ τ`  and  `⊢ e ⇐ τ`
+## 7. Expression typing (`Σ; Ξ; Γ ⊢ e ⇒ τ` and `Σ; Ξ; Γ ⊢ e ⇐ τ`)
 
-**Subsumption** is the sole bridge from synthesis to checking:
-
-```
-Σ;Ξ;Γ ⊢ e ⇒ τ'    ⊢ τ' ⪯ τ
-──────────────────────────── Sub
-Σ;Ξ;Γ ⊢ e ⇐ τ
-```
-
-### Synthesis
+### 7.1 Subsumption bridge and numeric literal adaptation
 
 ```
-────────────── S-Lit                 x : ∀ā.Q⇒τ ∈ Γ∪Σ   (Σ;Ξ ⊨ θQ)   θ=[ā↦τ̄]   (Σ;Ξ⊢τᵢ ok)
-Σ;Ξ;Γ ⊢ ℓ ⇒ ty(ℓ)                    ───────────────────────────────────────────────────── S-Var
-                                      Σ;Ξ;Γ ⊢ x ⇒ θτ
-
-Σ;Ξ;Γ ⊢ f ⇒ fn(τ₁,…,τₙ)->τ    (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)
-──────────────────────────────────────────────────── S-App
-Σ;Ξ;Γ ⊢ f(e₁,…,eₙ) ⇒ τ
-
-(Σ;Ξ;Γ ⊢ eᵢ ⇒ τᵢ)                    Σ;Ξ;Γ ⊢ e ⇒ τ    field f:τ_f ∈ τ
-──────────────────────────── S-Tup   ──────────────────────────────── S-Field
-Σ;Ξ;Γ ⊢ (e₁,…,eₙ) ⇒ (τ₁,…,τₙ)        Σ;Ξ;Γ ⊢ e.f ⇒ τ_f
-
-D::C : fn(τ̄)->D<σ̄> ∈ Σ    (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)        Σ;Ξ;Γ ⊢ e ⇒ (τ₀,…,τ_{n-1})   0 ≤ i < n
-─────────────────────────────────────────── S-Con   ───────────────────────────────────── S-TupleField
-Σ;Ξ;Γ ⊢ D::C(ē) ⇒ D<σ̄>                              Σ;Ξ;Γ ⊢ e.i ⇒ τᵢ
-
-Σ;Ξ;Γ ⊢ e ⇐ τ                        Σ;Ξ;Γ ⊢ e ⇒ τ
-──────────────────── S-Asc           ──────────────── S-Ref
-Σ;Ξ;Γ ⊢ (e:τ) ⇒ τ                    Σ;Ξ;Γ ⊢ &e ⇒ &τ
-
-Σ;Ξ;Γ ⊢ e ⇒ τ    e ▷ place (§10)     Σ;Ξ;Γ ⊢ e ⇒ &τ   (or &mut τ)
-──────────────────────────────── S-RefMut   ──────────────── S-Deref
-Σ;Ξ;Γ ⊢ &mut e ⇒ &mut τ   (requires mut(e))  Σ;Ξ;Γ ⊢ *e ⇒ τ
-
-method m of τ : fn(self,τ̄)->τ_r   (Σ;Ξ;Γ ⊢ eᵢ ⇐ τᵢ)
-────────────────────────────────────────────────── S-Method
-Σ;Ξ;Γ ⊢ e.m(ē) ⇒ τ_r        (auto-ref/deref §10)
-
-x:a ∈ Γ   (a:K) ∈ Ξ   I<σ̄> ∈ K   I has params b̄   (m : fn(self,τ̄)->τ_r) ∈ methodset(I)   (Σ;Ξ;Γ ⊢ eᵢ ⇐ [b̄↦σ̄]τᵢ)
-────────────────────────────────────────────────────────────────────────────────────────────────────────── S-MethodVar
-Σ;Ξ;Γ ⊢ x.m(ē) ⇒ [b̄↦σ̄]τ_r
+Σ; Ξ; Γ ⊢ e ⇒ τ'    Σ; Ξ ⊢ τ' ⪯ τ            ℓ ∈ {IntLit, FloatLit}    fits(ℓ, τ)
+───────────────────────────────── Sub         ──────────────────────────────────── C-NumLit
+Σ; Ξ; Γ ⊢ e ⇐ τ                               Σ; Ξ; Γ ⊢ ℓ ⇐ τ
 ```
 
-In `S-Method`, "method `m` of `τ`" ranges over the methods defined on `τ`'s own type (rei `impl T` methods and Go methods) — never methods contributed by an interface. Interface satisfaction is the structural relation `E-Iface` (§5), not method lookup. When the receiver is a **type variable** `a`, `S-MethodVar` instead resolves `m` through an interface named in a `where a: I<σ̄>` bound (`Ξ`), using `I`'s method set instantiated at `σ̄`; this is the static-dispatch counterpart and lowers to a call on the Go constrained type parameter. A method on a generic type may also introduce **its own** type variables beyond the owner's — a *generic method*. They are unbounded (a method has no `where` clause) and rigid in the body; a call instantiates them like any scheme (`S-Var`). It lowers to a free function carrying them (`CODEGEN.md` §3), so it has a Go representation. An **interface** method, however, may mention only the interface's own parameters (a Go interface method cannot be generic).
+An integer literal synthesizes `Int` by default (`S-Lit`) and checks directly against any integral width (`Int`, `Int8`..`Int64`, `Uint`, `Uint8`..`Uint64`, `Byte`) via `C-NumLit`. A float literal synthesizes `Float` by default and checks directly against `Float` or `Float32`.
 
-A method may also be called **on the type**, with its receiver as the first argument — uniform function call: `D::m(e, ē)` is typed exactly as `e.m(ē)` (the receiver `e` is checked against `D`, a `&mut self` method requires it to be a mutable place), and an associated function `D::f(ē)` is the no-receiver case of the same form. Both reach the same core node (`ELABORATION.md` §3.7).
-
-A block synthesizes from its result expression after threading its statements (§8):
+### 7.2 Synthesis rules
 
 ```
-Σ;Ξ;Γ ⊢ s̄ ⊣ Γ'      Σ;Ξ;Γ' ⊢ e ⇒ τ
-────────────────────────────────────── S-Block
-Σ;Ξ;Γ ⊢ { s̄ ; e } ⇒ τ
+────────────────────── S-Lit          x : ∀ā. Q ⇒ τ ∈ Γ ∪ Σ    θ = [ā ↦ τ̄]    (Σ; Ξ ⊨ θQ)
+Σ; Ξ; Γ ⊢ ℓ ⇒ defaultTy(ℓ)            ─────────────────────────────────────────────────── S-Var
+                                      Σ; Ξ; Γ ⊢ x ⇒ θτ
+
+Σ; Ξ; Γ ⊢ e_f ⇒ fn(τ₁,…,τₙ)->τ_r    (Σ; Ξ; Γ ⊢ eᵢ ⇐ τᵢ)
+──────────────────────────────────────────────────────── S-App
+Σ; Ξ; Γ ⊢ e_f(e₁,…,eₙ) ⇒ τ_r
+
+(Σ; Ξ; Γ ⊢ eᵢ ⇒ τᵢ)                   Σ; Ξ; Γ ⊢ e ⇒ τ   deref(τ) = D<σ̄>   (f : τ_f) ∈ fields(D<σ̄>)
+───────────────────────────── S-Tup   ──────────────────────────────────────────────────────────── S-Field
+Σ; Ξ; Γ ⊢ (e₁,…,eₙ) ⇒ (τ₁,…,τₙ)       Σ; Ξ; Γ ⊢ e.f ⇒ τ_f
+
+Σ; Ξ; Γ ⊢ e ⇒ τ   deref(τ) = (τ₀,…,τ_{n-1})   0 ≤ i < n
+─────────────────────────────────────────────────────── S-TupleField
+Σ; Ξ; Γ ⊢ e.i ⇒ τᵢ
+
+Σ; Ξ; Γ ⊢ e ⇒ τ   deref(τ) = Slice<τ_e>   Σ; Ξ; Γ ⊢ e_i ⇐ Int
+───────────────────────────────────────────────────────────── S-IndexSlice
+Σ; Ξ; Γ ⊢ e[e_i] ⇒ τ_e
+
+Σ; Ξ; Γ ⊢ e ⇒ τ   deref(τ) = Map<τ_k, τ_v>   Σ; Ξ; Γ ⊢ e_k ⇐ τ_k
+──────────────────────────────────────────────────────────────── S-IndexMap
+Σ; Ξ; Γ ⊢ e[e_k] ⇒ τ_v
+
+Σ; Ξ; Γ ⊢ e ⇒ τ   deref(τ) = Slice<τ_e>   (Σ; Ξ; Γ ⊢ e_lo ⇐ Int)   (Σ; Ξ; Γ ⊢ e_hi ⇐ Int)
+───────────────────────────────────────────────────────────────────────────────────────── S-RangeSlice
+Σ; Ξ; Γ ⊢ e[e_lo? ..(=)? e_hi?] ⇒ Slice<τ_e>
+
+Σ; Ξ ⊢ τ ok   Σ; Ξ; Γ ⊢ e ⇐ τ          Σ; Ξ; Γ ⊢ e ⇐ Dynamic   Σ; Ξ ⊢ τ ok
+───────────────────────────── S-Asc    ─────────────────────────────────── S-Downcast
+Σ; Ξ; Γ ⊢ (e : τ) ⇒ τ                  Σ; Ξ; Γ ⊢ as<τ>(e) ⇒ Option<τ>
+
+Σ; Ξ; Γ ⊢ e ⇒ τ                        Σ; Ξ; Γ ⊢ e ⇒ τ   Γ ⊢ mutPlace(e)    Σ; Ξ; Γ ⊢ e ⇒ &μ τ
+─────────────────── S-Ref              ───────────────────────────────── S-RefMut  ────────────── S-Deref
+Σ; Ξ; Γ ⊢ &e ⇒ &τ                      Σ; Ξ; Γ ⊢ &mut e ⇒ &mut τ                   Σ; Ξ; Γ ⊢ *e ⇒ τ
 ```
 
-### Checking (the forms synthesis cannot do alone)
+### 7.3 Operators
+
+Binary operators synthesize their operand type symmetrically (when either operand is a numeric literal, it checks against the other operand's synthesized type):
+
+- **Arithmetic (`+`, `-`, `*`, `/`, `%`) and unary `-`:** Require a concrete numeric type (`IsIntegral(τ) ∨ IsFloating(τ)`), returning `τ`. Type variables are rejected.
+- **Bitwise and shift (`&`, `|`, `^`, `<<`, `>>`):** Require a concrete integral type (`IsIntegral(τ)`), returning `τ`. Type variables are rejected.
+- **Equality (`==`, `!=`):** Unify operands to `τ`, record capability obligation `Σ; Ξ ⊨ τ : Comparable`, and return `Bool`.
+- **Relational (`<`, `<=`, `>`, `>=`):** Unify operands to `τ`, record capability obligation `Σ; Ξ ⊨ τ : Ord`, and return `Bool`.
+- **Logical (`&&`, `||`) and unary `!`:** Check operands against `Bool` and return `Bool`.
+
+### 7.4 Methods, associated functions, and UFCS
+
+- **Instance dispatch (`e.m(ē)`):** Strips at most one reference layer from `e`'s type (`base = deref(ty(e))`):
+  1. When `base` is a concrete record or ADT `D<σ̄>`, resolves `m` in `D`'s `impl` table. If `m` declares `&mut self` and `ty(e)` is a non-reference value, `e` must satisfy `mutPlace(e)` (§10). Substitutes `[ā ↦ σ̄]` for `D`'s parameters and instantiates any method-own type parameters `b̄` with fresh unification variables.
+  2. When `base` is an interface `I<σ̄>`, resolves `m` in `methodset(I<σ̄>)`.
+  3. When `base` is a rigid type variable `a`, resolves `m` in the instantiated method set of an interface bound `I<σ̄> ∈ Ξ(a)`.
+  4. When `base` is a foreign Go type `pkg::T`, resolves `m` in `pkg::T`'s surfaced method table (`FFI.md` §3.2).
+- **Static member scheme (`D::m`):** For an `impl` member `m` on `D<ā>` (with owner bounds `Q_D` and method-own unbounded parameters `b̄`):
+  - Associated function (`RecvNone`): `∀ā, b̄. Q_D ⇒ fn(τ̄) -> τ_r`.
+  - Instance method with `self` or `&self`: `∀ā, b̄. Q_D ⇒ fn(D<ā>, τ̄) -> τ_r`.
+  - Instance method with `&mut self`: `∀ā, b̄. Q_D ⇒ fn(&mut D<ā>, τ̄) -> τ_r`.
+  Both static calls `D::m(ē)` (UFCS) and first-class member values `D::m` instantiate this scheme directly.
+
+### 7.5 Checking rules (`⇐`)
 
 ```
-Σ;Ξ; Γ, x̄:(τ̄,imm) ⊢ e ⇐ τ_r                       D is the ADT of `.C`   D::C:fn(τ̄)->D<σ̄>   (⊢eᵢ⇐τᵢ)
-────────────────────────────────── C-Lam          ──────────────────────────────────────────────── C-DotCon
-Σ;Ξ;Γ ⊢ |x̄| e ⇐ fn(τ̄)->τ_r                        Σ;Ξ;Γ ⊢ .C(ē) ⇐ D<σ̄>
+Σ; Ξ; Γ, p̄:τ̄ ⊢ e ⇐ τ_r                            D::C : fn(τ̄) -> D<σ̄>    (Σ; Ξ; Γ ⊢ eᵢ ⇐ τᵢ)
+───────────────────────────────── C-Lam           ──────────────────────────────────────────── C-DotCon
+Σ; Ξ; Γ ⊢ |p̄| e ⇐ fn(τ̄) -> τ_r                    Σ; Ξ; Γ ⊢ .C(ē) ⇐ D<σ̄>
 
-Σ;Ξ;Γ ⊢ e₁ ⇐ Bool   Σ;Ξ;Γ ⊢ e₂ ⇐ τ   Σ;Ξ;Γ ⊢ e₃ ⇐ τ          (Σ;Ξ;Γ ⊢ eᵢ ⇐ τ)
-──────────────────────────────────────────────────── C-If      ──────────────────── C-Slice
-Σ;Ξ;Γ ⊢ if e₁ {e₂} else {e₃} ⇐ τ                              Σ;Ξ;Γ ⊢ [ē] ⇐ Slice<τ>
+Σ; Ξ; Γ ⊢ e_c ⇐ Bool   Σ; Ξ; Γ ⊢ b_t ⇐ τ   Σ; Ξ; Γ ⊢ e_e ⇐ τ
+───────────────────────────────────────────────────────────── C-If
+Σ; Ξ; Γ ⊢ if e_c b_t else e_e ⇐ τ
 
-Σ;Ξ;Γ ⊢ e ⇒ τ_s   (Σ;Ξ ⊢ pᵢ ⇐ τ_s ⊣ Γᵢ)   (Σ;Ξ;Γ,Γᵢ ⊢ eᵢ ⇐ τ)   exhaustive(τ_s, p̄)   (§9)
-──────────────────────────────────────────────────────────────────────────────────────── C-Match
-Σ;Ξ;Γ ⊢ match e { p̄ -> ē } ⇐ τ
+(Σ; Ξ; Γ ⊢ eᵢ ⇐ τ)   (Σ; Ξ; Γ ⊢ e_tail ⇐ Slice<τ>)?
+─────────────────────────────────────────────────── C-Slice
+Σ; Ξ; Γ ⊢ [ē, ..e_tail?] ⇐ Slice<τ>
+
+Σ; Ξ; Γ ⊢ e_s ⇒ τ_s   (Σ; Ξ ⊢ pᵢ ⇐ τ_s ⊣ Γᵢ)   (Σ; Ξ; Γ, Γᵢ ⊢ gᵢ ⇐ Bool)?
+(Σ; Ξ; Γ, Γᵢ ⊢ eᵢ ⇐ τ)   Σ ⊢ exhaustive(τ_s, arms)
+────────────────────────────────────────────────────────────────────────── C-Match
+Σ; Ξ; Γ ⊢ match e_s { p̄ if ḡ? -> ē } ⇐ τ
 ```
 
-An `if` with no `else` is `if e₁ {e₂} else {()}` (`ELABORATION.md` §3.5), so `C-If` types it only at `Unit`.
-
-Record literal and record update check field-wise against `D`'s declared field types (congruence; omitted). A **record-form** constructor `D::C { f: e, … }` checks the same way against the variant's labelled fields — every declared field present exactly once — while a **positional** variant uses `D::C(ē)`, checked by arity (`S-Con`). Using the wrong form (a `{…}` payload on a positional variant, or `(…)` on a record variant) is a static error. **Ambiguity is a static error, not a default:** if a checking-only form appears where no expected type is available (for example a bare `.C`, or `None` with no expected type), the program is **ill-typed** — there is no rule that types it.
+- **Closures:** When every parameter carries an explicit `: τᵢ` annotation, a closure also synthesizes `fn(τ̄) -> τ_r`; unannotated closure parameters require an expected `fn` type (`C-Lam`).
+- **Constructors and records:** Positional variants require `C(ē)` matching arity; record variants `C { f: e, … }` and record literals `D { f: e, … }` require every declared field exactly once (except foreign Go structs, where omitted fields zero-initialize; `FFI.md` §3.1). Unapplied payload constructors `D::C` synthesize `fn(τ̄) -> D<σ̄>`. Contextual `.C` requires an expected ADT type (`C-DotCon`).
+- **Conditional without `else`:** `if e_c b_t` unifies the expected type with `Unit` and checks `b_t ⇐ Unit`.
 
 ---
 
-## 8. Statements  `Σ;Ξ;Γ ⊢ s ⊣ Γ'`
+## 8. Statements and blocks (`Σ; Ξ; Γ ⊢ s ⊣ Γ'`)
 
 ```
-Σ;Ξ;Γ ⊢ e ⇒ τ    Σ;Ξ ⊢ p ⇐ τ ⊣ Γ_p             Σ;Ξ;Γ ⊢ e ⇒ τ
-──────────────────────────────────── Let       ────────────────────────────── LetMut
-Σ;Ξ;Γ ⊢ (let p = e) ⊣ Γ ⊕ Γ_p                  Σ;Ξ;Γ ⊢ (let mut x = e) ⊣ Γ ⊕ {x:(τ,mut)}
+Σ; Ξ; Γ ⊢ e ⇒ τ    Σ; Ξ ⊢ p ⇐ τ ⊣ Γ_p             Σ; Ξ; Γ ⊢ e ⇒ τ
+───────────────────────────────────── Let         ─────────────────────────────────── LetMut
+Σ; Ξ; Γ ⊢ (let p = e) ⊣ Γ ⊕ Γ_p                   Σ; Ξ; Γ ⊢ (let mut x = e) ⊣ Γ ⊕ {x:(τ, mut)}
 
-Σ;Γ ⊢ lv ▷ place    mut(lv)    Σ;Ξ;Γ ⊢ e ⇐ ty(lv)
-──────────────────────────────────────────────── Assign
-Σ;Ξ;Γ ⊢ (lv = e) ⊣ Γ
+Γ ⊢ mutPlace(lv)    Σ; Ξ; Γ ⊢ lv ⇒ τ    Σ; Ξ; Γ ⊢ e ⇐ τ
+─────────────────────────────────────────────────────── Assign
+Σ; Ξ; Γ ⊢ (lv = e) ⊣ Γ
 ```
 
-`Γ ⊕ Γ_p` is update-with-shadowing: a later binding **shadows** an earlier one (the same name is allowed, possibly at a different type). Bindings introduced by `let` are `imm`. A `let` with an annotation, `let p : τ = e`, checks `e ⇐ τ` in place of the synthesis premise. `use` and `op=` reduce to the above by elaboration.
+- Annotated `let p : τ = e` checks `e ⇐ τ` in place of synthesis.
+- `Γ ⊕ Γ'` updates `Γ` with lexical shadowing: re-declaring an in-scope name introduces a fresh independent binding that may have any type.
+- A `Block` opens a nested lexical scope, threads its statements sequentially, and produces either its final un-terminated expression's type (`HasValue == true`) or `Unit` (`HasValue == false`).
 
 ---
 
 ## 9. Patterns and exhaustiveness
 
-### 9.1 Pattern typing  `Σ;Ξ ⊢ p ⇐ τ ⊣ Γ'`
+### 9.1 Pattern typing (`Σ; Ξ ⊢ p ⇐ τ ⊣ Γ_p`)
 
-```
-─────────────────── P-Wild        ───────────────── P-Var        ty(ℓ)=τ
-Σ;Ξ ⊢ _ ⇐ τ ⊣ ∅                   Σ;Ξ ⊢ x ⇐ τ ⊣ {x:(τ,imm)}      ───────────────── P-Lit
-                                                                  Σ;Ξ ⊢ ℓ ⇐ τ ⊣ ∅
+- **Wildcard (`_`)**: binds `∅` at any `τ`.
+- **Variable (`x`)**: binds `{x : (τ, imm)}`.
+- **Literal (`ℓ`)**: unifies `τ` with `ty(ℓ)` and binds `∅`.
+- **As-pattern (`x @ p`)**: checks `p ⇐ τ ⊣ Γ_p` and binds `Γ_p ⊕ {x : (τ, imm)}`.
+- **Or-pattern (`p₁ | … | pₙ`)**: checks each `pᵢ ⇐ τ ⊣ Γᵢ` and requires identical variable domain across all `Γᵢ` with unifying types.
+- **Tuple (`(p₁, …, pₙ)`)**: requires `τ = (τ₁, …, τₙ)` and checks element-wise.
+- **Constructor (`ConPat`)**: requires `τ = D<σ̄>`, checks positional or record-form sub-patterns against the instantiated variant fields, and resolves `ConRef`.
+- **Record (`{ f, g: p }`)**: requires `τ = D<σ̄>` (a record), binding punned `f` directly and checking `p` against `g`'s instantiated field type; omitted fields act as wildcards.
+- **Slice (`[p₁, …, pₖ, ..rest?]`)**: unifies `τ` with `Slice<τ_e>`, checks each `pᵢ ⇐ τ_e`, and binds `rest : (Slice<τ_e>, imm)` when named.
 
-D::C : fn(τ̄)->D<σ̄>    (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)          (Σ;Ξ ⊢ pᵢ ⇐ τᵢ ⊣ Γᵢ)
-──────────────────────────────────────── P-Con      ──────────────────────────── P-Tup
-Σ;Ξ ⊢ D::C(p̄) ⇐ D<σ̄> ⊣ ⋃Γᵢ                          Σ;Ξ ⊢ (p̄) ⇐ (τ̄) ⊣ ⋃Γᵢ
+### 9.2 Deferred Maranget exhaustiveness and usefulness
 
-Σ;Ξ ⊢ p ⇐ τ ⊣ Γ_p                                  Σ;Ξ ⊢ p₁ ⇐ τ ⊣ Γ   Σ;Ξ ⊢ p₂ ⇐ τ ⊣ Γ
-──────────────────────────── P-As                  ──────────────────────────────────── P-Or
-Σ;Ξ ⊢ x@p ⇐ τ ⊣ Γ_p ⊕ {x:(τ,imm)}                  Σ;Ξ ⊢ p₁|p₂ ⇐ τ ⊣ Γ      (same Γ both)
-```
+Exhaustiveness obligations are recorded at each `match` and discharged once the enclosing function or method body finishes unification, ensuring scrutinee metavariables have resolved to concrete type constructors (an unsolved scrutinee metavariable is a static error).
 
-A contextual `.C(p̄)` resolves `D` from the scrutinee type `τ`. A **record-form** constructor pattern `D::C { f̄ }` and a plain **record pattern** `{ f̄ }` match field-wise by label (the record analogue of `P-Con`); field-punning `{ f }` binds `f` to that field. `P-Or` requires **identical** binding sets and types on both sides. `_` binds nothing and may repeat; the `x` binders within one pattern must be distinct.
+Using Maranget's usefulness predicate `U(P, q)` over normalized pattern matrices (where guarded arms `p if g` are excluded from coverage):
 
-### 9.2 Exhaustiveness  `Σ ⊢ exhaustive(τ, p̄)`
-
-Defined via Maranget usefulness: `p̄` is exhaustive at `τ` iff the wildcard `_` is **not** useful against the matrix `[p̄]`. Concretely:
-
-- `τ` an ADT `D`: exhaustive iff every constructor of `D` is covered (recursively in its fields), **or** some `pᵢ` is `_`/`x`.
-- `τ = Bool`: `true` and `false` are both covered, or a wildcard is present.
-- `τ ∈ {Int, Float, String, Byte}`: a wildcard/`x` arm is required (infinite domain).
-- `τ` an interface: the implementer set is open, so a wildcard/`x` arm is required.
-- A guarded arm (`p if g`) does **not** count toward coverage.
-
-A non-exhaustive `match` is **ill-typed**. (Code generation still emits a `default: panic` arm to satisfy Go, but that arm is proven unreachable here; see `CODEGEN.md` §4, §7.)
-
-Exhaustiveness is decided on this representation, not on core: it is a condition on what was written, and `C-Match` is where it is required.
+1. **Exhaustiveness (error):** `match` is exhaustive iff `U(P, [_])` is false:
+   - **ADTs:** finite constructor set consisting of all variants of `D` (recursively specialized over variant fields).
+   - **Records and tuples:** single-constructor product types specialized over their fields/elements.
+   - **`Bool`:** finite constructor set `{true, false}`.
+   - **Scalars (`Int*`, `Uint*`, `Float*`, `String`, `Byte`), `Slice`, `Map`, `Chan`, interfaces, `Dynamic`:** open/infinite domains requiring an unguarded wildcard, variable binder, or `[..rest]` arm.
+2. **Redundancy (warning):** Each unguarded arm `rᵢ` is tested against prior unguarded arms `P_{<i}`; if `U(P_{<i}, rᵢ)` is false, the compiler emits an unreachable-arm warning.
 
 ---
 
-## 10. Places and mutability
+## 10. Places and mutability (`mutPlace`)
 
-```
-x:(τ,μ) ∈ Γ                     Σ;Γ ⊢ lv ▷ place   field f of ty(lv)        Σ;Γ ⊢ lv ▷ place   ty(lv)=&mut τ
-──────────── Pl-Var             ─────────────────────────────────── Pl-Fld  ───────────────────────────────── Pl-Deref
-Σ;Γ ⊢ x ▷ place                 Σ;Γ ⊢ lv.f ▷ place                          Σ;Γ ⊢ *lv ▷ place
-```
+An expression `lv` is a **place**, and is **mutable** (`mutPlace(lv)`), inductively as follows:
 
-`Pl-Fld` covers positional projection `lv.i` and indexing `lv[e]` alike. A positional projection is therefore a place — `&mut t.0` is well-formed — even though `SYNTAX.md` §9.3's `LValue` does not admit one as an assignment target.
+- **Variable (`x`):** a place iff `x ∈ Γ`; mutable iff `Γ(x) = (_, mut)`.
+- **Dereference (`*e`):** a place when `ty(e) = &μ τ`; mutable iff `μ = mut`.
+- **Projection (`e.f`, `e.i`, `e[idx]`, `e[lo..hi]`):**
+  - When `ty(e) = &μ τ` (implicit auto-dereference), `e.f` / `e.i` / `e[idx]` / `e[lo..hi]` is a place, and is mutable iff `μ = mut`.
+  - Otherwise, it is a place iff `e` is a place, and is mutable iff `mutPlace(e)`.
 
-`mut(lv)` holds iff: `lv = x` and `x:(_,mut) ∈ Γ`; or `lv = lv'.f` / `lv'.i` / `lv'[e]` and `mut(lv')`; or `lv = *lv'` and `ty(lv') = &mut τ`. Writing through a `&τ` (`Pl-Deref` with a shared reference) does **not** satisfy `mut`. `&mut e` (`S-RefMut`) requires `mut(e)`. A method with a `&mut self` receiver requires the receiver to be a `mut` place (auto-`&mut`).
+Syntactic assignment (`lv = e`, `SYNTAX.md` §9.3) additionally restricts `lv` to `*? ident (.ident | [expr])*` (excluding tuple components `.0` and range slices `e[lo..hi]`), whereas `&mut e` accepts any mutable place including `&mut t.0` and `&mut s[lo..hi]`.
 
-> **Note.** No aliasing or exclusivity is required: several `&mut` to one cell may coexist. This is deliberate; the language enforces mutability but not exclusivity.
-
-Go has no immutable reference, so this discipline is rei's alone: a write Go would accept is rejected here, and nowhere later (`CORE_IR.md` §3.1, invariant 5).
+> **Note.** rei enforces **mutability control** without aliasing exclusivity: multiple `&mut τ` references to the same underlying allocation may coexist.
 
 ---
 
-## 11. Declarations and programs
+## 11. Declarations and package checking
 
-Σ is built in **pass 1** (collect all type/ADT/interface/`impl`/`derive` declarations and run `derive` to populate the method table); typing is **pass 2**. Σ collects the declarations of the **package** being checked — all `.rei` files of its directory share one Σ — together with the surfaced interfaces of imported packages; module/package structure, the three visibility tiers, and qualified-name (`::`) resolution are specified in `MODULES.md`, and the surfacing of an imported **Go** package in `FFI.md` §2.
+Package checking proceeds in two passes across all `.rei` files in the package directory (`MODULES.md` §4):
 
-```
-Ξ = bounds(where)    (Σ;Ξ ⊢ τᵢ ok)    Σ;Ξ ⊢ τ_r ok    Σ;Ξ; {xᵢ:(τᵢ,imm)} ⊢ body ⇐ τ_r
-──────────────────────────────────────────────────────────────────────────────────── D-Fn
-Σ ⊢ (fn f(x̄:τ̄) -> τ_r where Q { body })  ok           where Ξ = vars(τ̄,τ_r) with bounds Q
-```
-
-`D-Fn` is where **mandatory annotations** bite: `τ̄` and `τ_r` are given (the scheme is not inferred), the body is *checked* against `τ_r` with the parameters **rigid**, and every type that appears must be `ok` — so an undeclared capability surfaces as a failed `WF`/`⊨` obligation that names the missing `where`. `impl D<ā>` is `ok` iff `D` is declared in the current module and each method is well-formed: a unique name and a valid receiver. A method's signature may mention `ā` (the owner's type parameters), concrete types, **and** type variables of its own — a *generic method*. Inside each body the owner's declared bounds `Q_D` are in scope, together with the method's own type variables, **unbounded**, as additional rigid parameters (`Ξ = (ā : Q_D), (b̄ : ∅)`); a method declares no `where` clause, so it adds no bounds. An `interface I<b̄>: J̄ { … }` is `ok` iff its method signatures mention only `b̄` (an interface method cannot be generic), every embedded `J̄` is an interface, and embedding is acyclic. A program is `ok` iff Σ is coherent (no duplicate constructor, and at most one method of a given name per type — counting embedded methods) and every declaration is `ok`.
+1. **Pass 1 (Signature collection `Σ`):** Collects sibling `pub` surfaces, resolves `using` aliases and facade re-exports, collects records, ADTs, `derive` clauses, interfaces, `impl` method tables, and top-level function schemes, and validates constraint names, `derive(Ord)` field obligations, and forward type references.
+2. **Pass 2 (Body checking):**
+   - **Functions (`FnDecl`):** Type variables occurring in parameter types, result type, and `where` bounds become rigid variables in `Ξ`. Parameters bind as `imm` in `Γ`. The body checks against `τ_r`, followed by discharging accumulated capability obligations (`⊨`) and exhaustiveness obligations.
+   - **Methods (`ImplDecl`):** Owner type parameters bind with the owner's `where` bounds in `Ξ`; method-own type parameters bind unbounded in `Ξ`. For record methods, `self` binds at `D<ā>`, `&D<ā>`, or `&mut D<ā>` per receiver kind; for ADT methods, `self` binds at the sealed interface value `D<ā>`.
+   - **Interfaces (`InterfaceDecl`):** Validates that every embedded constraint names a known interface and that the embedding graph is acyclic.
 
 ---
 
 ## 12. Algorithmic realization (non-normative)
 
-> **Note.** The declarative rules above are realized by: **instantiating** schemes with fresh unification variables at `S-Var`; **unifying** at `Sub`/`C-Refl` (occurs-checked, first-order), with `C-Iface` realized by the structural method-set check rather than unification; and pushing expected types in the `⇐` rules (bidirectional). There is **no generalization** step — schemes come only from `D-Fn` annotations and locals are monomorphic — so there is no value restriction. Bound obligations (`⊨`) are collected during `WF`/`S-Var` and discharged against `Ξ`/Σ.
+> **Note.** Polymorphism is rank-1 and top-level: schemes arise solely from annotated declarations, and local `let` bindings remain monomorphic (requiring zero let-generalization or value restriction). Instantiation (`S-Var`, static members, generic methods) replaces quantified variables with fresh union-find metavariables (`Meta`) and queues capability obligations, solved by occurs-checked first-order Robinson unification and discharged at the end of the enclosing declaration body.
 
 ---
 
-## 13. What well-typedness guarantees
+## 13. Soundness guarantees
 
-Let `⟦·⟧` be the translation of `CODEGEN.md`. A program this document accepts is intended to satisfy:
+For every program `P` accepted by `⊢ P ok`, translation `⟦elaborate(P)⟧` (`CODEGEN.md`) guarantees:
 
-1. **Type preservation / Go-typeability.** If `⊢ P ok` then `⟦P⟧` is a well-typed Go program.
-2. **Match totality.** If `Σ ⊢ exhaustive(τ, p̄)`, the `default: panic` arm of the emitted type-switch is dynamically unreachable.
-3. **No rei-nil-dereference.** No dereference originating in well-typed rei evaluates a nil pointer; all nil ingress is confined to the FFI shims, which return `Option`/`Result` (`FFI.md` §4).
-
-These are what the type system buys, and they are the same three properties `CODEGEN.md` §6 states as properties of the translation.
+1. **Go type preservation:** `⟦elaborate(P)⟧` is a valid, type-correct Go 1.27 program.
+2. **Match totality:** No `default: panic("unreachable: non-exhaustive match")` emitted for an exhaustive `match` is reachable at runtime.
+3. **Absence of rei-originated nil dereferences:** Every reference `&τ` / `&mut τ` points to a live allocation, and every nilable Go value entering through FFI is wrapped in `Option` (`FFI.md` §1, §4).
+4. **Immutable reference integrity:** Writes through shared `&τ` references or immutable `let` bindings are rejected statically (`CORE_IR.md` §3.1).

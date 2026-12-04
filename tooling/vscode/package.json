@@ -46,7 +46,7 @@
         "rei.server.path": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Path to the Rei language server (`reilsp`) binary. Absolute, or relative to the first workspace folder. When empty, the bundled/relative default (`bin/reilsp` at the repo root) is used. Build the server with: `go build -o bin/reilsp ./lsp/cmd/reilsp`."
+          "markdownDescription": "Path to the Rei language server (`reilsp`) binary. Absolute, or relative to the first workspace folder. When empty, the bundled/relative default (`bin/reilsp` at the repo root) is used. Build the server with: `go build -o bin/reilsp ./tooling/lsp/cmd/reilsp`."
         }
       }
     }

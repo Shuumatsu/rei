@@ -1,91 +1,103 @@
 # rei — the surface IR
 
-> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **surface IR**: the abstract syntax of rei as written. It specifies **rei v1**.
+> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **surface IR** (`rei.dev/surface`): the positioned abstract syntax of a rei source file as written. It specifies **rei v1**.
 >
 > Passages marked **Note** are non-normative. Everything outside `docs/spec/` is non-normative; where such a document disagrees with this specification, this specification governs.
 
-rei has two abstract syntaxes, and the language is defined across both:
+rei separates syntactic representation from semantic calculus across two intermediate representations:
 
 ```
-source ──parse──▶ surface IR ──elaborate──▶ core IR ──translate──▶ Go
-                  SURFACE_IR.md (this)      CORE_IR.md
+source ──parse──▶ surface IR ──elaborate(⇝)──▶ core IR ──translate(⟦·⟧)──▶ Go
+                  SURFACE_IR.md                CORE_IR.md
 ```
 
-They divide one job:
-
-| | surface IR | core IR |
+| Property | Surface IR (`rei.dev/surface`) | Core IR (`rei.dev/core`) |
 |---|---|---|
-| **Holds** | **what was written** | **what it means** |
-| Sugar | all of it | none (`CORE_IR.md` §1.5) |
-| Types | *syntax*, unresolved (§1.2) | the solved semantic type language (`CORE_IR.md` §2) |
-| Well-formedness | the grammar, plus §3 | a typing judgment (`CORE_IR.md` §3) |
-
-The surface IR is where a rei program still has the shape its author gave it: `pkg::item` is a path rather than a projection, `|>` is a pipe rather than the call it becomes, `.C` has no owning type yet. Everything the language distinguishes syntactically survives here, and `ELABORATION.md` says what each becomes.
-
----
-
-## 1. The tree is the image of the grammar
-
-**The tree has one node per production of `SYNTAX.md` §9, named after that production, with one field per element the production admits.** A form the grammar accepts has a node; a form it rejects has none; adding a production adds a node in the same change.
-
-A production's **alternatives** are one node, discriminated by a field: `IfExpr` covers both the condition and the `if let` form, and a member access covers both `::` and `.`, because `SYNTAX.md` §9 factors each as one production. Two distinct productions are two nodes, and a shape the grammar does not derive has no node.
-
-### 1.1 Relation to the abstract syntax of `TYPING.md` §2
-
-`TYPING.md` §2 is a *reading* of this tree: the forms the typing rules quantify over, with every distinction no typing rule mentions dropped — grouping, doc comments, the `::`/`.` flag, and the written form of a constructor. The three descriptions are layered, each losing what the next has no use for:
-
-```
-SYNTAX.md §9          concrete syntax   — what the parser accepts
-SURFACE_IR.md (this)  the tree          — §9's productions, plus §2's fidelity fields
-TYPING.md §2          abstract syntax   — the tree, minus what no typing rule mentions
-```
-
-### 1.2 Types in the tree are syntax
-
-A type here is an unresolved **type expression** — a name with arguments, a type variable, a reference, a function type, a tuple — mirroring `SYNTAX.md` §9.2. `Mod::Name<args>` is a name that *resolves* to a type; module qualification and alias expansion are pending; a type variable is an identifier rather than a bound parameter.
-
-Core instead annotates every node with the solved semantic type and carries no type syntax (`CORE_IR.md` §2.2). Resolution from the one to the other is checking (`TYPING.md` §4), and it is not reversible, which is why it happens after this tree and not during parsing.
+| **Role** | **Syntactic fidelity** — what the author wrote | **Semantic uniformity** — resolved meaning |
+| **Sugar** | Preserved (`\|>`, `$`, `use`, `if let`, `op=`, puns, `.C`) | Eliminated (`CORE_IR.md` §1.5) |
+| **Types** | Unresolved syntactic type expressions (§1.2) | Solved immutable types (`rei.dev/types`, `CORE_IR.md` §2) |
+| **Positions** | Byte-offset spans `[Start, End)` on every node (§2.1) | Position-free |
+| **Consumers** | `typecheck`, `elaborate`, `reilsp` (hover, symbols, semantic tokens) | `core.Lint`, `codegen` |
 
 ---
 
-## 2. What every node carries beyond the grammar
+## 1. Node inventory
 
-### 2.1 Source extents
+Every node in `rei.dev/surface` corresponds to a grammar production of `SYNTAX.md` §9.
 
-Every node carries the source extent it covers. A node's extent contains the extents of all its children, and a sequence field's extents are non-decreasing. This is the only representation in the pipeline that is positioned, which is why every diagnostic a rei program can provoke is reported against this one: a message names `f $ x`, not its expansion.
+### 1.1 Module and declarations
+
+| Node | Fields | Production (`SYNTAX.md` §9.1) |
+|---|---|---|
+| `Module` | `Imports []*Import`, `Decls []Decl` | `Module` |
+| `Import` | `Path string`, `Alias string` | `Import` (`Path` retains literal quotes; `Alias == ""` when omitted) |
+| `FnDecl` | `Doc`, `Pub`, `Name`, `Params []*Param`, `Result Type`, `Where []*Bound`, `Body *Block` | `FnDecl` |
+| `TypeDecl` | `Doc`, `Pub`, `Name`, `Params []string`, `Where []*Bound`, `Body TypeBody`, `Derives []string` | `TypeDecl` |
+| `UsingDecl` | `Doc`, `Pub`, `Name`, `Params []string`, `Type Type`, `Value Expr` | `UsingDecl` (type alias when `Type != nil`; value re-export when `Value != nil`) |
+| `InterfaceDecl` | `Doc`, `Pub`, `Name`, `Params []string`, `Embeds []Type`, `Methods []*MethodSig` | `InterfaceDecl` |
+| `ImplDecl` | `Doc`, `Type *TypeName`, `Params []string`, `Methods []*Method` | `ImplDecl` |
+
+Supporting signature structures: `TypeName{Module, Name}`, `Bound{Var, Constraints []Type}`, `Param{Name, Type}`, `Field{Name, Type}`, `MethodSig{Name, Recv, Params, Result}`, `Method{Pub, Name, Recv, Params, Result, Body}`, and `Receiver ∈ {RecvNone, RecvValue, RecvRef, RecvRefMut}`.
+
+`TypeBody` has three variants:
+- `SumBody{Variants []*Variant}` with `Variant{Name, Fields []*Field, IsRecord bool}`
+- `RecordBody{Fields []*Field}`
+- `AliasBody{Type Type}` (the nominal `type Name = Type` production)
+
+### 1.2 Syntactic type expressions
+
+Types in the surface IR are unresolved syntax (`SYNTAX.md` §9.2):
+
+| Node | Fields | Meaning prior to resolution |
+|---|---|---|
+| `NamedType` | `Module string`, `Name string`, `Args []Type` | `Name<Args>` or `mod::Name<Args>` (qualification and alias expansion pending) |
+| `VarType` | `Name string` | Type variable `a` |
+| `RefType` | `Mut bool`, `Elem Type` | `&T` or `&mut T` |
+| `FnType` | `Params []Type`, `Result Type` | `fn(T₁, …) -> R` |
+| `TupleType` | `Elems []Type` | `(T₁, …)` (`len(Elems) ≥ 1`; parenthesized `(T)` unwraps directly to `T`) |
+
+### 1.3 Statements, blocks, patterns, and expressions
+
+`Block{Stmts []Stmt, HasValue bool}` implements both `Stmt` and `Expr`. `HasValue` is `true` iff the block ends with an `ExprStmt` without a trailing `;`.
+
+- **Statements (`Stmt`):** `LetStmt{Mut, Pat, Type, Init}`, `UseStmt{Pats, Call}`, `AssignStmt{LValue, Op, Value}`, `ExprStmt{X}`, `Block`.
+- **Patterns (`Pattern`):** `WildcardPat`, `LitPat{Kind, Lit}`, `BindPat{Name}`, `ConPat{Con ConPath, Args []Pattern, Fields []*FieldPat}`, `RecordPat{Fields []*FieldPat}`, `TuplePat{Elems}`, `SlicePat{Elems, HasRest, Rest}`, `OrPat{Alts}`, `AsPat{Name, Pat}`, with `ConPath{Type *TypeName, Name, Leading}` and `FieldPat{Name, Pat}`.
+- **Expressions (`Expr`):** `Ident{Name}`, `Literal{Kind, Lit}`, `Paren{X}`, `Ascription{X, Type}`, `Downcast{Type, X}`, `TupleLit{Elems}`, `SliceLit{Elems, HasTail, Tail}`, `Unary{Op, Mut, X}`, `Binary{Op, Left, Right}`, `Pipe{Left, Right}`, `Call{Fn, Args}`, `Index{Recv, Index}`, `SliceExpr{Recv, Low, High, Inclusive}`, `FieldAccess{Recv, Name, Path}`, `TupleField{Recv, Index}`, `MethodCall{Recv, Name, Args, Path}`, `Closure{Params []*ClosureParam, Result, Body}`, `MatchExpr{Scrutinee, Arms []*MatchArm}`, `IfExpr{Cond, LetPat, LetExpr, Then, Else}`, `UnsafeExpr{Body}`, `Constructor{Con, Args, Fields, HasParens}`, `RecordLit{Type, Fields}`, `RecordUpd{Base, Fields}`, `Block`.
+
+### 1.4 Relation to `TYPING.md` §2
+
+`TYPING.md` §2 states its inference rules over an idealized projection of this tree in which layout wrappers (`Paren`, `UnsafeExpr`), doc comments, and redundant spelling flags (`Path`, `HasParens`, punning) are elided.
+
+---
+
+## 2. Node metadata and fidelity invariants
+
+### 2.1 Half-open byte spans
+
+Every `Node` implements `Span() (start, end int)`, reporting its half-open byte range `[start, end)` in the UTF-8 source buffer. Parent extents enclose child extents, and sequential children appear in non-decreasing byte order. Because `rei.dev/core` carries zero source positions, all compiler and LSP diagnostics anchor directly to `rei.dev/surface` spans.
 
 ### 2.2 Doc comments
 
-A declaration carries its `///` documentation (`SYNTAX.md` §2) as text, or nothing. Doc comments attach to declarations only. Ordinary comments are layout (§3).
+Each top-level declaration carries `Doc string`: the newline-joined text of its attached `///` comment block with the `///` prefix (and one optional leading space) stripped (`SYNTAX.md` §2), or `""` when absent.
 
-### 2.3 Fidelity fields
+### 2.3 Syntactic fidelity fields
 
-The grammar admits distinctions that no typing rule mentions and that elaboration erases. They are recorded here, because §3 requires that two programs written differently be represented differently:
+Distinctions admitted by `SYNTAX.md` §9 that erase during elaboration are preserved explicitly on surface nodes:
 
-- **Transparent wrappers.** Grouping `( e )`, ascription `(e : τ)`, and `unsafe { … }` are nodes, each denoting its inner expression.
-- **Namespace.** Member access and member calls record whether they were written with `::` or with `.`. The two namespaces do not collide (`MODULES.md` §5), and this flag keeps a package member and a field of the same name apart before resolution.
-- **Constructor form.** A constructor records whether it was written qualified `T::C`, contextual `.C`, or bare `C`; whether its payload was positional or record-form; and whether an empty payload was written `C` or `C()`.
-- **Written-form flags.** Whether a block's final statement is its value (no trailing `;`), whether a slice literal or slice pattern has a trailing spread, whether a reference is `&` or `&mut`, and whether a `let` is `mut`.
-- **Punning.** A record field or field pattern written as the shorthand `{ f }` is recorded as *punned*, an absent value.
+- **Transparent expression wrappers:** `Paren` `(e)`, `Ascription` `(e : τ)`, and `UnsafeExpr` `unsafe { … }` remain distinct nodes.
+- **Namespace operator (`Path bool`):** `FieldAccess` and `MethodCall` record `Path = true` when written with `::` (`pkg::fn`, `Type::method`) and `Path = false` when written with `.` (`val.field`, `val.method()`).
+- **Constructor spelling:** `ConPath` records `Type` (present for `T::C` and `mod::T::C`), `Leading` (`true` for contextual `.C`), or neither (bare `C`). `Constructor` records `HasParens` (`C()` vs `C`), positional `Args`, or record-form `Fields`.
+- **Delimiter and modifier flags:** `Block.HasValue` (trailing value vs `;`-terminated `Unit`), `SliceLit.HasTail`, `SlicePat.HasRest`, `SliceExpr.Inclusive` (`..=` vs `..`), `RefType.Mut`, `Unary.Mut` (`&mut` vs `&`), and `LetStmt.Mut`.
+- **Field punning:** `FieldInit{Name: "x", Value: nil}` and `FieldPat{Name: "x", Pat: nil}` represent shorthand `{ x }`, distinct from explicit `{ x: x }`.
 
-What each becomes is `ELABORATION.md` §3.
+### 2.4 Undecoded literal lexemes and canonical operators
 
-### 2.4 Literals are lexemes
+`Literal`, `LitPat`, and `Import.Path` store the raw source lexeme together with one of the six canonical `LitKind` values (`LitInt`, `LitFloat`, `LitString`, `LitByte`, `LitBool`, `LitUnit`). Negative literal patterns (`-42`) store `"-"` prefixed to the numeric lexeme. Escape decoding, raw-string delimiter stripping, format-hole splitting (`PRELUDE.md` §4.6), and numeric range validation occur downstream (`ELABORATION.md` §6.2).
 
-A literal — in an expression, in a pattern, or as an import path — carries its **source text**, undecoded, together with its kind: integer, float, string, byte, boolean, or unit. Escape decoding, raw strings, digit separators and radix prefixes are pending.
-
-The kind is one of those six, not whatever a tokenizer called the lexeme. An operator is likewise named by its production in `SYNTAX.md` §8. A tokenization is one way to reach this tree and the tree does not record which one was used, so a second implementation conforms by producing the same nodes rather than by reproducing the same token set.
-
-Core instead carries a decoded value and no source text (`CORE_IR.md` §1.7), and decoding happens once, in elaboration (`ELABORATION.md` §6.3). A construct whose meaning depends on the raw lexeme — splitting a format literal at its interpolation holes — reads it here, since no consumer of core can.
+Operators (`BinOp`, `UnOp`, `AssignOp`) and precedence/associativity metadata (`BinOpInfo`) are defined on `rei.dev/surface` independently of lexer token encodings.
 
 ---
 
 ## 3. Program identity
 
-`parse` loses only **layout**: whitespace, indentation, line breaks, the position of a comment that is not a doc comment, and redundant delimiters the grammar does not distinguish.
-
-Concretely, for any two source files accepted by `SYNTAX.md` §9 that differ other than in layout, their trees differ. A distinction the grammar admits and this invariant would otherwise lose is therefore a field (§2.3). Layout carries no meaning in rei: newlines are insignificant (`SYNTAX.md` §7c), so two programs that differ only in it are the same program.
-
-> **Note.** The invariant stops short of requiring the source text to be reconstructible. rei has no formatter, so nothing round-trips through layout, and comment attachment and delimiter placement would enter the tree with no consumer.
-
-This tree is pre-typing. Its well-formedness is §1's shape and this invariant; typing is `TYPING.md`, exhaustiveness is `TYPING.md` §9.2, and the structural conditions the grammar cannot express are `SYNTAX.md` §11.
+`parse` erases exclusively **layout**: whitespace, line breaks, non-doc comments, optional trailing commas, optional semicolons after declarations, and parenthesized type/pattern grouping `(T)` / `(p)`. Any two valid `.rei` files that differ in more than layout produce structurally distinct `surface.Module` trees.

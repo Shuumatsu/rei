@@ -1,125 +1,131 @@
 # rei — the Go boundary
 
-> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **shim layer** between rei and Go: how a Go package is surfaced to rei, how values cross in each direction, and what rei exports to Go. It specifies **rei v1**.
+> **Status: normative.** This document is part of the rei language specification (`README.md`) and defines the **FFI boundary** between rei and Go in **rei v1**: Go package surfacing, directional nil-safe type and value marshaling, call-site variadics, `Dynamic`, explicit convention folding, and Go-side interop.
 >
 > Passages marked **Note** are non-normative. Everything outside `docs/spec/` is non-normative; where such a document disagrees with this specification, this specification governs.
 
-rei compiles to Go and lives inside a Go module (`MODULES.md` §2), so Go is not a foreign platform reached through a declaration file — it is the same program. The boundary this document defines is therefore narrow, and it is a boundary of **types**, not of calling conventions. Nothing at it is annotated: `import "fmt"` is all a program writes, and the mapping of §3 does the rest.
+rei compiles to Go source inside standard Go modules (`MODULES.md` §2). Importing a Go package requires zero annotations beyond `import "pkg"`; the compiler introspects `pkg`'s `go/types` scope and applies the deterministic type mapping below.
 
 ---
 
-## 1. What the boundary does
+## 1. The nil-safety invariant
 
-**The boundary does nil-safety, and nothing else.**
+**Every nilable Go value entering rei is wrapped in `Option` (`nil ↦ None`).**
 
-Its one transform is to keep `nil` out of rei: every nilable Go value is wrapped in `Option` (`nil → None`), losslessly. This **cannot be skipped**: rei has no `nil`.
+rei has zero `nil` inhabitants (`TYPING.md` §13). Inbound Go pointers (`*T`) surface as `Option<&T>` and Go `error` values surface as `Option<Error>`.
 
-It does **not** fold Go's calling conventions. A `(T, error)` is surfaced as the *tuple* `(T, Option<Error>)`, never auto-folded to `Result<T, Error>`. The reason is fidelity: a Go API may return a meaningful value *and* an error — `io.Reader.Read` returns `(n>0, io.EOF)` — and folding to `Result` would discard one. Folding a nil-safe shape into the idiomatic `Result`/`Option` is the **standard library's** job, done explicitly (§7), so a library that deviates from convention is never silently mis-marshaled.
-
-The mapping of §3 is deterministic on the Go type language, with no per-package special case.
+Multi-return Go signatures surface directly as tuples: `(T, error)` becomes `(T, Option<Error>)`, preserving both components when an API (such as `io.Reader.Read`) returns a valid payload alongside a non-nil error. Folding `(T, Option<Error>)` into `Result<T, Error>` is performed explicitly by standard-library functions (§7).
 
 ---
 
-## 2. Importing a Go package
+## 2. Surfacing an imported Go package
 
-`import "pkg"` (`MODULES.md` §7) surfaces every export of the Go package `pkg` as a rei declaration, under the mapping of §3. A Go export's leading capital is lowercased on import (`Read` → `read`), and the name maps back on emission.
+`import "pkg"` (`MODULES.md` §7) loads `pkg` via `go/packages` and surfaces its exported functions, package variables, constants, and named types:
 
-A call of an imported Go member is a `foreigncall` (`CORE_IR.md` §1.2), the only core node that names an entity of the target language. It names it by import path; the Go selector is `MODULES.md` §9.
+- **Identifier casing (`lowerFirst`):** Exported Go functions, methods, constants, and variables have their initial Unicode rune lowercased (`Atoi` → `atoi`, `MustCompile` → `mustCompile`, `Second` → `second`). Code generation restores the original `GoName` on emission.
+- **Keyword-safe struct fields:** Exported Go struct field names have their initial rune lowercased; if the resulting identifier matches an active or reserved rei keyword (`SYNTAX.md` §4), `_` is appended (`Type` → `type_`, `Return` → `return_`), mapping back to the original Go field name in generated Go.
+- **Opaque-with-reason callables:** When an exported Go function or method mentions an unrepresentable parameter, result, or type-parameter constraint (§3), the import succeeds and registers the callable as **opaque** with a diagnostic reason. Referencing the package or calling sibling functions succeeds; calling the opaque function reports the exact offending parameter or result:
 
-**Opaque surfacing.** A Go construct that does not map cleanly becomes **opaque**: it can be held and passed, but not inspected. The import still succeeds.
-
-**Opaque with reason.** A function or method whose signature has a part with no rei representation — an unrepresentable parameter or result type such as `uintptr` or `unsafe.Pointer`, or an unsupported generic constraint — is surfaced **opaque-with-reason**, not dropped. The import succeeds and the name resolves; *calling* it is a precise error naming the offending part:
-
-```
-cannot call os.foo: parameter 2 has unsupported type uintptr
-```
-
-never the misleading "package has no exported function". A sibling with a representable signature in the same package is unaffected and callable.
+  ```
+  cannot call pkg.fn: parameter 2 has unsupported type uintptr
+  ```
 
 ---
 
-## 3. Type mapping (Go → rei)
+## 3. Type mapping (Go ↔ rei)
 
-| Go | rei | notes |
-|---|---|---|
-| `int` `int64` `uint32` … `float32/64` | `Int` `Int64` `Uint32` … `Float32`/`Float` | full width set; `Int` = `int`, `Float` = `float64` |
-| `string` `bool` `byte` `rune` | `String` `Bool` `Byte` `Int32` | Go's `rune` *is* `int32`, so the two are indistinguishable |
-| `[]T` | `Slice<T>` | zero-copy: a rei `Slice<T>` **is** a Go `[]T` (shared backing array, Go aliasing/mutable semantics); `nil → []` |
-| `[N]T` | *(unsupported)* | a fixed array is a value type (copied, fixed length), not interchangeable with `[]T`; surfaced as a clear "unsupported type" error, never a silent copy or miscompile |
-| `map[K]V` | `Map<K, V>` | `nil → empty` |
-| `*T` | `Option<&T>` | `nil → None`; else a reference, no copy |
-| `error` | `Option<Error>` | `nil → None`; `Error` is the prelude open interface (= Go `error`) |
-| `(T, error)` | `(T, Option<Error>)` | a tuple — fold with `result::from_go` if value-XOR-error |
-| `(*T, error)` | `(Option<&T>, Option<Error>)` | a tuple — nothing discarded |
-| `(T, bool)` (comma-ok) | `(T, Bool)` | a tuple — fold with `option::from_ok` |
-| `(A, B, …)` | `(A, B, …)` | tuple |
-| `interface { M() … }` | `interface { m() … }` | rei interface (open); a nil interface → `None` |
-| `any` / `interface{}` | `Dynamic` | the top of the boundary (§6) |
-| `chan T` (`<-chan` / `chan<-`) | `Chan<T>` (recv / send variants) | |
-| `func(A) B` | `fn(A) -> B` | a func returning `(B, error)` is surfaced raw; the caller folds |
-| `func(T, ...U)` (variadic) | a variadic call `f(t, u₁, u₂, …)` | a **call-site** feature, not a `Slice<U>` parameter (§5) |
-| `struct { X int }` (exported fields) | record `pkg::S { x: Int }` | literal-constructible |
-| `struct` with unexported fields | opaque `pkg::S` | constructed via the package's functions |
-| `type Celsius float64` (defined) | nominal `pkg::Celsius` | distinct from `Float`; methods surface |
-| `const ( A = iota; … )` | values of a nominal type | open ⇒ a `match` requires a wildcard |
-| `func F[T any](…)` (Go generic) | generic `fn f(…)` | Go constraints → rei `where` bounds |
-| method `func (r T)` / `func (r *T)` | `fn m(self)` / `fn m(&mut self)` | value vs. pointer receiver |
+| Go type | Position | Surfaced rei type | Notes |
+|---|---|---|---|
+| `int`, `int8`, `int16`, `int32` / `rune`, `int64` | any | `Int`, `Int8`, `Int16`, `Int32`, `Int64` | `rune` aliases `int32` in Go |
+| `uint`, `uint16`, `uint32`, `uint64` | any | `Uint`, `Uint16`, `Uint32`, `Uint64` | exact width |
+| `byte` / `uint8` | any | `Byte` | `byte` aliases `uint8` in Go |
+| `float32`, `float64` | any | `Float32`, `Float` | IEEE-754 floats |
+| `string`, `bool` | any | `String`, `Bool` | direct |
+| untyped `const` (`int`, `float`, `string`, `bool`, `rune`) | package value | `Int`, `Float`, `String`, `Bool`, `Int32` | Go default constant types |
+| `[]T` | any | `Slice<T>` | zero-copy shared backing slice |
+| `map[K]V` | any | `Map<K, V>` | zero-copy Go map |
+| `chan T`, `<-chan T`, `chan<- T` | any | `Chan<T>` | operated via `chan::*` (`PRELUDE.md` §4.5) |
+| `*T` | **function/method parameter** | `&T` | outbound rei references are non-nil pointers |
+| `*T` | **result or struct field** | `Option<&T>` | inbound nil-safe wrapping (`nil ↦ None`) |
+| `error` | any | `Option<Error>` | `nil ↦ None`; `Error` is Go `error` (`PRELUDE.md` §2.2) |
+| `()` (zero results) | function/method result | `Unit` | |
+| `(A, B, …)` (2+ results) | function/method result | `(⟦A⟧, ⟦B⟧, …)` | element-wise nil-safe tuple; `(T, error)` ↦ `(T, Option<Error>)` |
+| `any` / `interface{}` | any | `Dynamic` | boundary top type (§6) |
+| `func(A…) R` | parameter or result | `fn(⟦A⟧…) -> ⟦R⟧` | monomorphic, non-variadic, 0 or 1 non-`error` result |
+| `func(T, ...U)` | package fn or method | variadic `fn(⟦T⟧, ...⟦U⟧)` | call-site variadic (§5) |
+| `func F[P C](…)` | package fn | generic `fn f(…) where p: κ` | constraints: `any` ↦ unbounded, `comparable` ↦ `Comparable`, `cmp.Ordered` ↦ `Ord` |
+| named `struct` `pkg.S` | any | nominal `pkg::S` | literal-constructible over exported representable fields (§3.1) |
+| named `interface` `pkg.I` | any | nominal `pkg::I` | structurally satisfied by foreign types (§3.2) |
+| other named type `pkg.T` | any | nominal `pkg::T` | opaque value carrying its exported monomorphic method set |
+| `[N]T`, `uintptr`, `complex64/128`, `unsafe.Pointer` | any | *(unrepresentable)* | triggers opaque-with-reason on callables; omitted on struct fields |
+
+### 3.1 Foreign struct literals and field projection
+
+A Go named type whose underlying type is `struct` surfaces as `pkg::S` together with its exported, representable fields:
+
+- **Construction:** `pkg::S { f: e, … }` checks each supplied field against its surfaced rei type (supporting field punning and interface subsumption). Omitted fields are permitted and initialize to Go's zero value. Unrepresentable or unexported Go fields are omitted from the rei field list and remain zero-initialized.
+- **Projection:** `s.f` (including auto-dereferencing through `&pkg::S`) projects the exported Go field.
+
+### 3.2 Foreign interfaces and methods
+
+Exported monomorphic methods on `T` and `*T` surface on `pkg::T` with lowercased names. When a parameter expects a Go non-empty interface `pkg::I`, any concrete foreign type `pkg::T` or reference `&pkg::T` whose surfaced non-opaque method signatures match `pkg::I`'s method set satisfies `pkg::I` structurally (`TYPING.md` §6).
 
 ---
 
-## 4. Marshaling
+## 4. Boundary marshaling shims
 
-Each nilable Go leaf is wrapped so no nil enters rei-typed code; a multi-return packs into a tuple, wrapping each element:
+Code generation (`CODEGEN.md` §4) inserts minimal runtime shims at the FFI boundary:
 
-```
-Go *T      ↦   Option<&T>       nil ↦ None ; else Some(&*p)
-Go error   ↦   Option<Error>    nil ↦ None ; else Some(e)
-Go (A, B)  ↦   (⟦A⟧, ⟦B⟧)        each element wrapped as above
-```
-
-The wrapping is a **shim**, and it is explicit in the program: it is the `coerce` node elaboration inserts (`ELABORATION.md` §5.2, `CORE_IR.md` §1.5). All nil ingress to a rei program is confined to these shims, which is what makes `TYPING.md` §13 guarantee 3 — no rei-nil-dereference — a property of the whole language and not only of rei-authored code.
+- **Inbound call results (`foreigncall`):**
+  - `Option<&T>` result wraps the Go pointer via `reiOption[T](p)` (`nil ↦ None`, `p ↦ Some(p)`).
+  - `Option<Error>` result wraps the Go error via `reiOptErr(err)` (`nil ↦ None`, `err ↦ Some(err)`).
+  - Non-nilable multi-return `(A, B, …)` packs via `reiTupleN(g(…))`.
+  - Multi-return containing any `Option<&T>` or `Option<Error>` element binds temporary variables and wraps each nilable element into `TupleN`.
+- **Outbound struct-field construction:** Writing an `Option<&T>` or `Slice<Option<&T>>` into a Go `*T` or `[]*T` struct field unwraps via `reiUnopt` / `reiUnoptSlice` (`None ↦ nil`, `Some(p) ↦ p`).
 
 ---
 
 ## 5. Variadic calls
 
-A Go variadic `func(T, ...U)` is a **call-site** feature, not a `Slice<U>` parameter. The surfaced signature marks the function variadic and carries `U` as its trailing element type.
+A Go variadic function or method `func(T₁, …, Tₖ, ...U)` surfaces with `k` fixed parameters followed by variadic element type `U`.
 
-A call `f(t, u₁, u₂, …)` checks the fixed leading parameters positionally, then each of zero or more trailing arguments against `U`, with the coercion of §6 — so a `...any` element `Dynamic` accepts any value. Code generation emits the trailing arguments **directly** into the native Go variadic call, `pkg.F(t, u₁, u₂)`: no intermediate list and no `xs...` spread.
-
-Together with §6 this makes the everyday `fmt` calls work: `fmt::println("hello")`, `fmt::println("a", "b")`, `fmt::println(1, "two", true)` (mixed types coerce to `Dynamic`), `fmt::println()` (zero variadic arguments), and `fmt::printf("n=%d\n", 7)` (a fixed format plus a variadic argument).
+At a call site `pkg::f(a₁, …, aₖ, u₁, …, uₘ)` (`m ≥ 0`), `a₁..aₖ` check against `T₁..Tₖ` and each `uⱼ` checks against `U` (including coercion into `Dynamic` when `U` is `any`). Code generation passes `u₁..uₘ` directly as positional arguments to the native Go variadic call `pkg.F(a₁, …, aₖ, u₁, …, uₘ)`.
 
 ---
 
-## 6. `Dynamic`
+## 6. `Dynamic` and checked downcasts
 
-`Dynamic` is the rei view of Go's `any`/`interface{}`, and the top of the boundary. It satisfies no capability (`TYPING.md` §2).
+`Dynamic` represents Go's `any` (`interface{}`) and satisfies zero capability bounds (`TYPING.md` §5).
 
-Because in Go every value is assignable to `any`, **every** rei type coerces *into* `Dynamic` in argument and assignment position: `let d: Dynamic = 5`, `let s: Dynamic = "hi"`, and passing an `Int`, `String` or `Bool` where a `Dynamic` parameter is expected all check. The coercion is a `coerce` node in core and the identity in Go, which auto-boxes the value. This is sound: the boxed `any` holds exactly that concrete value.
-
-The reverse direction is **never** implicit. Recovering a concrete type out of a `Dynamic` requires the checked downcast `as<T>(d) : Option<T>` (`SYNTAX.md` §9.4, `CORE_IR.md` §1.2), which yields `None` on a failed assertion.
+- **Upcast coercion (into `Dynamic`):** Every concrete rei type coerces implicitly to `Dynamic` in checking positions (`TYPING.md` §6): function/variadic arguments, `let x: Dynamic = e`, assignments, branch results, and slice elements. Elaboration records an explicit `coerce` node (`ELABORATION.md` §5.2), translated to `any(⟦e⟧)`.
+- **Checked downcast (out of `Dynamic`):** Recovering a concrete type `τ` requires `as<τ>(e)` (`SYNTAX.md` §9.4), which checks `e ⇐ Dynamic` and synthesizes `Option<τ>`, evaluating at runtime via a comma-ok Go type assertion (`v, ok := x.(⟦τ⟧)` ↦ `Some(v)` or `None`).
 
 ---
 
-## 7. Convention folding
+## 7. Explicit convention folding
 
-The standard library turns a nil-safe shape into the idiomatic `Result`/`Option` when the API truly follows the convention. This is a library function applied explicitly, never an implicit step of the boundary:
+`PRELUDE.md` §4.1–§4.2 provides pure conversion functions for standard Go return idioms:
 
 ```
-result::from_go  : (a, Option<Error>) -> Result<a, Error>     // value XOR error
-result::from_err : Option<Error>      -> Result<Unit, Error>  // a bare error
-option::from_ok  : (a, Bool)          -> Option<a>            // comma-ok
+result::from_go  : fn((a, Option<Error>)) -> Result<a, Error>
+result::from_err : fn(Option<Error>) -> Result<Unit, Error>
+option::from_ok  : fn((a, Bool)) -> Option<a>
 ```
 
-e.g. `use n <- result::try(result::from_go(strconv::atoi(s)))`. A library that deviates — returning a value *alongside* an error, or a bool that is not comma-ok — is served by destructuring the raw tuple directly, with no convention assumed.
+Example chaining a `(int, error)` Go call with `use`:
+
+```rei
+use n <- result::try(result::from_go(strconv::atoi(input)));
+```
 
 ---
 
-## 8. Exporting rei to Go
+## 8. Calling exported rei from Go (`rei.dev/std/goffi`)
 
-The mapping of §3 inverts. An exported `pub fn` (`MODULES.md` §6) is an ordinary Go function of the corresponding Go signature, with one case decided by the error type. For `-> Result<T, E>`:
+An `external` rei declaration (`MODULES.md` §6) compiles to an exported Go declaration in the package's generated Go source (`MODULES.md` §9, `CODEGEN.md` §2–§3):
 
-- `E : Error` (an error type) ⇒ the idiomatic `func F(…) (T, error)`; the boundary converts `Ok(v) → (v, nil)` and `Err(e) → (zero, e)`.
-- `E` not a Go error ⇒ the `Result[T, E]` struct; Go callers use `.IsOk()` / `.Value()` / `.Err()`.
-
-A rei type whose method set covers a Go interface satisfies that interface structurally, in **both** directions. This is the same structural rule that governs satisfaction of rei's own interfaces (`TYPING.md` §5, `E-Iface`), not a special FFI case.
+- Exported functions `pub fn parse_id(s: String) -> Result<Int, Error>` compile to `func ParseId(s string) Result[int, error]`, where `Option` and `Result` alias `rei.dev/std/option.Option` and `rei.dev/std/result.Result`.
+- Go callers bridge `result.Result[T, error]` and idiomatic `(T, error)` through `rei.dev/std/goffi` (`PRELUDE.md` §5.3):
+  - `goffi.ToGo[T](r result.Result[T, error]) (T, error)` — returns `(v, nil)` on `ResultOk` and `(zero, err)` on `ResultErr`.
+  - `goffi.Ok[T](v T) result.Result[T, error]` and `goffi.Err[T](e error) result.Result[T, error]` — construct `Result` values from Go.
+- Any rei record or ADT whose exported Go methods match a Go interface (including `Error() string` from `fn error(&self) -> String`) satisfies that Go interface directly with zero wrapper overhead.

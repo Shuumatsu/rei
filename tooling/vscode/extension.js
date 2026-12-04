@@ -3,25 +3,11 @@ const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
 const fs = require('fs');
 const path = require('path');
 
-/** @type {LanguageClient | undefined} */
 let client;
-/** @type {import('vscode').OutputChannel | undefined} */
 let outputChannel;
 
-// The build command we point users at when the server binary is missing.
-const BUILD_HINT = 'go build -o bin/reilsp ./lsp/cmd/reilsp';
+const BUILD_HINT = 'go build -o bin/reilsp ./tooling/lsp/cmd/reilsp';
 
-/**
- * Resolve the path to the reilsp server binary.
- *
- * Preference order:
- *   1. The `rei.server.path` setting, if set (absolute, or relative to the
- *      first workspace folder when one is open).
- *   2. The bundled/relative default. In a dev checkout this extension lives in
- *      `editors/vscode/`, so the binary is two levels up in `bin/reilsp`.
- *
- * @returns {string}
- */
 function resolveServerPath() {
     const configured = workspace.getConfiguration('rei').get('server.path');
     if (typeof configured === 'string' && configured.trim() !== '') {
@@ -33,12 +19,6 @@ function resolveServerPath() {
         }
         return p;
     }
-    // Default: the binary produced by `go build -o bin/reilsp ./lsp/cmd/reilsp`
-    // at the repo root. In a dev checkout the unbundled source runs from
-    // `editors/vscode/` (binary two levels up), while the esbuild bundle runs
-    // from `editors/vscode/dist/` (binary three levels up). Probe both so the
-    // default works in either layout; fall back to the source-relative path so
-    // the error message reports a sensible location.
     const candidates = [
         path.join(__dirname, '..', '..', 'bin', 'reilsp'),
         path.join(__dirname, '..', '..', '..', 'bin', 'reilsp')
@@ -51,12 +31,6 @@ function resolveServerPath() {
     return candidates[0];
 }
 
-/**
- * Start (or restart) the language client against the resolved server binary.
- * Returns true on success, false if startup was aborted (e.g. missing binary).
- *
- * @returns {Promise<boolean>}
- */
 async function startClient() {
     const serverCommand = resolveServerPath();
 
@@ -75,7 +49,6 @@ async function startClient() {
     };
 
     const clientOptions = {
-        // Register the server for `.rei` documents.
         documentSelector: [{ scheme: 'file', language: 'rei' }],
         outputChannel: outputChannel
     };
@@ -103,7 +76,6 @@ async function startClient() {
     }
 }
 
-/** Stop the running client, if any, ignoring errors from an unstarted client. */
 async function stopClient() {
     if (!client) {
         return;
@@ -118,9 +90,6 @@ async function stopClient() {
     }
 }
 
-/**
- * @param {import('vscode').ExtensionContext} context
- */
 async function activate(context) {
     outputChannel = window.createOutputChannel('Rei Language Server');
     context.subscriptions.push(outputChannel);
