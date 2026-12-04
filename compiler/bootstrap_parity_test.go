@@ -169,12 +169,12 @@ func TestSelfBootstrapDifferentialParity(t *testing.T) {
 		}
 	})
 
-	t.Run("SelfTailCallExecutionParity", func(t *testing.T) {
+	t.Run("LoweringExecutionParity", func(t *testing.T) {
 		stdDir := filepath.Join(t.TempDir(), "std")
 		if err := MaterializeStd(stdDir); err != nil {
 			t.Fatal(err)
 		}
-		for _, prog := range []reiProgram{constantStackProgram, freshBindingProgram, stepLibraryProgram} {
+		for _, prog := range append([]reiProgram{constantStackProgram, freshBindingProgram, stepLibraryProgram}, loweringPrograms(t)...) {
 			path := filepath.Join(t.TempDir(), "main.rei")
 			if err := os.WriteFile(path, []byte(prog.src), 0o644); err != nil {
 				t.Fatal(err)

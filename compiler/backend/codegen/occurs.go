@@ -120,15 +120,19 @@ func occursFree(name string, e core.Expr) bool {
 		}
 		return false
 	case *core.Block:
-		for _, s := range e.Stmts {
-			if anyOccursFree(name, stmtExprs(s)) {
-				return true
-			}
-			if let, ok := s.(*core.Let); ok && binds(let.Pat, name) {
-				return false
-			}
-		}
-		return e.Result != nil && occursFree(name, e.Result)
+		return occursFreeIn(name, e.Stmts, e.Result)
 	}
 	return anyOccursFree(name, subExprs(e))
+}
+
+func occursFreeIn(name string, stmts []core.Stmt, result core.Expr) bool {
+	for _, s := range stmts {
+		if anyOccursFree(name, stmtExprs(s)) {
+			return true
+		}
+		if let, ok := s.(*core.Let); ok && binds(let.Pat, name) {
+			return false
+		}
+	}
+	return result != nil && occursFree(name, result)
 }

@@ -217,11 +217,17 @@ func (self__25 *Counter) Pass(other__26 *Counter, n__27 int) struct{} {
 	}
 }
 
-func (self Counter) Peek(other *Counter, n int) int {
-	if n == 0 {
-		return self.Value
-	} else {
-		return other.Peek(other, n-1)
+func (self__28 Counter) Peek(other__29 *Counter, n__30 int) int {
+	for {
+		self, other, n := self__28, other__29, n__30
+		if n == 0 {
+			return self.Value
+		} else {
+			{
+				self__28, other__29, n__30 = *other, other, n-1
+				continue
+			}
+		}
 	}
 }
 
@@ -244,9 +250,9 @@ type ChainLink struct {
 func (ChainLink) isChain() {
 }
 
-func reiM_Chain_total(self__28 Chain, acc__29 int) int {
+func reiM_Chain_total(self__31 Chain, acc__32 int) int {
 	for {
-		self, acc := self__28, acc__29
+		self, acc := self__31, acc__32
 		switch __m3 := self.(type) {
 		case ChainEnd:
 			return acc
@@ -255,7 +261,7 @@ func reiM_Chain_total(self__28 Chain, acc__29 int) int {
 			_ = n
 			rest := __m3.F1
 			_ = rest
-			self__28, acc__29 = rest, acc+n
+			self__31, acc__32 = rest, acc+n
 			continue
 		default:
 			panic("unreachable: non-exhaustive match")
@@ -271,14 +277,14 @@ func (self ChainLink) Total(acc int) int {
 	return reiM_Chain_total(self, acc)
 }
 
-func Chain_build(n__30 int, acc__31 Chain) Chain {
+func Chain_build(n__33 int, acc__34 Chain) Chain {
 	for {
-		n, acc := n__30, acc__31
+		n, acc := n__33, acc__34
 		if n == 0 {
 			return acc
 		} else {
 			{
-				n__30, acc__31 = n-1, ChainLink{n, acc}
+				n__33, acc__34 = n-1, ChainLink{n, acc}
 				continue
 			}
 		}

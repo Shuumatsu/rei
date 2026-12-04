@@ -26,29 +26,6 @@ fn is_non_default_numeric(ty: types::Type) -> Bool {
     }
 }
 
-fn expr_mentions_any(name: String, es: Slice<core::Expr>) -> Bool {
-    slice::len(slice::filter(es, |x| expr_mentions(name, x))) > 0
-}
-
-fn stmt_mentions(name: String, s: core::Stmt) -> Bool {
-    expr_mentions_any(name, occurs::stmt_exprs(s))
-}
-
-fn mentions_local(name: String, stmts: Slice<core::Stmt>, result: Option<core::Expr>) -> Bool {
-    let in_stmts = slice::len(slice::filter(stmts, |s| stmt_mentions(name, s))) > 0;
-    in_stmts || match result {
-        .Some(r) -> expr_mentions(name, r),
-        .None -> false
-    }
-}
-
-fn expr_mentions(name: String, e: core::Expr) -> Bool {
-    match e.kind {
-        .Var { sym, ty_args } -> sym.kind == core::SymbolKind::SymLocal && sym.name == name,
-        _ -> expr_mentions_any(name, occurs::sub_exprs(e))
-    }
-}
-
 fn is_control_flow(e: core::Expr) -> Bool {
     match e.kind {
         .If { cond, then_, else_ } -> true,
@@ -76,10 +53,25 @@ fn is_order_op(op: core::BinOp) -> Bool {
     op == core::BinOp::Lt || op == core::BinOp::Le || op == core::BinOp::Gt || op == core::BinOp::Ge
 }
 
+fn erased_self(ctx: &ctx::Ctx, e: core::Expr) -> Option<ast::Expr> {
+    if ctx.self_erased && selfloop::is_self_var(e) {
+        Some(goast::name_expr(ctx::resolve_local(ctx, "self")))
+    } else {
+        None
+    }
+}
+
+fn deref_base(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
+    match erased_self(ctx, e) {
+        .Some(self_) -> self_,
+        .None -> lower_expr(ctx, e)
+    }
+}
+
 fn sel_base(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
     match e.kind {
-        .Unary { op, x } -> if op == core::UnOp::Deref { lower_expr(ctx, x) } else { lower_expr(ctx, e) },
-        _ -> lower_expr(ctx, e)
+        .Unary { op, x } -> if op == core::UnOp::Deref { deref_base(ctx, x) } else { deref_base(ctx, e) },
+        _ -> deref_base(ctx, e)
     }
 }
 
@@ -597,7 +589,9 @@ pub fn lower_expr(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
 fn lower_value(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
     match e.kind {
         .Var { sym, ty_args } -> {
-            if sym.kind == core::SymbolKind::SymLocal || sym.kind == core::SymbolKind::SymParam {
+            if ctx.self_erased && selfloop::is_self_var(e) {
+                goast::unary(token::aND, goast::name_expr(ctx::resolve_local(ctx, "self")))
+            } else if sym.kind == core::SymbolKind::SymLocal || sym.kind == core::SymbolKind::SymParam {
                 goast::name_expr(ctx::resolve_local(ctx, sym.name))
             } else {
                 let base = match sym.kind {
@@ -655,7 +649,14 @@ fn lower_value(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
         .Unary { op, x } -> match op {
             .Neg -> goast::unary(token::sUB, lower_expr(ctx, x)),
             .Not -> goast::unary(token::nOT, lower_expr(ctx, x)),
-            .Deref -> if ctx::is_slice_type(e.ty) { lower_expr(ctx, x) } else { goast::star(lower_expr(ctx, x)) },
+            .Deref -> if ctx::is_slice_type(e.ty) {
+                lower_expr(ctx, x)
+            } else {
+                match erased_self(ctx, x) {
+                    .Some(self_) -> self_,
+                    .None -> goast::star(lower_expr(ctx, x))
+                }
+            },
             .Ref -> if ctx::is_slice_type(x.ty) { lower_expr(ctx, x) } else { goast::unary(token::aND, lower_expr(ctx, x)) }
         },
         .App { callee, args, ty_args } -> {
@@ -705,7 +706,7 @@ fn lower_value(ctx: &mut ctx::Ctx, e: core::Expr) -> ast::Expr {
             match adt_generic {
                 .Some(ge) -> ge,
                 .None -> {
-                    let fn_sel = goast::sel(lower_expr(ctx, recv), ctx::exported(method));
+                    let fn_sel = goast::sel(deref_base(ctx, recv), ctx::exported(method));
                     let trimmed_targs = match ty_args {
                         .Explicit(ts) -> {
                             let drop_n = match recv.ty {
@@ -958,15 +959,24 @@ fn type_switch_match(
 
 fn value_switch_match(ctx: &mut ctx::Ctx, scrutinee: core::Expr, arms: Slice<core::MatchArm>, place: ctx::Placement) -> Slice<ast::Stmt> {
     let scrut = lower_expr(ctx, scrutinee);
+    let (pre, tag) = if matches::match_binds(arms) {
+        let tmp = ctx::fresh_tmp(ctx);
+        ([goast::define([goast::name_expr(tmp)], [scrut])], goast::name_expr(tmp))
+    } else {
+        ((slice::empty() : Slice<ast::Stmt>), scrut)
+    };
     let (cases, has_def) = slice::fold(arms, ((slice::empty() : Slice<ast::Stmt>), false), |(acc, def), arm| {
-        let (lits, is_def) = slice::fold(matches::distribute_or(arm.pat), ((slice::empty() : Slice<ast::Expr>), false), |(ls, d), pat| {
+        ctx::push_scope(ctx);
+        let (lits, is_def, binds) = slice::fold(matches::distribute_or(arm.pat), ((slice::empty() : Slice<ast::Expr>), false, (slice::empty() : Slice<ast::Stmt>)), |(ls, d, bs), pat| {
             match pat.kind {
-                .LitPat(v) -> (slice::append(ls, matches::lit_value(v)), d),
-                .WildcardPat | .BindPat(_) -> (ls, true),
-                _ -> (ls, d)
+                .LitPat(v) -> (slice::append(ls, matches::lit_value(v)), d, bs),
+                .WildcardPat -> (ls, true, bs),
+                .BindPat(bound) -> (ls, true, matches::bind_name(ctx, bound, tag)),
+                _ -> (ls, d, bs)
             }
         });
-        let body_stmts = branch_stmts(ctx, arm.body, place);
+        let body_stmts = slice::concat(binds, tail_stmt(ctx, arm.body, place));
+        ctx::pop_scope(ctx);
         if is_def {
             (slice::append(acc, goast::default_case(body_stmts)), true)
         } else {
@@ -974,7 +984,7 @@ fn value_switch_match(ctx: &mut ctx::Ctx, scrutinee: core::Expr, arms: Slice<cor
         }
     });
     let all_cases = if has_def { cases } else { slice::append(cases, matches::unreachable_case()) };
-    [goast::value_switch(scrut, all_cases)]
+    slice::append(pre, goast::value_switch(tag, all_cases))
 }
 
 fn switch_stmts(ctx: &mut ctx::Ctx, scrutinee: core::Expr, arms: Slice<core::MatchArm>, place: ctx::Placement) -> Slice<ast::Stmt> {
@@ -1115,11 +1125,13 @@ pub fn tail_stmt(ctx: &mut ctx::Ctx, e: core::Expr, place: ctx::Placement) -> Sl
 
 fn let_stmt(ctx: &mut ctx::Ctx, mut_: Bool, pat: core::Pattern, init: core::Expr, rest: Slice<core::Stmt>, result: Option<core::Expr>) -> Slice<ast::Stmt> {
     let inline_cf = match pat.kind {
-        .BindPat(bname) -> if bname != "_" && is_control_flow(init) && !expr_mentions(bname, init) {
+        .BindPat(bname) -> if bname != "_" && is_control_flow(init) && !occurs::occurs_free(bname, init) {
             let name = ctx::declare_local(ctx, bname);
             let d0 = [goast::var_decl_zero(name, ctx::lower_type(ctx, init.ty))];
+            ctx::push_assign_target(ctx, name);
             let body = tail_stmt(ctx, init, ctx::Placement::PAssign(name));
-            let unused = if !mentions_local(bname, rest, result) { [goast::blank(goast::name_expr(name))] } else { slice::empty() };
+            ctx::pop_assign_target(ctx);
+            let unused = if !occurs::occurs_free_in(bname, rest, result) { [goast::blank(goast::name_expr(name))] } else { slice::empty() };
             Some(slice::concat(d0, slice::concat(body, unused)))
         } else {
             None
@@ -1142,7 +1154,7 @@ fn let_stmt(ctx: &mut ctx::Ctx, mut_: Bool, pat: core::Pattern, init: core::Expr
                         } else {
                             goast::define([goast::name_expr(name)], [rhs])
                         };
-                        if !mentions_local(bname, rest, result) {
+                        if !occurs::occurs_free_in(bname, rest, result) {
                             [decl, goast::blank(goast::name_expr(name))]
                         } else {
                             [decl]

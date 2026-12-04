@@ -84,8 +84,12 @@ fn stmts_occur_free(name: String, stmts: Slice<core::Stmt>, idx: Int, result: Op
     }
 }
 
+pub fn occurs_free_in(name: String, stmts: Slice<core::Stmt>, result: Option<core::Expr>) -> Bool {
+    stmts_occur_free(name, stmts, 0, result)
+}
+
 pub fn occurs_free_in_block(name: String, b: core::Block) -> Bool {
-    stmts_occur_free(name, b.stmts, 0, b.result)
+    occurs_free_in(name, b.stmts, b.result)
 }
 
 pub fn occurs_free(name: String, e: core::Expr) -> Bool {

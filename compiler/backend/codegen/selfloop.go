@@ -19,7 +19,6 @@ type selfLoop struct {
 	fnGoName    string
 	method      *core.Method
 	recvPointer bool
-	recvErased  bool
 	params      []core.Param
 	result      typesys.Type
 	recv        *loopVar
@@ -92,9 +91,6 @@ func (loop *selfLoop) selfCall(t *transCtx, e core.Expr) (recv core.Expr, args [
 		args = e.Args
 	case *core.Dispatch:
 		if loop.method == nil || e.Method != loop.method.Name || !typesys.Equal(derefType(e.Recv.Ty()), loop.method.RecvType) {
-			return nil, nil, false
-		}
-		if loop.recvErased && isRefType(e.Recv.Ty()) && !isSelfVar(e.Recv) {
 			return nil, nil, false
 		}
 		recv, args = e.Recv, e.Args

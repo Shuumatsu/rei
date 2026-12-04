@@ -221,10 +221,12 @@ fn lower_record_method(ctx: &mut ctx::Ctx, m: core::Method) -> ast::Decl {
     let recv_t = if recv_pointer { goast::star(base_recv_t) } else { base_recv_t };
     let declared = declare_params(ctx, m.params);
     let go_res = ctx::lower_results(ctx, m.result);
-    ctx::set_self_loop(ctx, Some(selfloop::method_loop(m, recv_pointer, m.recv == core::Receiver::RecvRef, recv_var, slice::map(declared, |d| d.0))));
+    ctx::set_self_loop(ctx, Some(selfloop::method_loop(m, recv_pointer, recv_var, slice::map(declared, |d| d.0))));
+    ctx::set_self_erased(ctx, m.recv == core::Receiver::RecvRef);
     let stmts = loop_body(ctx, m.body, ctx::Placement::PBodyReturn);
     let go_params = goast::field_list(loop_param_fields(ctx, declared));
     let recv_name = loop_recv_name(ctx, recv_var);
+    ctx::set_self_erased(ctx, false);
     ctx::set_self_loop(ctx, None);
     ctx::pop_scope(ctx);
     let recv_fl = Some(goast::field_list([goast::named_field(recv_name, recv_t)]));
@@ -243,7 +245,7 @@ fn lower_adt_impl(ctx: &mut ctx::Ctx, owner: String, methods: Slice<core::Method
         let declared = declare_params(ctx, m.params);
         let s_tparams = ctx::lower_type_params(ctx, slice::concat(owner_tps, m.type_params));
         let s_res = ctx::lower_results(ctx, m.result);
-        ctx::set_self_loop(ctx, Some(selfloop::method_loop(m, false, false, recv_var, slice::map(declared, |d| d.0))));
+        ctx::set_self_loop(ctx, Some(selfloop::method_loop(m, false, recv_var, slice::map(declared, |d| d.0))));
         let s_body = loop_body(ctx, m.body, ctx::Placement::PBodyReturn);
         let rest_ps = loop_param_fields(ctx, declared);
         let self_p = goast::named_field(loop_recv_name(ctx, recv_var), recv_t);

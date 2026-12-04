@@ -113,6 +113,8 @@ type transCtx struct {
 	*Usage
 	pkgName        string
 	scopes         []map[string]string
+	assignTargets  []string
+	selfErased     bool
 	shadowN        int
 	tmpN           int
 	curStem        string            // file stem of the decl being translated (for bare type refs)
@@ -212,11 +214,17 @@ func (t *transCtx) declare(name string) string {
 			}
 		}
 	}
-	if clash || importClash || topFnClash || name == "option" || name == "result" || name == "tuple" {
+	if clash || importClash || topFnClash || slices.Contains(t.assignTargets, goName) || name == "option" || name == "result" || name == "tuple" {
 		goName = t.freshName(name)
 	}
 	top[name] = goName
 	return goName
+}
+
+func (t *transCtx) assignInto(name string, e core.Expr) []goast.Stmt {
+	t.assignTargets = append(t.assignTargets, name)
+	defer func() { t.assignTargets = t.assignTargets[:len(t.assignTargets)-1] }()
+	return t.tailStmt(e, placement{assignTo: name})
 }
 
 func (t *transCtx) freshName(name string) string {
@@ -690,7 +698,9 @@ func (t *transCtx) method(m *core.Method) *goast.FuncDecl {
 		recvT = &goast.StarExpr{X: recvT}
 	}
 	loop := t.methodLoop(m, recvT)
-	loop.recvPointer, loop.recvErased = recvPointer, m.Recv == core.RecvRef
+	loop.recvPointer = recvPointer
+	t.selfErased = m.Recv == core.RecvRef
+	defer func() { t.selfErased = false }()
 	return &goast.FuncDecl{
 		Recv: &goast.FieldList{List: []*goast.Field{loop.recv.field}},
 		Name: ident(exported(m.Name)),
@@ -1083,30 +1093,6 @@ func isNonDefaultNumeric(ty typesys.Type) bool {
 	return false
 }
 
-// mentionsLocal reports whether a local named `name` is referenced in any of the
-// given statements or the trailing result — a conservative name-occurrence scan
-// (mirroring the legacy backend) used to mask an unused `let` with `_ = name`.
-func mentionsLocal(name string, stmts []core.Stmt, result core.Expr) bool {
-	for _, s := range stmts {
-		if stmtMentions(name, s) {
-			return true
-		}
-	}
-	return result != nil && exprMentions(name, result)
-}
-
-func stmtMentions(name string, s core.Stmt) bool {
-	return slices.ContainsFunc(stmtExprs(s), func(e core.Expr) bool { return exprMentions(name, e) })
-}
-
-// exprMentions reports whether a local named `name` occurs anywhere in e.
-func exprMentions(name string, e core.Expr) bool {
-	if v, ok := e.(*core.Var); ok {
-		return v.Sym.Kind == core.SymLocal && v.Sym.Name == name
-	}
-	return slices.ContainsFunc(subExprs(e), func(x core.Expr) bool { return exprMentions(name, x) })
-}
-
 // tailStmt emits a trailing value into a placement. Control-flow (if/match/block)
 // is lowered directly into the placement so its branches return/assign in place;
 // any other expression is emitted as a value and routed through the placement.
@@ -1232,11 +1218,11 @@ func (t *transCtx) letStmt(s *core.Let, rest []core.Stmt, result core.Expr) []go
 	// `let x = <if/match/block>` where the RHS does not mention x lowers to
 	// `var x T` + the control flow assigning x in each arm — no value IIFE. (A
 	// self-mentioning RHS must see the OLD x, so it stays the IIFE value form below.)
-	if bp, ok := s.Pat.(*core.BindPat); ok && bp.Name != "_" && isControlFlow(s.Init) && !exprMentions(bp.Name, s.Init) {
+	if bp, ok := s.Pat.(*core.BindPat); ok && bp.Name != "_" && isControlFlow(s.Init) && !occursFree(bp.Name, s.Init) {
 		name := t.declare(bp.Name)
 		out := []goast.Stmt{varDecl(name, t.goType(s.Init.Ty()), nil)}
-		out = append(out, t.tailStmt(s.Init, placement{assignTo: name})...)
-		if !mentionsLocal(bp.Name, rest, result) {
+		out = append(out, t.assignInto(name, s.Init)...)
+		if !occursFreeIn(bp.Name, rest, result) {
 			out = append(out, blank(ident(name)))
 		}
 		return out
@@ -1272,7 +1258,7 @@ func (t *transCtx) letStmt(s *core.Let, rest []core.Stmt, result core.Expr) []go
 			decl = define(ident(name), rhs)
 		}
 		out := []goast.Stmt{decl}
-		if !mentionsLocal(bp.Name, rest, result) {
+		if !occursFreeIn(bp.Name, rest, result) {
 			out = append(out, blank(ident(name))) // rei allows unused bindings; Go does not
 		}
 		return out
@@ -1296,6 +1282,9 @@ func (t *transCtx) expr(e core.Expr) goast.Expr {
 	}
 	switch e := e.(type) {
 	case *core.Var:
+		if self, ok := t.erasedSelf(e); ok {
+			return &goast.UnaryExpr{Op: gotoken.AND, X: self}
+		}
 		if e.Sym.Kind == core.SymLocal || e.Sym.Kind == core.SymParam {
 			return ident(t.resolve(e.Sym.Name))
 		}
@@ -1554,7 +1543,21 @@ func (t *transCtx) segment(e core.Expr) goast.Expr {
 // slice receivers are NOT elided — Go cannot index through a pointer to a slice.
 func (t *transCtx) selBase(e core.Expr) goast.Expr {
 	if u, ok := e.(*core.Unary); ok && u.Op == core.Deref {
-		return t.expr(u.X)
+		return t.derefBase(u.X)
+	}
+	return t.derefBase(e)
+}
+
+func (t *transCtx) erasedSelf(e core.Expr) (goast.Expr, bool) {
+	if t.selfErased && isSelfVar(e) {
+		return ident(t.resolve("self")), true
+	}
+	return nil, false
+}
+
+func (t *transCtx) derefBase(e core.Expr) goast.Expr {
+	if self, ok := t.erasedSelf(e); ok {
+		return self
 	}
 	return t.expr(e)
 }
@@ -2072,7 +2075,7 @@ func (t *transCtx) dispatch(e *core.Dispatch) goast.Expr {
 			}
 		}
 	}
-	fn := goast.Expr(sel(t.expr(e.Recv), exported(e.Method)))
+	fn := goast.Expr(sel(t.derefBase(e.Recv), exported(e.Method)))
 	// A real Go method's explicit type-argument list is only the method's OWN type
 	// parameters — the receiver's are bound by the receiver value. e.TyArgs is
 	// [owner…, method…], so drop the leading owner args before instantiating.
@@ -2121,6 +2124,9 @@ func (t *transCtx) unary(e *core.Unary) goast.Expr {
 	case core.Deref:
 		if isSliceType(e.Ty()) {
 			return t.expr(e.X)
+		}
+		if self, ok := t.erasedSelf(e.X); ok {
+			return self
 		}
 		return &goast.StarExpr{X: t.expr(e.X)}
 	case core.Neg:
@@ -2383,6 +2389,13 @@ func (t *transCtx) bindIrrefutable(sub core.Pattern, path goast.Expr) []goast.St
 }
 
 func (t *transCtx) valueSwitch(x *core.Match, place placement) []goast.Stmt {
+	var pre []goast.Stmt
+	tag := t.expr(x.Scrutinee)
+	if matchBinds(x) {
+		tmp := t.freshTmp()
+		pre = []goast.Stmt{define(ident(tmp), tag)}
+		tag = ident(tmp)
+	}
 	body := &goast.BlockStmt{}
 	hasDefault := false
 	for _, arm := range x.Arms {
@@ -2392,19 +2405,23 @@ func (t *transCtx) valueSwitch(x *core.Match, place placement) []goast.Stmt {
 			panic(unreachable("guarded match reached the switch path (needsChain invariant broken)"))
 		}
 		var lits []goast.Expr
+		var binds []goast.Stmt
 		isDefault := false
+		t.pushScope()
 		for _, pat := range distributeOr(arm.Pat) {
 			switch p := pat.(type) {
 			case *core.LitPat:
 				lits = append(lits, t.litValue(p.Value))
-			case *core.WildcardPat, *core.BindPat:
+			case *core.WildcardPat:
 				isDefault = true
+			case *core.BindPat:
+				isDefault = true
+				binds = t.bindName(p.Name, tag)
 			default:
 				panic(unreachable("pattern %T in value-switch", pat))
 			}
 		}
-		t.pushScope()
-		bodyStmts := t.tailStmt(arm.Body, place)
+		bodyStmts := append(binds, t.tailStmt(arm.Body, place)...)
 		t.popScope()
 		if isDefault {
 			hasDefault = true
@@ -2416,7 +2433,7 @@ func (t *transCtx) valueSwitch(x *core.Match, place placement) []goast.Stmt {
 	if !hasDefault {
 		body.List = append(body.List, unreachableCase())
 	}
-	return []goast.Stmt{&goast.SwitchStmt{Tag: t.expr(x.Scrutinee), Body: body}}
+	return append(pre, &goast.SwitchStmt{Tag: tag, Body: body})
 }
 
 // needsChain routes a match to the general if-chain form when a switch cannot

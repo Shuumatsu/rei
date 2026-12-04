@@ -17,7 +17,6 @@ pub fn fn_loop(go_name: String, params: Slice<core::Param>, result: types::Type,
         method_name: "",
         recv_type: types::t_unit(),
         recv_pointer: false,
-        recv_erased: false,
         params,
         result,
         recv: None,
@@ -26,14 +25,13 @@ pub fn fn_loop(go_name: String, params: Slice<core::Param>, result: types::Type,
     }
 }
 
-pub fn method_loop(m: core::Method, recv_pointer: Bool, recv_erased: Bool, recv: ctx::LoopVar, vars: Slice<ctx::LoopVar>) -> ctx::SelfLoop {
+pub fn method_loop(m: core::Method, recv_pointer: Bool, recv: ctx::LoopVar, vars: Slice<ctx::LoopVar>) -> ctx::SelfLoop {
     ctx::SelfLoop {
         fn_go_name: "",
         is_method: true,
         method_name: m.name,
         recv_type: m.recv_type,
         recv_pointer,
-        recv_erased,
         params: m.params,
         result: m.result,
         recv: Some(recv),
@@ -106,8 +104,7 @@ pub fn self_call(ctx: &ctx::Ctx, target: ctx::SelfLoop, e: core::Expr) -> Option
         },
         .Dispatch { recv, method, args, ty_args } -> if target.is_method
             && method == target.method_name
-            && types::equal(deref_type(recv.ty), target.recv_type)
-            && !(target.recv_erased && is_ref_type(recv.ty) && !is_self_var(recv)) {
+            && types::equal(deref_type(recv.ty), target.recv_type) {
             Some(SelfCall { recv: Some(recv), args })
         } else {
             None

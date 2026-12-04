@@ -40,7 +40,6 @@ pub type SelfLoop = {
     method_name: String,
     recv_type: types::Type,
     recv_pointer: Bool,
-    recv_erased: Bool,
     params: Slice<core::Param>,
     result: types::Type,
     recv: Option<LoopVar>,
@@ -81,7 +80,9 @@ pub type Ctx = {
     adt_tparams: Slice<(String, Slice<core::TypeParam>)>,
     reexported_adts: Slice<(String, String)>,
     reexported_ords: Slice<(String, (String, Slice<core::TypeParam>))>,
-    self_loop: Option<SelfLoop>
+    self_loop: Option<SelfLoop>,
+    self_erased: Bool,
+    assign_targets: Slice<String>
 }
 
 fn has_str(xs: Slice<String>, s: String) -> Bool {
@@ -162,6 +163,18 @@ pub fn set_self_loop(ctx: &mut Ctx, target: Option<SelfLoop>) -> Unit {
     ctx.self_loop = target;
 }
 
+pub fn set_self_erased(ctx: &mut Ctx, erased: Bool) -> Unit {
+    ctx.self_erased = erased;
+}
+
+pub fn push_assign_target(ctx: &mut Ctx, name: String) -> Unit {
+    ctx.assign_targets = slice::append(ctx.assign_targets, name);
+}
+
+pub fn pop_assign_target(ctx: &mut Ctx) -> Unit {
+    ctx.assign_targets = ctx.assign_targets[..slice::len(ctx.assign_targets) - 1];
+}
+
 pub fn fresh_name(ctx: &mut Ctx, name: String) -> String {
     ctx.shadow_n = ctx.shadow_n + 1;
     string::join([go_safe(name), "__", strconv::itoa(ctx.shadow_n)], "")
@@ -179,7 +192,8 @@ pub fn declare_local(ctx: &mut Ctx, name: String) -> String {
         let clash = slice::len(slice::filter(top, |p| p.0 == name)) > 0;
         let imp_clash = slice::len(slice::filter(ctx.import_sel, |p| p.0 == name)) > 0;
         let top_clash = slice::len(slice::filter(ctx.top_names, |p| p.0 == name || p.1 == go_safe(name))) > 0;
-        let go_name = if clash || imp_clash || top_clash || name == "option" || name == "result" || name == "tuple" {
+        let reserved = has_str(ctx.assign_targets, go_safe(name));
+        let go_name = if clash || imp_clash || top_clash || reserved || name == "option" || name == "result" || name == "tuple" {
             fresh_name(ctx, name)
         } else {
             go_safe(name)
@@ -339,7 +353,9 @@ pub fn init_ctx(m: core::Module, pkg_name: String) -> Ctx {
         adt_tparams: slice::empty(),
         reexported_adts: slice::empty(),
         reexported_ords: slice::empty(),
-        self_loop: None
+        self_loop: None,
+        self_erased: false,
+        assign_targets: slice::empty()
     };
 
     let _ = slice::fold(m.imports, (), |_, im| {
