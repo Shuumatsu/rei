@@ -1,0 +1,11 @@
+go 1.27
+
+use (
+	./ir/sexpr
+	./ir/surface
+	./ir/types
+	./ir/core
+	./ir/iface
+	./compiler
+	./tooling/rei0
+)
